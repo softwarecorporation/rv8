@@ -31,9 +31,10 @@ Keep RV8 as a Servo-based browser engine with a narrow RV8 embedder API. Do not 
 
 ## Next work
 
-- Make more DOM bindings reach page scripts. A page script can create an element and append it since the binding bridge (`support/js_stub/src/bindings_bridge.rs` in the Servo fork) puts attributes and methods on the V8 objects and routes calls into the generated natives.
+- Make more DOM bindings reach page scripts. Since the binding bridge (`support/js_stub/src/bindings_bridge.rs` in the Servo fork) and the primitive conversions in the shim, a page script can create an element and append it, and the host can read attributes and measured layout from the page. `embedder_reads_live_dom` checks that host reads follow the page's layout.
   - Interface names such as `HTMLElement` are still not resolved on the page's global object. The shim never calls the global object's resolve hook, and the pinned `rusty_v8` has no named-property interceptor, so the names need another route, such as defining them eagerly.
-  - Attributes, events, timers, `fetch` and storage have not been exercised from page script.
+  - Events, timers, `fetch`, storage and style changes made through `style` have not been exercised from page script or from the host.
+  - `location` is read only through the embedder's snapshot bridge. Reading it from the page fails.
   - Each step needs a test like `page_script_created_element_renders`.
 - Run each Servo test in its own process. `test_servo_host_navigate` now checks that its child ran.
 - Fix the multi-process renderer spawn on macOS, and wire up or remove the `single-process` feature.

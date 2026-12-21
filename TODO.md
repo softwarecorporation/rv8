@@ -15,10 +15,13 @@ The bindings stop in the V8 shim, `third_party/servo/support/js_stub`:
 - [x] Define attributes on the page's objects. They are installed as script-level accessors, because V8 does not resolve bare identifiers through accessors installed with its embedding API. The window's attribute list, which includes `document`, reaches `define_guarded_properties` in `third_party/servo/components/script_bindings/interface.rs`, which calls `define_properties` in `support/js_stub/src/lib.rs`. That function returns success without defining anything.
 - [x] Define methods as functions. `js_new_function` in `support/js_stub/src/v8_glue.rs` creates a plain object and stores it in a side table that page scripts cannot see.
 - [x] Dispatch native getters, methods and setters. `call_jit_getter_op`, `call_jit_method_op` and `call_jit_setter_op` in `v8_glue.rs` return false without calling the generated code.
-- [ ] Expose interface names such as `HTMLElement` on the page's global object. The shim never calls the global object's resolve hook, and the pinned `rusty_v8` (0.32.1) has no named-property interceptor, so the names need another route, such as defining them eagerly.
+- [ ] Expose interface names such as `HTMLElement` on the page's global object, so that `instanceof` works in page script. The shim never calls the global object's resolve hook, and the pinned `rusty_v8` (0.32.1) has no named-property interceptor, so the names need another route, such as defining them eagerly.
 - [x] Add a gate in which a page script creates an element and the element appears in the rendered frame. It is `page_script_created_element_renders`.
-- [ ] Use more of the DOM from page scripts and check each step with a test: reading and writing attributes, events, timers, `fetch`, storage and style changes.
-- [ ] Return values that are not objects, such as numbers with fractions, without loss. The shim stores those as strings.
+- [x] Convert numbers, booleans and strings between script and Rust. Before this, every number, boolean or string a DOM getter returned was `undefined`, and every number or boolean argument arrived as zero or false.
+- [x] Let the host read live layout from a page. `embedder_reads_live_dom` reads an element's size, changes its style from the host, and reads it again.
+- [ ] Use more of the DOM from page scripts and from the host, and check each step with a test: events, timers, `fetch`, storage and style changes made through `style`.
+- [ ] Read `location` from the page itself. `location.href` works only as that exact string, which the embedder answers from a snapshot. Any other way of reading it fails.
+- [ ] Return element collections from the page. Reading the `length` of a `querySelectorAll` result fails.
 
 A page script can create and attach an element today. Most scripts on real pages still cannot run, because they need the DOM features listed above.
 

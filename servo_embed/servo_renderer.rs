@@ -816,16 +816,24 @@ mod tests {
         // `#` characters in it.
         let page = "<html><head><style>html,body{margin:0;background:white}body>div{width:240px;height:160px;background:rgb(215,38,61);color:white}</style></head><body><script>box=document.createElement('div');box.id='created';box.textContent='created-by-page-script';document.body.appendChild(box);</script></body></html>";
         renderer.navigate(&format!("data:text/html,{page}"))?;
-        // The script changes the document while it loads. Layout and paint of
-        // the change follow on other threads, so keep capturing frames until the
-        // box shows or ten seconds pass.
+        wait_for_box_pixels(&mut renderer, |pixels| pixels > 0)
+    }
+
+    /// Keep capturing frames until the count of box-coloured pixels satisfies
+    /// `ready`. Layout and paint of a change follow on other threads, so a
+    /// change made by script is not in the next frame. Returns 0 after ten
+    /// seconds.
+    fn wait_for_box_pixels(
+        renderer: &mut ServoRenderer,
+        ready: impl Fn(usize) -> bool,
+    ) -> Result<usize, String> {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         let mut generation = 1;
         loop {
             if let Some(frame) = renderer.capture_frame(generation) {
                 generation += 1;
                 let pixels = box_pixels(&frame);
-                if pixels > 0 {
+                if ready(pixels) {
                     return Ok(pixels);
                 }
             }
@@ -876,6 +884,87 @@ mod tests {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
             stdout.contains("created-element box pixels"),
+            "child ran no check: {:?}\nstdout: {stdout}\nstderr: {stderr}",
+            output.status
+        );
+        assert!(
+            output.status.success(),
+            "child check failed: {:?}\nstdout: {stdout}\nstderr: {stderr}",
+            output.status
+        );
+    }
+
+    /// The height of the first `div` on the page, read from the host.
+    fn box_height(renderer: &mut ServoRenderer) -> Result<f64, String> {
+        match renderer.evaluate_script_value_sync(
+            "document.querySelector('div').getBoundingClientRect().height",
+        )? {
+            JsValue::Number(height) => Ok(height),
+            other => Err(format!("expected a number for the box height, got {other:?}")),
+        }
+    }
+
+    /// Returns the box height and the box pixels in the frame, read before and
+    /// after the host changes the box's style.
+    fn live_dom_readings() -> Result<((f64, usize), (f64, usize)), String> {
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        let page = "<html><head><style>html,body{margin:0;background:white}body>div{width:240px;height:160px;background:rgb(215,38,61);color:white}</style></head><body><script>box=document.createElement('div');box.id='box';box.textContent='live-dom';document.body.appendChild(box);</script></body></html>";
+        renderer.navigate(&format!("data:text/html,{page}"))?;
+        let before = (
+            box_height(&mut renderer)?,
+            wait_for_box_pixels(&mut renderer, |pixels| pixels > 20_000)?,
+        );
+        renderer.evaluate_script_sync(
+            "document.querySelector('div').setAttribute('style','height:80px')",
+        )?;
+        let after = (
+            box_height(&mut renderer)?,
+            wait_for_box_pixels(&mut renderer, |pixels| {
+                before.1 > 0 && pixels > 0 && pixels < before.1 / 2
+            })?,
+        );
+        Ok((before, after))
+    }
+
+    /// The host reads an element's size from the page, changes the element's
+    /// style, and reads it again. Both readings come from the page's own script
+    /// context, follow the page's current layout, and match the frame.
+    #[test]
+    fn embedder_reads_live_dom() {
+        let exe = std::env::current_exe().expect("current exe");
+        if std::env::var_os("RV8_CHILD_TEST_LIVE_DOM").is_some() {
+            let code = match live_dom_readings() {
+                Ok(((160.0, before), (80.0, after))) if after > 9_000 && after < before / 2 => {
+                    println!("live-dom readings: height 160 then 80, box pixels {before} then {after}");
+                    0
+                }
+                Ok(readings) => {
+                    eprintln!(
+                        "expected the box height to go from 160 to 80 and the box pixels in the frame to halve, got {readings:?}"
+                    );
+                    1
+                }
+                Err(error) => {
+                    eprintln!("live DOM check failed: {error}");
+                    2
+                }
+            };
+            std::process::exit(code);
+        }
+
+        // Servo initialises once per process, so the check runs in a child. The
+        // child must report that it ran the check, because a child that matches
+        // no test exits successfully without checking anything.
+        let output = std::process::Command::new(exe)
+            .arg(harness_test_name("embedder_reads_live_dom"))
+            .args(["--exact", "--nocapture"])
+            .env("RV8_CHILD_TEST_LIVE_DOM", "1")
+            .output()
+            .expect("spawn child test");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stdout.contains("live-dom readings"),
             "child ran no check: {:?}\nstdout: {stdout}\nstderr: {stderr}",
             output.status
         );

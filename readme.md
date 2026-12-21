@@ -45,13 +45,14 @@ What works today, checked on macOS:
 - Servo parses, lays out and paints static pages through the `servo-render` feature. `viewportd` returns frames and page metadata for local and remote pages.
 - V8 runs page scripts. `cargo test --features servo-render servo_v8_linking_smoke` passes.
 - A page script can create an element and attach it to the document, and the element appears in the rendered frame. `page_script_created_element_renders` checks it.
+- The host can read live state from a page. An element's size and text come from the page's own script context and follow its current layout. `embedder_reads_live_dom` checks that a size read from the host matches the frame before and after the host changes the page's style.
 - Storage, cookies, IndexedDB, networking, extensions and the optimization modules have unit tests, and `cargo test` passes with the default features.
 
 What does not work yet:
 
-- Page scripts reach the DOM only as far as `document`, creating an element and appending it. Other web APIs are untested from page script, and interface names such as `HTMLElement` are not resolved on the page's global object. [TODO.md](TODO.md) lists what is missing.
-- The smoke test's `document.readyState` and `document.title` checks are answered from a snapshot of the page that the embedder keeps, not from the page's own script context.
-- Interface names such as `HTMLElement` are not resolved on the page's global object.
+- The DOM is exercised only as far as creating and appending an element, reading attributes such as `id` and `textContent`, and measuring layout. Other web APIs, including events, timers, `fetch` and storage, are untested. [TODO.md](TODO.md) lists what is missing.
+- The smoke test's `document.readyState`, `document.title` and `location.href` checks are answered from a snapshot of the page that the embedder keeps. Other reads, including the same properties written differently, come from the page itself. Reading `location` from the page fails, and reading the number of elements in a `querySelectorAll` result fails.
+- Interface names such as `HTMLElement` are not resolved on the page's global object, so `instanceof` checks against them fail in page script.
 - The multi-process tab model does not open a tab on macOS, and the `single-process` feature has no effect.
 - Uncaught page-script errors are printed to stdout, which is also the frame channel of `viewportd`.
 
