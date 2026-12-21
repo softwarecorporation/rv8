@@ -745,26 +745,44 @@ fn js_value_from_embedder(value: &JSValue) -> JsValue {
 mod tests {
     use super::*;
 
+    /// The name the test harness uses for a test function in this module.
+    /// `module_path!` starts with the crate name, which test names leave out.
+    fn harness_test_name(function: &str) -> String {
+        let module = module_path!();
+        let module = module.split_once("::").map_or(module, |(_, path)| path);
+        format!("{module}::{function}")
+    }
+
     // ponytail: one Servo process init per test binary — Servo opts panic on second ServoBuilder.
     #[test]
     fn test_servo_host_navigate() {
         let exe = std::env::current_exe().expect("current exe");
-        if std::env::var("RV8_CHILD_TEST").is_ok() {
+        if std::env::var_os("RV8_CHILD_TEST").is_some() {
             let host = ServoHost::launch(800, 600).expect("launch servo host");
             let result = host
                 .navigate("data:text/html,<html><head><title>RV8%20IPC</title></head><body><h1>Hello%20IPC</h1></body></html>")
                 .expect("navigate");
             assert_eq!(result.title, "RV8 IPC");
             assert!(result.frame.is_some());
+            // The process exits here, before the harness prints its summary, so
+            // report that the check above ran.
+            println!("servo host navigate check passed");
             std::process::exit(0);
         } else {
             let output = std::process::Command::new(exe)
-                .arg("test_servo_host_navigate")
-                .arg("--exact")
+                .arg(harness_test_name("test_servo_host_navigate"))
+                .args(["--exact", "--nocapture"])
                 .env("RV8_CHILD_TEST", "1")
                 .output()
                 .expect("spawn child test");
-            assert!(output.status.success(), "child process failed: {:?}", output);
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            // A child that matches no test exits successfully without checking anything.
+            assert!(
+                stdout.contains("servo host navigate check passed"),
+                "child ran no check: {:?}\nstdout: {stdout}\nstderr: {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr)
+            );
             return;
         }
     }
