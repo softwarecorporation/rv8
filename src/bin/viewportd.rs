@@ -12,6 +12,8 @@ const META_MAGIC: &[u8; 4] = b"RV8M";
 const FAVI_MAGIC: &[u8; 4] = b"RV8I";
 const FIND_MAGIC: &[u8; 4] = b"RV8S";
 const LINK_MAGIC: &[u8; 4] = b"RV8L";
+/// A page read, as UTF-8 JSON: `RV8J`, a `u32` byte length and the bytes.
+const READ_MAGIC: &[u8; 4] = b"RV8J";
 
 enum Cmd {
     Navigate(String),
@@ -20,6 +22,7 @@ enum Cmd {
     FindInPage { query: String, forward: bool },
     FindStop,
     Click { x: f32, y: f32 },
+    Read,
     Quit,
 }
 
@@ -70,6 +73,14 @@ fn write_find(out: &mut impl Write, matches: u32, active: u32) -> io::Result<()>
     out.flush()
 }
 
+fn write_page_read(out: &mut impl Write, json: &str) -> io::Result<()> {
+    let bytes = json.as_bytes();
+    out.write_all(READ_MAGIC)?;
+    out.write_all(&(bytes.len() as u32).to_le_bytes())?;
+    out.write_all(bytes)?;
+    out.flush()
+}
+
 fn write_link(out: &mut impl Write, url: &str) -> io::Result<()> {
     let bytes = url.as_bytes();
     out.write_all(LINK_MAGIC)?;
@@ -104,6 +115,10 @@ fn main() {
         for line in stdin.lock().lines().map_while(Result::ok) {
             let line = line.trim();
             if line.is_empty() {
+                continue;
+            }
+            if line == "READ" {
+                let _ = cmd_tx.send(Cmd::Read);
                 continue;
             }
             if line == "QUIT" {
@@ -205,6 +220,17 @@ fn main() {
                     Cmd::FindInPage { query, forward } => viewport.find_in_page(&query, forward),
                     Cmd::FindStop => viewport.find_stop(),
                     Cmd::Click { x, y } => viewport.click_at(x, y),
+                    Cmd::Read => match viewport.read_page().and_then(|read| {
+                        serde_json::to_string(&read)
+                            .map_err(|error| format!("cannot encode a page read: {error}"))
+                    }) {
+                        Ok(json) => {
+                            if let Err(error) = write_page_read(&mut io::stdout().lock(), &json) {
+                                eprintln!("[rv8] viewportd: cannot write a page read: {error}");
+                            }
+                        }
+                        Err(error) => eprintln!("[rv8] viewportd: page read failed: {error}"),
+                    },
                 }
             }
         }

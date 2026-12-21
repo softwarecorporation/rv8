@@ -36,10 +36,13 @@ fn test_viewportd_command_parsing() {
     let _ = stdin.flush();
 
     // The first frame follows the page load, so wait for it instead of a fixed
-    // time. Give up after thirty seconds, also when the daemon goes silent.
+    // time, and ask for a page read once a frame has arrived. Give up after
+    // thirty seconds, also when the daemon goes silent.
     let deadline = Instant::now() + Duration::from_secs(30);
     let mut output = Vec::new();
-    let mut has_frame = false;
+    let mut asked_for_read = false;
+    let mut frame_count = 0usize;
+    let mut page_read: Option<serde_json::Value> = None;
     let (chunks, chunk_rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let mut buffer = [0u8; 8192];
@@ -49,7 +52,7 @@ fn test_viewportd_command_parsing() {
             }
         }
     });
-    while !has_frame {
+    while frame_count == 0 || (asked_for_read && page_read.is_none()) {
         let Some(left) = deadline.checked_duration_since(Instant::now()) else {
             break;
         };
@@ -57,7 +60,12 @@ fn test_viewportd_command_parsing() {
             break;
         };
         output.extend_from_slice(&chunk);
-        has_frame = output.windows(4).any(|w| w == b"RV8F");
+        (frame_count, page_read) = read_output(&output);
+        if frame_count > 0 && !asked_for_read {
+            let _ = writeln!(stdin, "READ");
+            let _ = stdin.flush();
+            asked_for_read = true;
+        }
     }
 
     let _ = stdin.write_all(b"QUIT\n");
@@ -101,10 +109,92 @@ fn test_viewportd_command_parsing() {
 
     if code == 0 {
         assert!(
-            has_frame,
+            frame_count > 0,
             "viewportd exited successfully but produced no pixel frame within thirty seconds. Output length: {}. stderr: {}",
             output.len(),
             String::from_utf8_lossy(&err_bytes)
         );
+        let page_read = page_read.unwrap_or_else(|| {
+            panic!(
+                "viewportd produced no page read within thirty seconds. stderr: {}",
+                String::from_utf8_lossy(&err_bytes)
+            )
+        });
+        let items = page_read["items"]
+            .as_array()
+            .unwrap_or(&Vec::new())
+            .iter()
+            .filter(|item| item["role"] == "heading" && item["name"] == "Hello host")
+            .count();
+        assert_eq!(items, 1, "the page read is {page_read}");
     }
+}
+
+/// Reads the records in the daemon's output: the number of pixel frames, and
+/// the last page read. Bytes that start no record are skipped.
+fn read_output(bytes: &[u8]) -> (usize, Option<serde_json::Value>) {
+    let mut position = 0;
+    let mut frames = 0;
+    let mut page_read = None;
+    while position + 4 <= bytes.len() {
+        let magic = &bytes[position..position + 4];
+        let start = position;
+        position += 4;
+        let length = match magic {
+            // A frame: a `u64` generation, `u32` width, height and byte length, then the pixels.
+            b"RV8F" => match bytes.get(position + 16..position + 20) {
+                Some(length) => {
+                    frames += 1;
+                    20 + u32::from_le_bytes(length.try_into().expect("four bytes")) as usize
+                }
+                None => break,
+            },
+            // Metadata: a `u64` generation, then `u32` lengths and the title and the address.
+            b"RV8M" => match bytes.get(position + 8..position + 16) {
+                Some(lengths) => {
+                    let title = u32::from_le_bytes(lengths[..4].try_into().expect("four bytes"));
+                    let url = u32::from_le_bytes(lengths[4..].try_into().expect("four bytes"));
+                    16 + title as usize + url as usize
+                }
+                None => break,
+            },
+            // A find: `u32` counts of matches and of the active one.
+            b"RV8S" => 8,
+            // A link or a page read: a `u32` byte length, then the bytes.
+            b"RV8L" => match bytes.get(position..position + 4) {
+                Some(length) => {
+                    4 + u32::from_le_bytes(length.try_into().expect("four bytes")) as usize
+                }
+                None => break,
+            },
+            b"RV8J" => match bytes.get(position..position + 4) {
+                Some(length) => {
+                    let length =
+                        u32::from_le_bytes(length.try_into().expect("four bytes")) as usize;
+                    if let Some(json) = bytes.get(position + 4..position + 4 + length) {
+                        page_read = serde_json::from_slice(json).ok();
+                        4 + length
+                    } else {
+                        break;
+                    }
+                }
+                None => break,
+            },
+            // A favicon: `u32` lengths of the type and the data, a `u32` generation, then both.
+            b"RV8I" => match bytes.get(position..position + 12) {
+                Some(lengths) => {
+                    let mime = u32::from_le_bytes(lengths[..4].try_into().expect("four bytes"));
+                    let data = u32::from_le_bytes(lengths[4..8].try_into().expect("four bytes"));
+                    12 + mime as usize + data as usize
+                }
+                None => break,
+            },
+            _ => {
+                position = start + 1;
+                continue;
+            }
+        };
+        position += length;
+    }
+    (frames, page_read)
 }

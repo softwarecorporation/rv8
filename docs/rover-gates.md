@@ -1,4 +1,4 @@
-RV8 has passed 4 of 8 gates on this Mac. Before Rover can use it alongside WebKit, RV8 still needs page snapshots that match the screen, tabs that keep users signed in, protection from page crashes and hangs, and a pass on all 19 Rover acceptance tests.
+RV8 has passed 5 of 8 gates on this Mac. Before Rover can use it alongside WebKit, RV8 still needs tabs that keep users signed in, protection from page crashes and hangs, and a pass on all 19 Rover acceptance tests.
 
 ## 1. Build and render with Servo: done
 
@@ -22,9 +22,11 @@ Servo drops a new navigation while the same webview has a load pending. After a 
 
 `real_input_reaches_the_page` checks that the page’s own mouse listeners receive a click at the expected coordinates. A second click focuses a field. The page receives both key events and the field reads `hi`. Rover still needs to verify that the page treats the click as trusted.
 
-## 5. Match a structured snapshot to the frame: not started
+## 5. Match a structured snapshot to the frame: done
 
-Rover needs each control’s role, name and bounding rectangle. A test must show that each rectangle matches the control in the rendered frame. On macOS, frame bytes are in BGRA order.
+`page_read_matches_the_frame` reads a page with a link, a button and a text field. Each comes back with its role, its name and its rectangle, and pixels inside each rectangle have the page’s colours. The `READ` command of `viewportd` returns the same read as JSON, and `tests/viewportd_tests.rs` checks it.
+
+The read comes from a script that runs in the page. It covers links, buttons, text fields, check boxes, radio buttons, select menus, images and headings. It leaves out an element outside the viewport, and it does not check that another element is drawn on top of one. Rover’s own page-reading script has not run on RV8 yet.
 
 ## 6. Keep users signed in across tabs: not started
 

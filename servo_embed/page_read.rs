@@ -1,0 +1,180 @@
+//! A structured read of what a page draws.
+//!
+//! The read comes from a script that runs in the page. It walks the elements
+//! and reports each one that has a role, with its name and its rectangle.
+
+use serde::Deserialize;
+
+/// The script. It must be evaluated as `(SCRIPT)(<viewport width>, <viewport
+/// height>)`, each in CSS pixels, and it answers with a JSON string that
+/// [`parse`] reads.
+pub const SCRIPT: &str = r#"function (width, height) {
+  // The largest number of items one read returns.
+  var MAX = 500;
+  var BUTTON_TYPES = { button: true, submit: true, reset: true, image: true };
+  var TEXT_TYPES = { text: true, search: true, email: true, tel: true, url: true,
+    password: true, number: true };
+
+  function clean(text) {
+    return String(text || '').replace(/\s+/g, ' ').trim();
+  }
+
+  function inputType(element) {
+    var type = element.getAttribute('type');
+    return type ? String(type).toLowerCase() : 'text';
+  }
+
+  function roleOf(element) {
+    var role = element.getAttribute('role');
+    if (role) return String(role).trim().toLowerCase();
+    var tag = element.tagName.toLowerCase();
+    if (tag === 'a') return element.hasAttribute('href') ? 'link' : '';
+    if (tag === 'button') return 'button';
+    if (tag === 'textarea') return 'textbox';
+    if (tag === 'select') return 'combobox';
+    if (tag === 'img') return 'img';
+    if (/^h[1-6]$/.test(tag)) return 'heading';
+    if (tag === 'input') {
+      var type = inputType(element);
+      if (BUTTON_TYPES[type]) return 'button';
+      if (type === 'checkbox') return 'checkbox';
+      if (type === 'radio') return 'radio';
+      if (TEXT_TYPES[type]) return 'textbox';
+    }
+    return '';
+  }
+
+  function nameOf(element) {
+    var name = clean(element.getAttribute('aria-label'));
+    if (name) return name;
+    var tag = element.tagName.toLowerCase();
+    if (tag === 'img') return clean(element.getAttribute('alt'));
+    if (tag === 'input') {
+      if (BUTTON_TYPES[inputType(element)]) return clean(element.value);
+      return clean(element.getAttribute('placeholder'));
+    }
+    return clean(element.textContent).slice(0, 200);
+  }
+
+  // Where an element sits in the page: from the body's child down to it, the
+  // tag and the number the element has among its siblings with that tag.
+  function pathOf(element) {
+    var parts = [];
+    for (var node = element; node && node.nodeType === 1 && node !== document.body;
+         node = node.parentElement) {
+      var position = 1;
+      for (var sibling = node.previousElementSibling; sibling;
+           sibling = sibling.previousElementSibling) {
+        if (sibling.tagName === node.tagName) position += 1;
+      }
+      parts.unshift(node.tagName.toLowerCase() + ':' + position);
+    }
+    return parts.join('/');
+  }
+
+  var items = [];
+
+  function visit(element) {
+    var role = roleOf(element);
+    if (role) {
+      var rect = element.getBoundingClientRect();
+      if (rect.width >= 1 && rect.height >= 1 && rect.right > 0 && rect.bottom > 0 &&
+          rect.left < width && rect.top < height) {
+        items.push({
+          role: role,
+          name: nameOf(element),
+          tag: element.tagName.toLowerCase(),
+          x: rect.left,
+          y: rect.top,
+          width: rect.width,
+          height: rect.height,
+          path: pathOf(element)
+        });
+      }
+    }
+    for (var child = element.firstElementChild; child && items.length < MAX;
+         child = child.nextElementSibling) {
+      visit(child);
+    }
+  }
+
+  visit(document.body);
+  return JSON.stringify({ title: document.title, elements: items });
+}"#;
+
+/// One control or piece of text that a page draws.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct PageItem {
+    /// `link`, `button`, `textbox`, `checkbox`, `radio`, `combobox`, `heading`
+    /// or `img`, or the element's `role` attribute.
+    pub role: String,
+    /// What a person can read as the element's name: its `aria-label`, else
+    /// the text of an input button or the placeholder of another input, else
+    /// the `alt` text of an image, else the element's text.
+    pub name: String,
+    /// The tag name, in lower case.
+    pub tag: String,
+    /// In CSS pixels, from the top left of the viewport.
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    /// The element's place in the page, such as `div:1/a:2`.
+    pub path: String,
+}
+
+/// What a page draws at one moment.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct PageRead {
+    pub title: String,
+    /// The viewport, in CSS pixels.
+    pub width: u32,
+    pub height: u32,
+    pub items: Vec<PageItem>,
+}
+
+#[derive(Deserialize)]
+struct RawRead {
+    #[serde(default)]
+    title: String,
+    elements: Vec<RawItem>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawItem {
+    role: String,
+    #[serde(default)]
+    name: String,
+    tag: String,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    path: String,
+}
+
+/// Reads what [`SCRIPT`] answered for a viewport of `width` by `height`.
+pub(crate) fn parse(answer: &str, width: u32, height: u32) -> Result<PageRead, String> {
+    let read: RawRead = serde_json::from_str(answer)
+        .map_err(|error| format!("the page read is not valid JSON: {error}"))?;
+    Ok(PageRead {
+        title: read.title,
+        width,
+        height,
+        items: read
+            .elements
+            .into_iter()
+            .map(|item| PageItem {
+                role: item.role,
+                name: item.name,
+                tag: item.tag,
+                x: item.x,
+                y: item.y,
+                width: item.width,
+                height: item.height,
+                path: item.path,
+            })
+            .collect(),
+    })
+}

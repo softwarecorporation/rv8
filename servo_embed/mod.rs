@@ -33,6 +33,8 @@ use crate::storage::IndexedDb;
 pub mod dom;
 #[cfg(feature = "servo-render")]
 mod embedder_polyfills;
+#[cfg(feature = "servo-render")]
+mod page_read;
 #[cfg(not(feature = "servo-render"))]
 mod paint;
 #[cfg(not(feature = "servo-render"))]

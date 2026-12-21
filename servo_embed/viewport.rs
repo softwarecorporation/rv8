@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use super::page_read::PageRead;
 use super::servo_renderer::ServoRenderer;
 
 #[derive(Clone, Debug, Default)]
@@ -30,6 +31,7 @@ enum ViewportCmd {
     FindInPage { query: String, forward: bool },
     FindStop,
     Click { x: f32, y: f32 },
+    Read(Sender<Result<PageRead, String>>),
 }
 
 pub struct ServoViewport {
@@ -82,6 +84,17 @@ impl ServoViewport {
 
     pub fn click_at(&self, x: f32, y: f32) {
         let _ = self.tx.send(ViewportCmd::Click { x, y });
+    }
+
+    /// Reads what the page draws now. Fails when the viewport thread does not
+    /// answer within five seconds.
+    pub fn read_page(&self) -> Result<PageRead, String> {
+        let (tx, rx) = mpsc::channel();
+        self.tx
+            .send(ViewportCmd::Read(tx))
+            .map_err(|_| "the viewport thread is gone".to_string())?;
+        rx.recv_timeout(Duration::from_secs(5))
+            .map_err(|_| "the viewport thread did not answer a page read".to_string())?
     }
 }
 
@@ -173,6 +186,9 @@ fn viewport_thread(
                 let mut s = snap.lock().expect("snap");
                 s.find_matches = 0;
                 s.find_active = 0;
+            }
+            Ok(ViewportCmd::Read(reply)) => {
+                let _ = reply.send(renderer.read_page());
             }
             Ok(ViewportCmd::Click { x, y }) => {
                 renderer.handle_mouse_click_at(x, y);

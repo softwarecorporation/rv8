@@ -525,6 +525,19 @@ impl ServoRenderer {
         }
     }
 
+    /// Reads what the page draws now: each control and heading with its role,
+    /// its name and where it is drawn. A rectangle is in CSS pixels, from the
+    /// top left of the viewport. An element outside the viewport, or narrower
+    /// or shorter than a pixel, is left out.
+    pub fn read_page(&mut self) -> Result<super::page_read::PageRead, String> {
+        use crate::js::JsValue;
+        let script = format!("({})({}, {})", super::page_read::SCRIPT, self.width, self.height);
+        match self.evaluate_script_value_sync(&script)? {
+            JsValue::String(answer) => super::page_read::parse(&answer, self.width, self.height),
+            other => Err(format!("the page read returned {other:?} instead of text")),
+        }
+    }
+
     /// Presses and releases a character key.
     pub fn handle_key_press(&mut self, key: &str) {
         self.handle_key_event(keyboard_types::KeyboardEvent {
@@ -987,6 +1000,120 @@ mod tests {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
             stdout.contains("input check passed"),
+            "child ran no check: {:?}\nstdout: {stdout}\nstderr: {stderr}",
+            output.status
+        );
+        assert!(
+            output.status.success(),
+            "child check failed: {:?}\nstdout: {stdout}\nstderr: {stderr}",
+            output.status
+        );
+    }
+
+    /// The page read lists a page's controls with their role, their name and
+    /// their rectangle, and each rectangle matches the frame.
+    fn page_read_matches_frame() -> Result<(), String> {
+        // `#` starts the fragment of a URL, so the id selectors are written as `%23`.
+        let page = "<html><head><title>Read</title><style>html,body{margin:0;background:white}a%23one{display:block;box-sizing:border-box;position:absolute;left:10px;top:10px;width:200px;height:40px;background:rgb(1,2,3);color:white;font:16px sans-serif;text-decoration:none}button%23two{position:absolute;left:10px;top:60px;width:200px;height:40px;box-sizing:border-box;padding:0;background:rgb(4,5,6);color:white;border:0;font:16px sans-serif}input%23three{box-sizing:border-box;position:absolute;left:10px;top:110px;width:200px;height:30px;background:white;border:1px solid black}</style></head><body><a id='one' href='/x'>First link</a><button id='two'>Press me</button><input id='three' aria-label='Name'></body></html>";
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate(&format!("data:text/html,{page}"))?;
+        let read = renderer.read_page()?;
+        if read.title != "Read" || read.width != 800 || read.height != 600 {
+            return Err(format!("the read starts with {read:?}"));
+        }
+        let items: Vec<(String, String, String, [f64; 4], String)> = read
+            .items
+            .iter()
+            .map(|item| {
+                (
+                    item.role.clone(),
+                    item.name.clone(),
+                    item.tag.clone(),
+                    [item.x, item.y, item.width, item.height],
+                    item.path.clone(),
+                )
+            })
+            .collect();
+        let expected = [
+            ("link", "First link", "a", [10.0, 10.0, 200.0, 40.0], "a:1"),
+            ("button", "Press me", "button", [10.0, 60.0, 200.0, 40.0], "button:1"),
+            ("textbox", "Name", "input", [10.0, 110.0, 200.0, 30.0], "input:1"),
+        ];
+        for (role, name, tag, rect, path) in expected {
+            let wanted = (
+                role.to_string(),
+                name.to_string(),
+                tag.to_string(),
+                rect,
+                path.to_string(),
+            );
+            if !items.contains(&wanted) {
+                return Err(format!("the read has no {role} {wanted:?}. It has {items:?}"));
+            }
+        }
+        if read.items.len() != expected.len() {
+            return Err(format!("the read lists more than the page's controls: {read:?}"));
+        }
+
+        // Frame bytes are in BGRA order on macOS. The link and the button are
+        // solid dark colours, so a pixel well inside each rectangle has that
+        // colour, and a pixel just outside the link has the page's white.
+        let frame = renderer.capture_frame(1).ok_or("no frame of the page")?;
+        if frame.width != 800 || frame.height != 600 {
+            return Err(format!("the frame is {} by {}", frame.width, frame.height));
+        }
+        let pixel = |x: usize, y: usize| -> Option<[u8; 3]> {
+            let at = (y * frame.width as usize + x) * 4;
+            frame.pixels.get(at..at + 3).map(|px| [px[2], px[1], px[0]])
+        };
+        for (x, y, colour, what) in [
+            (190, 30, [1, 2, 3], "inside the link"),
+            (209, 30, [1, 2, 3], "at the right edge of the link"),
+            (210, 30, [255, 255, 255], "just right of the link"),
+            (190, 80, [4, 5, 6], "inside the button"),
+            (205, 95, [4, 5, 6], "near the bottom right of the button"),
+            (190, 125, [255, 255, 255], "inside the input"),
+        ] {
+            match pixel(x, y) {
+                Some(found) if found == colour => {},
+                other => {
+                    return Err(format!("the pixel at {x},{y} {what} is {other:?}, not {colour:?}"));
+                },
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn page_read_matches_the_frame() {
+        let exe = std::env::current_exe().expect("current exe");
+        if std::env::var_os("RV8_CHILD_TEST_PAGE_READ").is_some() {
+            let code = match page_read_matches_frame() {
+                Ok(()) => {
+                    println!("page read check passed");
+                    0
+                },
+                Err(error) => {
+                    eprintln!("page read check failed: {error}");
+                    1
+                },
+            };
+            std::process::exit(code);
+        }
+
+        // Servo initialises once per process, so the check runs in a child.
+        // The child must report that it ran its check, because a child that
+        // matches no test exits successfully without checking anything.
+        let output = std::process::Command::new(exe)
+            .arg(harness_test_name("page_read_matches_the_frame"))
+            .args(["--exact", "--nocapture"])
+            .env("RV8_CHILD_TEST_PAGE_READ", "1")
+            .output()
+            .expect("spawn child test");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stdout.contains("page read check passed"),
             "child ran no check: {:?}\nstdout: {stdout}\nstderr: {stderr}",
             output.status
         );

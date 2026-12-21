@@ -50,6 +50,7 @@ The eight completion gates for Rover's use of RV8, with which ones pass and what
 - The host can read live state from a page. An element's size and text come from the page's own script context and follow its current layout. `embedder_reads_live_dom` checks that a size read from the host matches the frame before and after the host changes the page's style.
 - `navigate` returns an error when a page load never finishes, and the first frame follows the load without a fixed wait. A page can be loaded after a failed navigation. `navigation_reports_failure_and_frames_arrive_quickly` checks all three.
 - A real click and real key presses reach a page. Its own `mousedown`, `click` and `keydown` listeners run, a click focuses an input, and keys type into it. `real_input_reaches_the_page` checks it.
+- The host can read a page as data. `ServoRenderer::read_page` and the `READ` command of `viewportd` list each control and heading with its role, its name and its rectangle. `page_read_matches_the_frame` checks that the rectangles match the rendered frame.
 - Storage, cookies, IndexedDB, networking, extensions and the optimization modules have unit tests, and `cargo test` passes with the default features.
 
 What does not work yet:
@@ -76,9 +77,10 @@ RV8_VIEWPORT_WIDTH=1280 RV8_VIEWPORT_HEIGHT=800 ./target/debug/viewportd
 | Navigate | `NAV https://example.com/` |
 | Resize | `SIZE 1280 800` |
 | Scroll | `SCROLL 0.0 120.0` (device pixels; positive `y` reveals content below) |
+| Read the page | `READ` |
 | Quit | `QUIT` |
 
-**Stdout:** `RV8M` metadata frames (title/url), then `RV8F` frames. A frame has a 24-byte header, `RV8F`, a `u64` generation, `u32` width, `u32` height and `u32` byte length, all little-endian, followed by the pixels. Pixel bytes are in BGRA order on macOS: a page colour of `#0b5fff` comes back as `(255, 95, 11, 255)`. The first frame follows a fixed 3.5 second settle after load, about 4.6 seconds after `NAV` for a local page. Keep reading stdout, because the daemon blocks when its output is not drained. See `src/bin/viewportd.rs` and `servo_embed/viewport.rs`.
+**Stdout:** `RV8M` metadata frames (title/url), then `RV8F` frames. A frame has a 24-byte header, `RV8F`, a `u64` generation, `u32` width, `u32` height and `u32` byte length, all little-endian, followed by the pixels. Pixel bytes are in BGRA order on macOS: a page colour of `#0b5fff` comes back as `(255, 95, 11, 255)`. A page read, which answers `READ`, is `RV8J`, a `u32` byte length and UTF-8 JSON: the title, the viewport and a list of the controls and headings drawn in it, each with a `role`, a `name`, a `tag`, a rectangle `x`, `y`, `width` and `height` in CSS pixels, and a `path` from the body to the element. The first frame follows the load: about 1.1 seconds after `NAV` for a local page. Keep reading stdout, because the daemon blocks when its output is not drained. See `src/bin/viewportd.rs` and `servo_embed/viewport.rs`.
 
 Product-side clients should stay thin (`roverite`); engine behavior, extensions, and polyfills belong here in `rv8`.
 
