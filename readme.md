@@ -46,6 +46,7 @@ What works today, checked on macOS:
 - V8 runs page scripts. `cargo test --features servo-render servo_v8_linking_smoke` passes.
 - A page script can create an element and attach it to the document, and the element appears in the rendered frame. `page_script_created_element_renders` checks it.
 - The host can read live state from a page. An element's size and text come from the page's own script context and follow its current layout. `embedder_reads_live_dom` checks that a size read from the host matches the frame before and after the host changes the page's style.
+- `navigate` returns an error when a page load never finishes, and the first frame follows the load without a fixed wait. A page can be loaded after a failed navigation. `navigation_reports_failure_and_frames_arrive_quickly` checks all three.
 - Storage, cookies, IndexedDB, networking, extensions and the optimization modules have unit tests, and `cargo test` passes with the default features.
 
 What does not work yet:

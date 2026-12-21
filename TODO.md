@@ -32,13 +32,9 @@ A page script can create and attach an element today. Most scripts on real pages
 - [ ] DOM access from page scripts. See the section above.
 - [ ] Run every test in one `cargo test --features servo-render`. Servo starts once per process, so a second test that starts Servo panics with `Already initialized`. Each such test needs its own process.
 - [x] Fix `test_servo_host_navigate`. It now checks that its child ran.
-- [ ] Fix `tests/viewportd_tests.rs`. It waits 500 ms for a frame, and the first frame arrives after about 4.6 s.
-- [ ] Find out why loading a second page in one process crashes a Servo style thread. To reproduce, with the `servo-render` feature and the Servo fork at commit `1afd527`:
-  1. Create one `ServoRenderer` and navigate it to a blank `data:` page. Capture a frame.
-  2. Navigate the same renderer to a page with a `<style>` block and a `<script>`. Capture a frame again.
-  3. The second load logs a panic from `StyleThread#1` at `ConcreteInheritTypes.rs:15`, `called Result::unwrap() on an Err value: ()`, inside `EventTarget::type_id`. The load does not reach `Complete` within 15 seconds and the frame is blank.
-
-  Loading the same page as the first navigation works. The cause is not isolated.
+- [x] Report a load that never finishes. `navigate` returns an error after `RV8_LOAD_TIMEOUT_SECS` seconds, 180 by default, or when no frame arrives within 45 seconds. It used to wait a fixed 3.5 seconds and then return `Ok` with whatever had rendered. `navigation_reports_failure_and_frames_arrive_quickly` checks that a server which never answers produces the error within one second.
+- [x] Find out why loading a second page in one process crashed a Servo style thread. A `Document` is a proxy, and the V8 shim kept each proxy's class in storage private to the script thread. The style thread reads a `Document`'s class, and got it from a fallback that held whichever proxy handler was registered last in the process. The first page loaded because that was the right class at the time. On a later load another handler was last, and `EventTarget::type_id` in the style thread panicked. The Servo fork now keeps each proxy's class in one table for all threads. `navigation_reports_failure_and_frames_arrive_quickly` loads a page after a failed navigation, which crashed before.
+- [ ] Let a webview load another address while an earlier navigation is pending. The constellation drops a top-level navigation when one for the same webview has not finished yet (`load_url` in `components/constellation/constellation.rs` of the fork). After a load that times out, `navigate` builds a new webview for the next load, which discards the page that was on screen. In the code, a navigation sent while an earlier page is still loading is dropped the same way. That case was not exercised.
 
 ## Host protocol (`viewportd`)
 
@@ -46,7 +42,7 @@ A page script can create and attach an element today. Most scripts on real pages
 - [ ] Check the effect of the resize, scroll, find in page and click commands. `viewportd` accepts them, but their output was not verified.
 - [ ] Return frames in RGBA, or document BGRA. Frame bytes are in BGRA order on macOS, although the README used to say RGBA.
 - [ ] Send uncaught page-script errors to stderr. Today they are printed to stdout, which also carries frames.
-- [ ] Shorten the fixed 3.5 second settle before the first frame.
+- [x] Remove the fixed 3.5 second settle before the first frame. The first frame of a first page now arrives in under a second in a test on this Mac. `navigation_reports_failure_and_frames_arrive_quickly` checks that it takes under three.
 
 ## JavaScript (`js/`)
 

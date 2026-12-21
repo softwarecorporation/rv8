@@ -28,6 +28,7 @@ cargo run -- https://example.com
 Limits to know when testing:
 
 - Servo initialises its options once per process. `cargo test --features servo-render` fails when run as one process, with `Already initialized` in `third_party/servo/components/config/opts.rs`. Run each test that starts Servo in its own process. CI runs only `servo_v8_linking_smoke`.
+- `navigate` in `servo_embed/servo_renderer.rs` waits for the load to finish, for `RV8_LOAD_TIMEOUT_SECS` seconds (180 by default, 15 in tests), then for a frame. After a load that times out it builds a new webview before the next load, because the constellation drops every navigation of a webview while an earlier one is pending.
 - A test that starts Servo in a child process must check that the child ran its check. A filter that matches no test exits successfully, and `module_path!` includes the crate name while test names do not. Use `harness_test_name` in `servo_embed/servo_renderer.rs`, and have the child print a marker before it exits.
 - The `single-process` feature is declared but nothing reads it. `cargo run --features single-process -- URL` starts the multi-process manager, the same as the default build.
 - On macOS the multi-process manager cannot open a tab. `spawn_renderer_process` in `core/process_manager.rs` rejects the dotted IPC server name with `Failed to open new tab: Invalid server name`.

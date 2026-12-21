@@ -25,6 +25,7 @@ Keep RV8 as a Servo-based browser engine with a narrow RV8 embedder API. Do not 
    - Its `document.readyState`, `document.title` and `location.href` checks are answered by the embedder's snapshot bridge (`soliloquy_bridge.rs` in the Servo fork), not by the page's script context.
    - `data_page_renders_with_layout` does not exist, and `engine_uses_configured_viewport` compiles only without `servo-render`.
    - Servo starts once per process, so each test that starts Servo needs its own process.
+   - `navigation_reports_failure_and_frames_arrive_quickly` proves that a load which never finishes is reported as an error, that the first frame follows the load without a fixed wait, and that a page loads after a failed navigation. It starts Servo in two children, one per check.
    - Add a gate in which a page script creates an element and the element appears in the frame. That is the first proof of DOM bindings.
 5. Keep process boundaries boring: browser owns tabs, storage, policy, and renderer lifecycle; renderer owns page execution and pixels.
 6. Do not add `mono-protocol`, sync envelopes, mesh, gateway, device trust, or 2FA flows here.
@@ -37,6 +38,7 @@ Keep RV8 as a Servo-based browser engine with a narrow RV8 embedder API. Do not 
   - `location` is read only through the embedder's snapshot bridge. Reading it from the page fails.
   - Each step needs a test like `page_script_created_element_renders`.
 - Run each Servo test in its own process. `test_servo_host_navigate` now checks that its child ran.
+- Decide whether the Servo fork should let a new navigation replace a pending one. Today the constellation drops a top-level navigation while an earlier one for the same webview has not finished. `navigate` works around a timed-out load by building a new webview, which discards the page that was on screen.
 - Fix the multi-process renderer spawn on macOS, and wire up or remove the `single-process` feature.
 - Decide whether to move the Servo fork closer to upstream before investing in the shim. The `rv8` branch of `softwarecorporation/servo` is 3,935 commits behind upstream.
 - Add one cross-platform boot benchmark once page scripts can touch the DOM.

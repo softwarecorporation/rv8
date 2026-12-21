@@ -294,6 +294,9 @@ pub struct ServoRenderer {
     #[cfg(all(target_os = "macos", feature = "servo-render"))]
     native_surface: Option<Rc<NativeSurfaceRenderingContext>>,
     webview: Option<WebView>,
+    /// Set when a navigation did not finish. The webview is replaced before
+    /// the next navigation.
+    replace_webview: bool,
     delegate: Rc<EmbedderDelegate>,
     width: u32,
     height: u32,
@@ -361,6 +364,7 @@ impl ServoRenderer {
             #[cfg(all(target_os = "macos", feature = "servo-render"))]
             native_surface,
             webview: None,
+            replace_webview: false,
             delegate,
             width,
             height,
@@ -374,6 +378,13 @@ impl ServoRenderer {
 
     pub fn navigate(&mut self, url: &str) -> Result<(), String> {
         let parsed = Url::parse(url).map_err(|e| format!("invalid URL: {e}"))?;
+        if self.replace_webview {
+            // Servo keeps a navigation that never finished pending and drops
+            // every later navigation of the same webview. A new webview is the
+            // only way to load another address after that.
+            self.webview = None;
+            self.replace_webview = false;
+        }
         self.load_complete.store(false, Ordering::Relaxed);
         self.head_parsed.store(false, Ordering::Relaxed);
         self.frame_ready.store(false, Ordering::Relaxed);
@@ -395,33 +406,27 @@ impl ServoRenderer {
             .ok()
             .and_then(|s| s.parse().ok())
             .unwrap_or(if cfg!(test) { 15 } else { 180 });
-        let load_timeout = Duration::from_secs(load_timeout_secs);
-        let load_ok = self
-            .pump_until(|| self.load_complete.load(Ordering::Relaxed), load_timeout)
-            .is_ok();
-
-        if !load_ok {
-            eprintln!(
-                "[rv8] load did not reach Complete within {:?}; continuing with partial render",
-                load_timeout
-            );
+        let loaded = self.pump_until(
+            || self.load_complete.load(Ordering::Relaxed),
+            Duration::from_secs(load_timeout_secs),
+        );
+        if loaded.is_err() {
+            self.replace_webview = true;
+            return Err(format!(
+                "load did not finish within {load_timeout_secs} seconds"
+            ));
         }
-        let settle_ms = std::env::var("RV8_SCRIPT_SETTLE_MS")
-            .ok()
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(if cfg!(test) { 150 } else { 3500 });
-        self.pump_for(Duration::from_millis(settle_ms));
         self.install_polyfills();
         if let Some(webview) = &self.webview {
             sync_soliloquy_webview_snapshot(webview);
             webview.paint();
         }
         let frame_timeout_secs = if cfg!(test) { 10 } else { 45 };
-        let _ = self.pump_until(
+        self.pump_until(
             || self.frame_ready.load(Ordering::Relaxed),
             Duration::from_secs(frame_timeout_secs),
-        );
-        self.pump_for(Duration::from_millis(400));
+        )
+        .map_err(|_| format!("no frame arrived within {frame_timeout_secs} seconds"))?;
         Ok(())
     }
 
@@ -973,6 +978,137 @@ mod tests {
             "child check failed: {:?}\nstdout: {stdout}\nstderr: {stderr}",
             output.status
         );
+    }
+
+    /// A server that accepts connections and never answers them.
+    fn start_hanging_server() -> (std::net::SocketAddr, std::thread::JoinHandle<()>) {
+        use std::io::Read;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind the hanging server");
+        let address = listener.local_addr().expect("local address");
+        let handle = std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else {
+                    break;
+                };
+                // Hold each connection open until the engine closes it.
+                let mut buffer = [0u8; 1024];
+                while let Ok(read) = stream.read(&mut buffer) {
+                    if read == 0 {
+                        break;
+                    }
+                }
+            }
+        });
+        (address, handle)
+    }
+
+    /// Navigates to a page that loads, then to a server that never answers.
+    /// Returns how long the failed navigation took.
+    fn hanging_navigation() -> Result<std::time::Duration, String> {
+        let (address, server) = start_hanging_server();
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        let page = "<html><head><style>html,body{margin:0;background:white}body>div{width:240px;height:160px;background:rgb(215,38,61);color:white}</style></head><body><div>first-page</div></body></html>";
+        renderer.navigate(&format!("data:text/html,{page}"))?;
+        let started = std::time::Instant::now();
+        // Only the navigation that never answers gets the short limit.
+        std::env::set_var("RV8_LOAD_TIMEOUT_SECS", "1");
+        let result = renderer.navigate(&format!("http://{address}/"));
+        std::env::remove_var("RV8_LOAD_TIMEOUT_SECS");
+        let error = match result {
+            Ok(()) => String::new(),
+            Err(error) => error,
+        };
+        let elapsed = started.elapsed();
+        drop(server);
+        if error.is_empty() {
+            return Err("navigation to a server that never answers returned Ok".to_string());
+        }
+        if !error.contains("load did not finish within 1 seconds") {
+            return Err(format!("expected a load timeout error, got {error:?}"));
+        }
+        if elapsed > std::time::Duration::from_secs(10) {
+            return Err(format!("the failed navigation took {elapsed:?}"));
+        }
+        // The renderer must still load a page after a failed navigation. Servo
+        // keeps the unfinished navigation pending, so this load needs the new
+        // webview that navigate makes for it.
+        let next = "<html><head><style>html,body{margin:0;background:white}body>div{width:240px;height:160px;background:rgb(215,38,61);color:white}</style></head><body><div>recovered</div></body></html>";
+        renderer.navigate(&format!("data:text/html,{next}"))?;
+        let pixels = wait_for_box_pixels(&mut renderer, |pixels| pixels > 20_000)?;
+        if pixels == 0 {
+            return Err("no frame of the page loaded after the failed navigation".to_string());
+        }
+        Ok(elapsed)
+    }
+
+    /// Returns how long a first page's first frame took from the start of
+    /// navigation. Navigation used to wait a fixed 3.5 seconds first.
+    fn first_frame_time() -> Result<std::time::Duration, String> {
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        let page = "<html><head><style>html,body{margin:0;background:white}body>div{width:240px;height:160px;background:rgb(215,38,61);color:white}</style></head><body><div>first-frame</div></body></html>";
+        let started = std::time::Instant::now();
+        renderer.navigate(&format!("data:text/html,{page}"))?;
+        let pixels = wait_for_box_pixels(&mut renderer, |pixels| pixels > 20_000)?;
+        if pixels == 0 {
+            return Err("no frame with the page's box arrived".to_string());
+        }
+        let elapsed = started.elapsed();
+        if elapsed >= std::time::Duration::from_secs(3) {
+            return Err(format!("the first frame took {elapsed:?}"));
+        }
+        Ok(elapsed)
+    }
+
+    /// Navigation reports a load that never finishes, and the first frame of a
+    /// page arrives without a fixed wait.
+    #[test]
+    fn navigation_reports_failure_and_frames_arrive_quickly() {
+        let exe = std::env::current_exe().expect("current exe");
+        for (marker, check) in [
+            (
+                "RV8_CHILD_TEST_NAV_HANG",
+                hanging_navigation as fn() -> Result<std::time::Duration, String>,
+            ),
+            ("RV8_CHILD_TEST_NAV_FRAME", first_frame_time),
+        ] {
+            if std::env::var_os(marker).is_some() {
+                let code = match check() {
+                    Ok(elapsed) => {
+                        println!("navigation check {marker} passed in {elapsed:?}");
+                        0
+                    }
+                    Err(error) => {
+                        eprintln!("navigation check {marker} failed: {error}");
+                        1
+                    }
+                };
+                std::process::exit(code);
+            }
+
+            // Servo initialises once per process, so each check runs in a child.
+            // The child must report that it ran its check, because a child that
+            // matches no test exits successfully without checking anything.
+            let output = std::process::Command::new(exe.clone())
+                .arg(harness_test_name(
+                    "navigation_reports_failure_and_frames_arrive_quickly",
+                ))
+                .args(["--exact", "--nocapture"])
+                .env(marker, "1")
+                .output()
+                .expect("spawn child test");
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                stdout.contains(&format!("navigation check {marker} passed")),
+                "child ran no check: {:?}\nstdout: {stdout}\nstderr: {stderr}",
+                output.status
+            );
+            assert!(
+                output.status.success(),
+                "child check failed: {:?}\nstdout: {stdout}\nstderr: {stderr}",
+                output.status
+            );
+        }
     }
 
     #[test]
