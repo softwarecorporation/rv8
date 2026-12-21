@@ -28,7 +28,12 @@ Until this is done, the engine can render pages but cannot run the scripts that 
 - [ ] Run every test in one `cargo test --features servo-render`. Servo starts once per process, so a second test that starts Servo panics with `Already initialized`. Each such test needs its own process.
 - [ ] Fix `test_servo_host_navigate`. It passes without running its check, because its child filter matches no tests.
 - [ ] Fix `tests/viewportd_tests.rs`. It waits 500 ms for a frame, and the first frame arrives after about 4.6 s.
-- [ ] Find out why a second page load in one process crashed a Servo style thread in one experiment.
+- [ ] Find out why loading a second page in one process crashes a Servo style thread. To reproduce, with the `servo-render` feature and the Servo fork at commit `1afd527`:
+  1. Create one `ServoRenderer` and navigate it to a blank `data:` page. Capture a frame.
+  2. Navigate the same renderer to a page with a `<style>` block and a `<script>`. Capture a frame again.
+  3. The second load logs a panic from `StyleThread#1` at `ConcreteInheritTypes.rs:15`, `called Result::unwrap() on an Err value: ()`, inside `EventTarget::type_id`. The load does not reach `Complete` within 15 seconds and the frame is blank.
+
+  Loading the same page as the first navigation works. The cause is not isolated.
 
 ## Host protocol (`viewportd`)
 
