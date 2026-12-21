@@ -44,7 +44,7 @@ A page whose script never ends: `viewportd` reports the failed load, refuses a p
 
 A crash: the engine ends the process with exit code 1, and a new process that the host starts draws a page.
 
-A load has 180 seconds to finish by default. The host can set `RV8_LOAD_TIMEOUT_SECS` to change that.
+A load has 60 seconds to finish by default. The host can set `RV8_LOAD_TIMEOUT_SECS` to change that.
 
 ## 8. Pass Rover’s WebKit acceptance suite: not passed
 

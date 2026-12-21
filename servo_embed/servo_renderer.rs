@@ -112,6 +112,14 @@ impl WebViewDelegate for EmbedderDelegate {
     }
 }
 
+/// How many seconds a load may take before it is reported as failed. A
+/// person waiting at the bar should not wait minutes to learn that a page
+/// will not come. `RV8_LOAD_TIMEOUT_SECS` changes the limit.
+fn load_timeout_secs() -> u64 {
+    std::env::var("RV8_LOAD_TIMEOUT_SECS")
+        .ok()
+        .and_then(|seconds| seconds.parse().ok())
+        .unwrap_or(if cfg!(test) { 15 } else { 60 })
 /// Keep Soliloquy V8 dispatcher DOM reads aligned with Servo WebView state.
 fn sync_soliloquy_webview_snapshot(webview: &WebView) {
     let id = webview.id();
@@ -425,7 +433,7 @@ impl ServoRenderer {
     /// Loads `url` and waits until it has finished loading and a frame of it
     /// has arrived.
     ///
-    /// A load that does not finish within `RV8_LOAD_TIMEOUT_SECS` seconds, 180
+    /// A load that does not finish within `RV8_LOAD_TIMEOUT_SECS` seconds, 60
     /// by default, or a frame that does not arrive within 45 seconds, is an
     /// error. After a load that does not finish, the next navigation gets a
     /// new web view.
@@ -492,10 +500,7 @@ impl ServoRenderer {
         self.tick();
         if !self.polyfills_installed {
             if !self.load_complete.load(Ordering::Relaxed) {
-                let load_timeout_secs = std::env::var("RV8_LOAD_TIMEOUT_SECS")
-                    .ok()
-                    .and_then(|s| s.parse().ok())
-                    .unwrap_or(if cfg!(test) { 15 } else { 180 });
+                let load_timeout_secs = load_timeout_secs();
                 if started.elapsed() < Duration::from_secs(load_timeout_secs) {
                     return None;
                 }
@@ -539,10 +544,7 @@ impl ServoRenderer {
         flags.load_complete.store(false, Ordering::Relaxed);
         flags.head_parsed.store(false, Ordering::Relaxed);
         flags.frame_ready.store(false, Ordering::Relaxed);
-        let load_timeout_secs = std::env::var("RV8_LOAD_TIMEOUT_SECS")
-            .ok()
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(if cfg!(test) { 15 } else { 180 });
+        let load_timeout_secs = load_timeout_secs();
         self.pump_until(
             || flags.load_complete.load(Ordering::Relaxed),
             Duration::from_secs(load_timeout_secs),
