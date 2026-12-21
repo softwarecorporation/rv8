@@ -6,7 +6,7 @@ A standalone browser-engine repo for Soliloquy and Roverite, combining Servo ren
 
 | Repo | Role |
 |------|------|
-| **this repo** (`atechnology-company/rv8`) | Canonical browser engine: multi-process IPC, Servo embed, V8, storage, extensions, `viewportd` |
+| **this repo** (`softwarecorporation/rv8`) | Canonical browser engine: multi-process IPC, Servo embed, V8, storage, extensions, `viewportd` |
 | [`atechnology-company/soliloquy`](https://github.com/atechnology-company/soliloquy) | Appliance runtime; in-tree `src/rv8` stays aligned with this repo |
 | `roverite` | Desktop app shell (`src/bin/roverite.rs`) |
 
@@ -38,14 +38,21 @@ RV8 uses a Chrome-like multi-process architecture:
 └─────────────────────────────────────────────────────────┘
 ```
 
-## Features
+## Status
 
-- **V8 JavaScript Engine**: TurboFan + Sparkplug compilation
-- **Servo Rendering**: WebRender-based GPU rendering
-- **WebExtensions API Adapter**: Manifest V2/V3 + WebKit/Chromium/Firefox namespace parity scaffold
-- **Chrome-like Optimizations**: Tab discarding, prefetching, code caching
-- **Multi-Process**: Sandboxed renderers, site isolation
-- **Modern Standards**: HTTP/3, Web APIs, DevTools Protocol
+What works today, checked on macOS:
+
+- Servo parses, lays out and paints static pages through the `servo-render` feature. `viewportd` returns frames and page metadata for local and remote pages.
+- V8 runs page scripts. `cargo test --features servo-render servo_v8_linking_smoke` passes.
+- Storage, cookies, IndexedDB, networking, extensions and the optimization modules have unit tests, and `cargo test` passes with the default features.
+
+What does not work yet:
+
+- Page scripts have no DOM. In the V8 context of a page, `document`, `window`, `location`, `navigator`, `fetch` and `setTimeout` are `undefined`. Servo's DOM bindings stop inside the V8 shim; [TODO.md](TODO.md) lists where.
+- The smoke test's `document.readyState` and `document.title` checks are answered from a snapshot of the page that the embedder keeps, not from the page's own script context.
+- Interface names such as `HTMLElement` are not resolved on the page's global object.
+- The multi-process tab model does not open a tab on macOS, and the `single-process` feature has no effect.
+- Uncaught page-script errors are printed to stdout, which is also the frame channel of `viewportd`.
 
 ## `viewportd` (host embed protocol)
 
@@ -65,22 +72,26 @@ RV8_VIEWPORT_WIDTH=1280 RV8_VIEWPORT_HEIGHT=800 ./target/debug/viewportd
 | Scroll | `SCROLL 0.0 120.0` (device pixels; positive `y` reveals content below) |
 | Quit | `QUIT` |
 
-**Stdout:** `RV8M` metadata frames (title/url), then `RV8F` length-prefixed RGBA frames. See `src/bin/viewportd.rs` and `servo_embed/viewport.rs`.
+**Stdout:** `RV8M` metadata frames (title/url), then `RV8F` frames. A frame has a 24-byte header, `RV8F`, a `u64` generation, `u32` width, `u32` height and `u32` byte length, all little-endian, followed by the pixels. Pixel bytes are in BGRA order on macOS: a page colour of `#0b5fff` comes back as `(255, 95, 11, 255)`. The first frame follows a fixed 3.5 second settle after load, about 4.6 seconds after `NAV` for a local page. Keep reading stdout, because the daemon blocks when its output is not drained. See `src/bin/viewportd.rs` and `servo_embed/viewport.rs`.
 
 Product-side clients should stay thin (`roverite`); engine behavior, extensions, and polyfills belong here in `rv8`.
 
 ## Quick Start
 
+The Servo submodule and the crepuscularity checkout must be present. On a developer machine, point the `SOLILOQUY_*` data directories at a writable folder first. Both are described in [AGENTS.md](AGENTS.md).
+
 ```bash
 # Build
 cargo build
 
-# Run
-cargo run -- https://example.com
+# Build with Servo rendering
+cargo build --features servo-render
 
-# Run with single-process (debugging)
-cargo run --features single-process -- https://example.com
+# Run. This starts the multi-process browser process.
+cargo run -- https://example.com
 ```
+
+`--features single-process` currently has no effect, and the multi-process browser cannot open a tab on macOS.
 
 ## Structure
 

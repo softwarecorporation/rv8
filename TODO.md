@@ -1,214 +1,92 @@
 # RV8 Browser Engine - TODO List
 
 ## Overview
-**RV8** (Roverate V8) is a standalone browser engine combining Servo's rendering with V8's JavaScript execution, featuring Chrome-like multi-process architecture and optimizations.
 
----
+**RV8** (Roverate V8) is a standalone browser engine that combines Servo's rendering with V8's JavaScript execution, in a Chrome-like multi-process architecture.
 
+This list tracks what is verified to work, what exists but is not exercised end to end, and what is missing. "Verified" means it was run on macOS in December 2026.
 
-## Phase 1: Core Infrastructure ✅ (Scaffolding Complete)
+## Top priority: DOM bindings for page scripts
 
-### Browser Process
-- [x] Create `Browser` struct with tab management
-- [x] Create `Tab` struct with navigation
-- [x] Create `BrowserConfig` with Chrome-like options
-- [x] Create `NavigationController` for history
-- [x] Create `ProcessManager` for multi-process
+Page scripts run in V8 but cannot see the DOM. In a page's script context, `document`, `window`, `location`, `navigator`, `fetch`, `setTimeout` and every DOM interface are `undefined`. Servo's 539 WebIDL interfaces do not reach V8.
 
-### Optimizations
-- [x] Create `OptimizationFlags` with Chrome-like settings
-- [x] Create `PerformanceMonitor` for metrics
-- [x] Create `V8Optimizations` settings
-- [x] Create `RenderOptimizations` settings
-- [x] Create `MemoryOptimizer` stub
-- [x] Create `Preloader` for prefetching
+The bindings stop in the V8 shim, `third_party/servo/support/js_stub`:
 
-### Module Stubs
-- [x] Renderer module structure
-- [x] JavaScript module structure
-- [x] Compositor module structure
-- [x] Networking module structure
-- [x] Storage module structure
-- [x] IPC module structure
+- [ ] Define attributes on the page's objects. The window's attribute list, which includes `document`, reaches `define_guarded_properties` in `third_party/servo/components/script_bindings/interface.rs`, which calls `define_properties` in `support/js_stub/src/lib.rs`. That function returns success without defining anything.
+- [ ] Define methods as functions. `js_new_function` in `support/js_stub/src/v8_glue.rs` creates a plain object and stores it in a side table that page scripts cannot see.
+- [ ] Dispatch native getters, methods and setters. `call_jit_getter_op`, `call_jit_method_op` and `call_jit_setter_op` in `v8_glue.rs` return false without calling the generated code.
+- [ ] Expose interface names such as `HTMLElement` on the page's global object. The shim never calls the global object's resolve hook, and the pinned `rusty_v8` (0.32.1) has no named-property interceptor, so the names need another route, such as defining them eagerly.
+- [ ] Add a gate in which a page script creates an element and the element appears in the rendered frame.
 
----
+Until this is done, the engine can render pages but cannot run the scripts that real pages depend on.
 
-## Phase 2: Rendering Engine (Servo Integration)
+## Servo rendering (`servo-render` feature)
 
-### HTML/CSS Processing
-- [ ] Integrate html5ever for HTML parsing
-- [ ] Integrate cssparser for CSS parsing
-- [ ] Create DOM tree representation
-- [ ] Create style system integration
-- [ ] Implement layout engine (from Servo)
+- [x] Parse, lay out and paint static pages. Verified with `cargo test --features servo-render servo_v8_linking_smoke` and with local pages through `viewportd`.
+- [x] Run page scripts in V8.
+- [ ] DOM access from page scripts. See the section above.
+- [ ] Run every test in one `cargo test --features servo-render`. Servo starts once per process, so a second test that starts Servo panics with `Already initialized`. Each such test needs its own process.
+- [ ] Fix `test_servo_host_navigate`. It passes without running its check, because its child filter matches no tests.
+- [ ] Fix `tests/viewportd_tests.rs`. It waits 500 ms for a frame, and the first frame arrives after about 4.6 s.
+- [ ] Find out why a second page load in one process crashed a Servo style thread in one experiment.
 
-### WebRender Integration
-- [ ] Set up wgpu renderer
-- [ ] Create tile-based rendering pipeline
-- [ ] Implement display list builder
-- [ ] Create layer compositor
-- [ ] Implement hardware accelerated scrolling
+## Host protocol (`viewportd`)
 
-### Servo Fork Work
-- [ ] Clone atechnology-company/servo fork
-- [ ] Remove SpiderMonkey from components/script
-- [ ] Create V8 bindings for script execution
-- [ ] Wire up DOM events to V8
+- [x] Navigate and quit, with metadata and pixel frames on stdout. Verified for local pages over `file://` and HTTP.
+- [ ] Check the effect of the resize, scroll, find in page and click commands. `viewportd` accepts them, but their output was not verified.
+- [ ] Return frames in RGBA, or document BGRA. Frame bytes are in BGRA order on macOS, although the README used to say RGBA.
+- [ ] Send uncaught page-script errors to stderr. Today they are printed to stdout, which also carries frames.
+- [ ] Shorten the fixed 3.5 second settle before the first frame.
 
----
+## JavaScript (`js/`)
 
-## Phase 3: JavaScript Engine (V8 Integration)
+- [x] V8 wrapper, inspector and worker modules with unit tests. They pass with the default features.
+- [ ] Standalone V8 with Servo rendering. `servo-render` and `rv8-v8` are mutually exclusive, and `tests/web_api_live.rs` is not run in CI.
 
-### V8 Wrapper
-- [ ] Initialize rusty_v8 properly
-- [ ] Create isolate management
-- [ ] Implement script execution
-- [ ] Handle exceptions and errors
-- [ ] Implement code caching
+## Multi-process architecture
 
-### DOM Bindings
-- [ ] Implement Element class in V8
-- [ ] Implement Document class in V8
-- [ ] Implement Node class in V8
-- [ ] Implement Event system
-- [ ] Implement CSS style bindings
+- [x] Browser, tab, navigation and process-manager modules with unit tests.
+- [ ] Open a tab on macOS. `spawn_renderer_process` in `core/process_manager.rs` rejects the dotted IPC server name with `Failed to open new tab: Invalid server name`.
+- [ ] Wire up or remove the `single-process` feature. Nothing reads it today.
+- [ ] Sandbox renderers, recover from renderer crashes, and isolate sites.
+- [ ] GPU process. `compositor/` and the process-manager hooks are placeholders.
+- [ ] Check the multi-process model on Linux. Its tests do not open a page.
 
-### Web APIs
-- [ ] Implement console API
-- [ ] Implement setTimeout/setInterval
-- [ ] Implement fetch API
-- [ ] Implement localStorage/sessionStorage
-- [ ] Implement requestAnimationFrame
+## Networking, storage and extensions
 
----
+- [x] sled-backed storage for cookies, session state and IndexedDB, with unit tests.
+- [x] `NetworkManager` with a reqwest client, a priority queue and prefetch modules, with unit tests.
+- [x] Disk and unified cache modules in `crates/rv8_browser_optimizations`, with unit tests.
+- [x] WebExtensions adapter for manifests, matchers, permissions and storage, with unit tests.
+- [ ] Exercise these against real pages and real extensions. They are not connected to page loads through `servo-render`, which builds Servo with its own defaults (`servo_embed/servo_renderer.rs`).
+- [ ] HTTP/3 and certificate handling.
 
-## Phase 4: Multi-Process Architecture
+## Shells and tooling
 
-### Process Management
-- [ ] Implement actual process spawning
-- [ ] Create sandboxing for renderer processes
-- [ ] Implement process crash recovery
-- [ ] Add site isolation support
+- [ ] `roverite` desktop shell (`chrome` feature). CI does not build it.
+- [ ] DevTools protocol and inspector panels beyond the unit-tested message handling.
+- [ ] One cross-platform boot benchmark, once page scripts can touch the DOM.
 
-### IPC System
-- [ ] Implement ipc-channel integration
-- [ ] Create message serialization
-- [ ] Implement async message handling
-- [ ] Add shared memory for frames
+## Build commands
 
-### GPU Process
-- [ ] Implement GPU process initialization
-- [ ] Create command buffer system
-- [ ] Implement texture sharing
-- [ ] Add hardware overlay support
-
----
-
-## Phase 5: Networking
-
-### HTTP Stack
-- [ ] Implement reqwest-based client
-- [ ] Add connection pooling
-- [ ] Implement QUIC/HTTP3 support
-- [ ] Add certificate validation
-
-### Caching
-- [ ] Implement disk cache
-- [ ] Add memory cache
-- [ ] Implement cache invalidation
-- [ ] Add prefetch support
-
-### Cookies & Storage
-- [ ] Implement cookie jar with sled
-- [ ] Add SameSite support
-- [ ] Implement IndexedDB stub
-- [ ] Add localStorage/sessionStorage
-
----
-
-## Phase 6: UI & Window Management
-
-### Window System
-- [ ] Implement winit window creation
-- [ ] Add multi-window support
-- [ ] Implement fullscreen mode
-- [ ] Add minimize/maximize/restore
-
-### Tab UI
-- [ ] Create tab bar renderer
-- [ ] Implement tab switching
-- [ ] Add tab drag-and-drop
-- [ ] Implement tab preview
-
-### Address Bar & Chrome
-- [ ] Create address bar input
-- [ ] Implement URL autocomplete
-- [ ] Add navigation buttons
-- [ ] Implement settings menu
-
----
-
-## Phase 7: DevTools
-
-### Inspector
-- [ ] Implement CDP (Chrome DevTools Protocol)
-- [ ] Create element inspector
-- [ ] Add DOM tree view
-- [ ] Implement style editor
-
-### Console
-- [ ] Create console panel
-- [ ] Implement log filtering
-- [ ] Add REPL functionality
-- [ ] Implement object inspection
-
-### Network Panel
-- [ ] Create request list
-- [ ] Implement timing waterfall
-- [ ] Add request/response viewer
-- [ ] Implement HAR export
-
----
-
-## Phase 8: Testing & Quality
-
-### Unit Tests
-- [ ] Test browser creation
-- [ ] Test tab management
-- [ ] Test navigation
-- [ ] Test V8 execution
-
-### Integration Tests
-- [ ] Test full page loads
-- [ ] Test JavaScript execution
-- [ ] Test CSS rendering
-- [ ] Test network requests
-
-### Performance Tests
-- [ ] Benchmark frame rendering
-- [ ] Benchmark JS execution
-- [ ] Benchmark page load times
-- [ ] Benchmark memory usage
-
----
-
-## Build Commands
+The Servo submodule and a crepuscularity checkout must be present. See [AGENTS.md](AGENTS.md).
 
 ```bash
 # Build RV8
-cargo build -p rv8
+cargo build
 
-# Run RV8
-cargo run -p rv8 -- https://example.com
+# Build with Servo rendering
+cargo build --features servo-render
 
-# Run tests
-cargo test -p rv8
+# Run tests with the default features
+cargo test
 
-# Run with optimizations
-cargo run -p rv8 --release -- https://example.com
+# Run the Servo smoke test
+cargo test --features servo-render servo_v8_linking_smoke
+
+# Run the browser process. Point the SOLILOQUY_* data directories at a writable folder first.
+cargo run -- https://example.com
 ```
-
----
 
 ## Architecture
 
@@ -225,34 +103,24 @@ cargo run -p rv8 --release -- https://example.com
 │  │              Renderer Process (per tab)          │   │
 │  │  ┌─────────┐  ┌────────────┐  ┌──────────────┐  │   │
 │  │  │ HTML/CSS│  │  Layout    │  │    V8 JS     │  │   │
-│  │  │ Parser  │  │  Engine    │  │    Engine    │  │   │
+│  │  │ (Servo) │  │  (Servo)   │  │  (js_stub)   │  │   │
 │  │  └─────────┘  └────────────┘  └──────────────┘  │   │
 │  └─────────────────────────────────────────────────┘   │
 ├─────────────────────────────────────────────────────────┤
 │  ┌────────────────┐  ┌────────────────────────────┐    │
 │  │  GPU Process   │  │     Network Process        │    │
-│  │  (Compositor)  │  │      (HTTP/Cache)          │    │
-│  └────────────────┘  └────────────────────────────┘    │
+│  │ (placeholder)  │  │   (reqwest, not wired to   │    │
+│  └────────────────┘  │    Servo page loads)       │    │
+│                      └────────────────────────────┘    │
 └─────────────────────────────────────────────────────────┘
 ```
 
----
+## Dependencies on other work
 
-## Dependencies on Other Work
-
-1. **Servo Fork** (atechnology-company/servo)
-   - Remove SpiderMonkey
-   - Expose layout/paint APIs
-   - Create embedding interface
-
-2. **rusty_v8 Fork** (atechnology-company/rusty_v8)
-   - May need custom patches for specific optimizations
-
----
+1. **Servo fork**: `softwarecorporation/servo`, branch `rv8`. It replaces SpiderMonkey with the V8-backed `js_stub`. At the pinned commit it is 54 commits ahead of upstream and 3,935 behind.
+2. **`rusty_v8` 0.32.1**: it has no named-property interceptor, which affects how interface names can be resolved.
 
 ## Notes
 
-- Start with single-process mode for easier debugging
-- Enable multi-process mode once IPC is solid
-- Focus on correctness before optimizations
-- Target Fedora Linux for initial testing
+- CI runs on Ubuntu 24.04 and covers the default build, the `servo-render` build and one Servo smoke test.
+- macOS was checked in December 2026. Servo rendering and the smoke test pass there, and the multi-process browser cannot open a tab.
