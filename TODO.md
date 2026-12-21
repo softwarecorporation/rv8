@@ -12,13 +12,15 @@ Page scripts run in V8 but cannot see the DOM. In a page's script context, `docu
 
 The bindings stop in the V8 shim, `third_party/servo/support/js_stub`:
 
-- [ ] Define attributes on the page's objects. The window's attribute list, which includes `document`, reaches `define_guarded_properties` in `third_party/servo/components/script_bindings/interface.rs`, which calls `define_properties` in `support/js_stub/src/lib.rs`. That function returns success without defining anything.
-- [ ] Define methods as functions. `js_new_function` in `support/js_stub/src/v8_glue.rs` creates a plain object and stores it in a side table that page scripts cannot see.
-- [ ] Dispatch native getters, methods and setters. `call_jit_getter_op`, `call_jit_method_op` and `call_jit_setter_op` in `v8_glue.rs` return false without calling the generated code.
+- [x] Define attributes on the page's objects. They are installed as script-level accessors, because V8 does not resolve bare identifiers through accessors installed with its embedding API. The window's attribute list, which includes `document`, reaches `define_guarded_properties` in `third_party/servo/components/script_bindings/interface.rs`, which calls `define_properties` in `support/js_stub/src/lib.rs`. That function returns success without defining anything.
+- [x] Define methods as functions. `js_new_function` in `support/js_stub/src/v8_glue.rs` creates a plain object and stores it in a side table that page scripts cannot see.
+- [x] Dispatch native getters, methods and setters. `call_jit_getter_op`, `call_jit_method_op` and `call_jit_setter_op` in `v8_glue.rs` return false without calling the generated code.
 - [ ] Expose interface names such as `HTMLElement` on the page's global object. The shim never calls the global object's resolve hook, and the pinned `rusty_v8` (0.32.1) has no named-property interceptor, so the names need another route, such as defining them eagerly.
-- [ ] Add a gate in which a page script creates an element and the element appears in the rendered frame.
+- [x] Add a gate in which a page script creates an element and the element appears in the rendered frame. It is `page_script_created_element_renders`.
+- [ ] Use more of the DOM from page scripts and check each step with a test: reading and writing attributes, events, timers, `fetch`, storage and style changes.
+- [ ] Return values that are not objects, such as numbers with fractions, without loss. The shim stores those as strings.
 
-Until this is done, the engine can render pages but cannot run the scripts that real pages depend on.
+A page script can create and attach an element today. Most scripts on real pages still cannot run, because they need the DOM features listed above.
 
 ## Servo rendering (`servo-render` feature)
 
@@ -26,7 +28,7 @@ Until this is done, the engine can render pages but cannot run the scripts that 
 - [x] Run page scripts in V8.
 - [ ] DOM access from page scripts. See the section above.
 - [ ] Run every test in one `cargo test --features servo-render`. Servo starts once per process, so a second test that starts Servo panics with `Already initialized`. Each such test needs its own process.
-- [ ] Fix `test_servo_host_navigate`. It passes without running its check, because its child filter matches no tests.
+- [x] Fix `test_servo_host_navigate`. It now checks that its child ran.
 - [ ] Fix `tests/viewportd_tests.rs`. It waits 500 ms for a frame, and the first frame arrives after about 4.6 s.
 - [ ] Find out why loading a second page in one process crashes a Servo style thread. To reproduce, with the `servo-render` feature and the Servo fork at commit `1afd527`:
   1. Create one `ServoRenderer` and navigate it to a blank `data:` page. Capture a frame.
@@ -122,8 +124,8 @@ cargo run -- https://example.com
 
 ## Dependencies on other work
 
-1. **Servo fork**: `softwarecorporation/servo`, branch `rv8`. It replaces SpiderMonkey with the V8-backed `js_stub`. At the pinned commit it is 54 commits ahead of upstream and 3,935 behind.
-2. **`rusty_v8` 0.32.1**: it has no named-property interceptor, which affects how interface names can be resolved.
+1. **Servo fork**: `softwarecorporation/servo`. The `rv8` branch replaces SpiderMonkey with the V8-backed `js_stub`. RV8's `rover-gates` branch pins the fork's `rover-gates` branch, which adds the binding bridge in `support/js_stub/src/bindings_bridge.rs`. The fork is 54 commits ahead of upstream and 3,935 behind.
+2. **`rusty_v8` 0.32.1**: it has no named-property interceptor, which affects how interface names can be resolved, and accessors installed with its embedding API do not serve bare identifiers in page script.
 
 ## Notes
 

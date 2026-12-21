@@ -31,12 +31,11 @@ Keep RV8 as a Servo-based browser engine with a narrow RV8 embedder API. Do not 
 
 ## Next work
 
-- Make DOM bindings reach page scripts. This comes before other engine work, because a page's script context has no `document` today.
-  - The window's attribute list, which includes `document`, reaches `define_guarded_properties` (`third_party/servo/components/script_bindings/interface.rs`). It calls `define_properties` in the V8 shim (`third_party/servo/support/js_stub/src/lib.rs`), which returns success without defining anything.
-  - Methods become plain objects instead of functions (`js_new_function` in `third_party/servo/support/js_stub/src/v8_glue.rs`), stored where page scripts cannot see them.
-  - The native getter, method and setter dispatch functions in `v8_glue.rs` return false without calling the generated code.
-  - The shim never calls the global object's resolve hook, and the pinned `rusty_v8` has no named-property interceptor, so interface names need another route, such as defining them eagerly.
-- Run each Servo test in its own process, and fix `test_servo_host_navigate`, which passes without running its check.
+- Make more DOM bindings reach page scripts. A page script can create an element and append it since the binding bridge (`support/js_stub/src/bindings_bridge.rs` in the Servo fork) puts attributes and methods on the V8 objects and routes calls into the generated natives.
+  - Interface names such as `HTMLElement` are still not resolved on the page's global object. The shim never calls the global object's resolve hook, and the pinned `rusty_v8` has no named-property interceptor, so the names need another route, such as defining them eagerly.
+  - Attributes, events, timers, `fetch` and storage have not been exercised from page script.
+  - Each step needs a test like `page_script_created_element_renders`.
+- Run each Servo test in its own process. `test_servo_host_navigate` now checks that its child ran.
 - Fix the multi-process renderer spawn on macOS, and wire up or remove the `single-process` feature.
 - Decide whether to move the Servo fork closer to upstream before investing in the shim. The `rv8` branch of `softwarecorporation/servo` is 3,935 commits behind upstream.
 - Add one cross-platform boot benchmark once page scripts can touch the DOM.

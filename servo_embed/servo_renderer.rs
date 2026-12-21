@@ -787,6 +787,105 @@ mod tests {
         }
     }
 
+    fn is_box_pixel(pixel: &[u8]) -> bool {
+        // One bright colour channel and two dark ones, in any channel order,
+        // so the check does not depend on whether frames are RGBA or BGRA.
+        // Only the test box's colour matches; the page is otherwise black on
+        // white.
+        let colour = &pixel[..3];
+        let bright = colour.iter().filter(|c| **c > 150).count();
+        let dark = colour.iter().filter(|c| **c < 110).count();
+        bright == 1 && dark == 2
+    }
+
+    fn box_pixels(frame: &RenderFrame) -> usize {
+        frame
+            .pixels
+            .chunks_exact(4)
+            .filter(|pixel| is_box_pixel(pixel))
+            .count()
+    }
+
+    /// Load a page whose own script creates an element and returns how many
+    /// box-coloured pixels the frame holds. The page is blank white until its
+    /// script adds the box, so those pixels can only come from the created
+    /// element.
+    fn created_element_box_pixels() -> Result<usize, String> {
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        // A `data:` address is not percent-decoded, so the page has no spaces or
+        // `#` characters in it.
+        let page = "<html><head><style>html,body{margin:0;background:white}body>div{width:240px;height:160px;background:rgb(215,38,61);color:white}</style></head><body><script>box=document.createElement('div');box.id='created';box.textContent='created-by-page-script';document.body.appendChild(box);</script></body></html>";
+        renderer.navigate(&format!("data:text/html,{page}"))?;
+        // The script changes the document while it loads. Layout and paint of
+        // the change follow on other threads, so keep capturing frames until the
+        // box shows or ten seconds pass.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut generation = 1;
+        loop {
+            if let Some(frame) = renderer.capture_frame(generation) {
+                generation += 1;
+                let pixels = box_pixels(&frame);
+                if pixels > 0 {
+                    return Ok(pixels);
+                }
+            }
+            if std::time::Instant::now() >= deadline {
+                return Ok(0);
+            }
+            renderer.tick();
+        }
+    }
+
+    /// A page script calls `document.createElement` and the new element appears
+    /// in the rendered frame.
+    #[test]
+    fn page_script_created_element_renders() {
+        let exe = std::env::current_exe().expect("current exe");
+        if std::env::var_os("RV8_CHILD_TEST_CREATED_ELEMENT").is_some() {
+            // Exit with a code rather than panicking, so a failure inside Servo
+            // cannot leave the child hanging at teardown.
+            let code = match created_element_box_pixels() {
+                Ok(count) if count > 20_000 => {
+                    println!("created-element box pixels: {count}");
+                    0
+                }
+                Ok(count) => {
+                    eprintln!(
+                        "expected more than 20000 box pixels from the script-created element, found {count}"
+                    );
+                    1
+                }
+                Err(error) => {
+                    eprintln!("created-element check failed: {error}");
+                    2
+                }
+            };
+            std::process::exit(code);
+        }
+
+        // Servo initialises once per process, so the check runs in a child. The
+        // child must report that it ran the check, because a child that matches
+        // no test exits successfully without checking anything.
+        let output = std::process::Command::new(exe)
+            .arg(harness_test_name("page_script_created_element_renders"))
+            .args(["--exact", "--nocapture"])
+            .env("RV8_CHILD_TEST_CREATED_ELEMENT", "1")
+            .output()
+            .expect("spawn child test");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stdout.contains("created-element box pixels"),
+            "child ran no check: {:?}\nstdout: {stdout}\nstderr: {stderr}",
+            output.status
+        );
+        assert!(
+            output.status.success(),
+            "child check failed: {:?}\nstdout: {stdout}\nstderr: {stderr}",
+            output.status
+        );
+    }
+
     #[test]
     fn servo_v8_linking_smoke() {
         let mut renderer = ServoRenderer::new(800, 600).expect("servo renderer");

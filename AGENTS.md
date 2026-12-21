@@ -6,7 +6,7 @@ RV8 is a multi-process browser **engine** (Servo rendering + V8 JS via `js_stub`
 
 Two sibling checkouts are needed. CI (`.github/workflows/ci.yml`) sets up both.
 
-- The Servo submodule `third_party/servo`, pinned to the `rv8` branch of `softwarecorporation/servo`: `git submodule update --init third_party/servo`.
+- The Servo submodule `third_party/servo`, pinned to a commit of the `rover-gates` branch of `softwarecorporation/servo`. That branch adds the V8 binding bridge to the `rv8` branch: `git submodule update --init third_party/servo`.
 - A crepuscularity checkout at `../crepuscularity`, at commit `9f211477389c2bff4ad56639eb5646ba313015d7`. RV8 depends on `crepuscularity-gpui` by path. The crate is optional and is only compiled with the `chrome` feature, but cargo still loads its manifest, so `Cargo.lock` resolves only with that commit beside the checkout.
 
 ```bash
@@ -28,7 +28,7 @@ cargo run -- https://example.com
 Limits to know when testing:
 
 - Servo initialises its options once per process. `cargo test --features servo-render` fails when run as one process, with `Already initialized` in `third_party/servo/components/config/opts.rs`. Run each test that starts Servo in its own process. CI runs only `servo_v8_linking_smoke`.
-- `test_servo_host_navigate` passes without running its check. Its child is started with a short name and `--exact`, which matches no test, and a run with zero tests exits successfully.
+- A test that starts Servo in a child process must check that the child ran its check. A filter that matches no test exits successfully, and `module_path!` includes the crate name while test names do not. Use `harness_test_name` in `servo_embed/servo_renderer.rs`, and have the child print a marker before it exits.
 - The `single-process` feature is declared but nothing reads it. `cargo run --features single-process -- URL` starts the multi-process manager, the same as the default build.
 - On macOS the multi-process manager cannot open a tab. `spawn_renderer_process` in `core/process_manager.rs` rejects the dotted IPC server name with `Failed to open new tab: Invalid server name`.
 - CI does not build the `chrome` feature or the `roverite` binary.
