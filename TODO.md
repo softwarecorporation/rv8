@@ -25,8 +25,10 @@ The bindings stop in the V8 shim, `third_party/servo/support/js_stub`:
 - [ ] Expose interface constructors to page scripts. `new MouseEvent('click')` fails with `MouseEvent is not a constructor`, for the same reason that interface names such as `HTMLElement` are missing.
 - [x] Give each DOM object that is a proxy its own class. All of them shared the class of the one made last, so the `length` of a `querySelectorAll` result, `style` and `classList` failed.
 - [x] Tell page script why a native refused a value. The error now names the interface it expected.
-- [ ] Read `location` from the page itself. `location.href` works only as that exact string, which the embedder answers from a snapshot. Any other way of reading it fails.
-- [ ] Return element collections from the page. Reading the `length` of a `querySelectorAll` result fails.
+- [x] Read `location` from the page. A DOM proxy now keeps its expando, which holds the members a page cannot override, so `location.href` and the rest are read from the page. No script is answered from a snapshot any more.
+- [x] Return element collections from the page. Each DOM proxy is a script proxy whose traps call the binding of the page, so `nodes[0]` from `querySelectorAll`, `length`, `item` and a style by its name are read, and a style is set by its name. `page_script_reads_a_collection_by_number` checks them.
+- [x] Define a property instead of assigning it. The shim gave a new interface object its `name` and `length` with an assignment, which called the setter of the same name on a prototype of the page. The first use of an interface then failed, such as the options of a select.
+- [x] Give a native `undefined` for an argument the caller did not pass. A method called with fewer arguments than it has optional parameters read past its arguments, so `getComputedStyle(element)` failed once other scripts had run.
 
 A page script can create and attach an element today. Most scripts on real pages still cannot run, because they need the DOM features listed above.
 
@@ -34,6 +36,7 @@ A page script can create and attach an element today. Most scripts on real pages
 
 - [x] Parse, lay out and paint static pages. Verified with `cargo test --features servo-render servo_v8_linking_smoke` and with local pages through `viewportd`.
 - [x] Run page scripts in V8.
+- [x] Run every script the host evaluates in the page. The embedder used to answer a script that named none of `document`, `window.` and a few others in an isolate of its own, and `document.title` and `location.href` from a saved snapshot, so `typeof window` answered `undefined`. The dispatcher and the snapshot bridge are gone from the Servo fork.
 - [ ] DOM access from page scripts. See the section above.
 - [ ] Run every test in one `cargo test --features servo-render`. Servo starts once per process, so a second test that starts Servo panics with `Already initialized`. Each such test needs its own process.
 - [x] Fix `test_servo_host_navigate`. It now checks that its child ran.
@@ -45,11 +48,12 @@ A page script can create and attach an element today. Most scripts on real pages
 
 ## Rover's acceptance tests (`conformance/`)
 
-- [x] Run the 19 tests of Rover's browser automation on RV8. `conformance/runner` drives `rv8-conformance-renderer`, a binary of RV8, and prints one line per test. Two tests pass today.
-- [ ] Let page script read an item of a collection by its number, as in `nodes[0]` from `querySelectorAll`. Rover's page-reading script walks a page this way, so 15 tests fail at the page read until it works. The shim needs to answer a numeric property on a DOM proxy from the collection behind it.
-- [ ] Give the host a script world of its own on a page. Three tests ask for it, and Rover's reads must be safe from page script. `ServoRenderer` can only evaluate in the page's own world.
+- [x] Run Rover's browser-automation tests on RV8. `conformance/runner` drives `rv8-conformance-renderer`, a binary of RV8, and prints one line per test. Nine of the 22 tests pass today.
+- [x] Let page script read an item of a collection by its number, as in `nodes[0]` from `querySelectorAll`. Rover's page-reading script walks a page this way and now finishes.
+- [ ] Give the host a script world of its own on a page. Seven tests need it: four ask for it by name and three read the page in that world before a control is opened. Rover's reads must also be safe from page script. `ServoRenderer` can only evaluate in the page's own world.
+- [ ] Evaluate a script of the host in the page it was sent to when the page holds an iframe. The script runs in the frame instead, so a read of a page with an iframe returns the frame.
 - [ ] Share state between tabs of the suite's engine. The harness gives each tab its own process, while tabs of one `ServoRenderer` share cookies. Moving the harness to one process per engine is the next step once the page read works.
-- [ ] Trace the failures that remain after the page read works.
+- [ ] Trace the failures that remain after the host has its own world. One test times out while it reads a page of 260 controls. One reads a page before timers list its late controls. Two fail while a field or a choice is given text, and one finds no address in the page after tabs are reordered.
 
 ## Host protocol (`viewportd`)
 

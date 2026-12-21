@@ -30,16 +30,15 @@ test's own output.
 
 ## What the engine still lacks
 
-Two of the 19 tests pass today. The runner reads a page with Rover's own
-page-reading script, which runs in the page's script context. On RV8 that
-script fails today, so most tests fail before they check what they set out
-to. The engine still lacks:
+Nine of the 22 tests pass today. The runner reads a page with Rover's own
+page-reading script, which runs in the page's script context and finishes
+on RV8. The engine still lacks:
 
-- an item of a collection by its number, as in `nodes[0]` from
-  `querySelectorAll`. The page-reading script walks a page this way.
-- a script world of the host's own, which three tests ask for by name;
+- a script world of the host's own. Seven tests need it: four ask for it by
+  name, and three read the page in that world before a control is opened;
+- a read of the page itself, and not of its frame, when the page holds an
+  iframe;
 - constructors such as `Event`, which page script needs to dispatch an
   event.
 
-The `length` of a collection, `item`, `style`, `classList`, and
-`getComputedStyle` called on its own work.
+`docs/rover-gates.md` lists what each of the other failures stops at.

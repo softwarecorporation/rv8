@@ -1,6 +1,6 @@
 # RV8 contributor guide
 
-RV8 is a multi-process browser **engine** (Servo rendering + V8 JS via `js_stub`/`soliloquy_v8`; no SpiderMonkey/mozjs). Like an AOSP base platform crate: storage, IPC, renderer, networking, extensions.
+RV8 is a multi-process browser **engine** (Servo rendering + V8 JS through `js_stub`; no SpiderMonkey/mozjs). Like an AOSP base platform crate: storage, IPC, renderer, networking, extensions.
 
 ## Build and test
 

@@ -21,15 +21,14 @@ Keep RV8 as a Servo-based browser engine with a narrow RV8 embedder API. Do not 
 2. Treat `BrowserEngine` as the host API boundary: navigate, evaluate script, capture frame, resize, state getters. Add only methods real embedders need.
 3. Keep Servo changes isolated in `support/js_stub` unless a failing test proves a higher layer needs changes.
 4. Keep the smoke gates honest. One Servo smoke test exists today, `servo_v8_linking_smoke`, and CI runs only that one.
-   - It proves that Servo loads, lays out and paints a `data:` page and that V8 evaluates scripts.
-   - Its `document.readyState`, `document.title` and `location.href` checks are answered by the embedder's snapshot bridge (`soliloquy_bridge.rs` in the Servo fork), not by the page's script context.
+   - It proves that Servo loads, lays out and paints a `data:` page and that V8 evaluates scripts. Every script the embedder evaluates runs in the page, so its `document.readyState`, `document.title` and `location.href` come from the page's script context. The embedder's dispatcher, which answered some of them from an isolate of its own or from a snapshot, was removed.
    - `data_page_renders_with_layout` does not exist, and `engine_uses_configured_viewport` compiles only without `servo-render`.
    - Servo starts once per process, so each test that starts Servo needs its own process.
    - `navigation_reports_failure_and_frames_arrive_quickly` proves that a load which never finishes is reported as an error, that the first frame follows the load without a fixed wait, and that a page loads after a failed navigation. It starts Servo in two children, one per check.
    - `real_input_reaches_the_page` proves that a real click and real key presses reach a page: its own listeners run with the event, a click focuses an input, and keys type into it.
    - `page_read_matches_the_frame` proves that the host can read a page as data that matches the frame: a link, a button and a text field come back with their role, their name and their rectangle, and pixels inside each rectangle have the page's colours.
    - `tabs_keep_sign_in_in_each_tab` proves that tabs are open at once and keep a sign-in: a page sets a cookie in one tab, and two tabs opened afterwards receive it.
-   - The eighth gate, Rover's 19 acceptance tests, is not met: two pass and 17 fail. `conformance/runner` runs them against `rv8-conformance-renderer`. Most fail at Rover's page-reading script, which reads a collection by number, and RV8 does not answer that yet.
+   - The eighth gate, Rover's 22 acceptance tests, is not met: nine pass and 13 fail. `conformance/runner` runs them against `rv8-conformance-renderer`. Rover's page-reading script finishes on RV8 since a DOM proxy answers page script. Seven tests need a script world of the host's own, and `docs/rover-gates.md` lists what each other failure stops at.
    - Three tests in `tests/viewportd_tests.rs` prove that a crashed or hung page cannot take the host down. A load that never answers is reported within its limit while the daemon keeps answering, and the next load works. A page stuck in script is reported, and the daemon still quits when asked. A crash ends only the daemon, and a new one draws a page.
    - Add a gate in which a page script creates an element and the element appears in the frame. That is the first proof of DOM bindings.
 5. Keep process boundaries boring: browser owns tabs, storage, policy, and renderer lifecycle; renderer owns page execution and pixels.
@@ -40,11 +39,11 @@ Keep RV8 as a Servo-based browser engine with a narrow RV8 embedder API. Do not 
 - Make more DOM bindings reach page scripts. Since the binding bridge (`support/js_stub/src/bindings_bridge.rs` in the Servo fork) and the primitive conversions in the shim, a page script can create an element and append it, and the host can read attributes and measured layout from the page. `embedder_reads_live_dom` checks that host reads follow the page's layout.
   - Interface names such as `HTMLElement` are still not resolved on the page's global object. The shim never calls the global object's resolve hook, and the pinned `rusty_v8` has no named-property interceptor, so the names need another route, such as defining them eagerly. Interface constructors such as `MouseEvent` are missing for the same reason.
   - Mouse and key listeners run on one page since `IsCallable`, `Call` and the conversion of a DOM object to a script value were implemented in the shim. Other events, timers, `fetch`, storage and style changes made through `style` have not been exercised from page script or from the host.
-  - `location` is read only through the embedder's snapshot bridge. Reading it from the page fails.
+  - `location` is read from the page, and so is a style by its name. `page_script_reads_a_collection_by_number` checks them with a collection read by number.
   - Each step needs a test like `page_script_created_element_renders`.
 - Run each Servo test in its own process. `test_servo_host_navigate` now checks that its child ran.
-- Make Rover's page-reading script run on RV8. It needs an item of a collection by its number, and then the tests that fail for other reasons need tracing.
-- Give the host a script world of its own on a page. Three of Rover's tests ask for it.
+- Trace the tests of Rover's suite that still fail. The page-reading script runs; seven tests need a script world of the host's own, and the rest stop at errors that `docs/rover-gates.md` lists.
+- Give the host a script world of its own on a page. Seven of Rover's tests need it.
 - Find out why a navigation does not complete in the same process after a page is stuck in script. Until then the host replaces the `viewportd` process.
 - Decide whether the Servo fork should let a new navigation replace a pending one. Today the constellation drops a top-level navigation while an earlier one for the same webview has not finished. `navigate` works around a timed-out load by building a new webview, which discards the page that was on screen.
 - Fix the multi-process renderer spawn on macOS, and wire up or remove the `single-process` feature.

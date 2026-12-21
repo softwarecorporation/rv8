@@ -36,7 +36,6 @@ use surfman::{
 use dpi::PhysicalSize;
 use embedder_traits::{Scroll, WebViewPoint, WebViewVector};
 use servo::{
-    record_webview_history_change, record_webview_load_status, record_webview_page_title,
     DeviceIntPoint, DeviceIntRect, DeviceIntSize, DevicePoint, DeviceVector2D, EventLoopWaker,
     LoadStatus, RenderingContext, Servo, ServoBuilder, SoftwareRenderingContext, WebView,
     WebViewBuilder, WebViewDelegate,
@@ -97,19 +96,16 @@ impl WebViewDelegate for EmbedderDelegate {
         webview.paint();
     }
 
-    fn notify_load_status_changed(&self, webview: WebView, status: LoadStatus) {
+    fn notify_load_status_changed(&self, _webview: WebView, status: LoadStatus) {
         if status == LoadStatus::HeadParsed {
             self.head_parsed.store(true, Ordering::Relaxed);
         }
         if status == LoadStatus::Complete {
             self.load_complete.store(true, Ordering::Relaxed);
         }
-        sync_soliloquy_webview_snapshot(&webview);
     }
 
-    fn notify_page_title_changed(&self, webview: WebView, _title: Option<String>) {
-        sync_soliloquy_webview_snapshot(&webview);
-    }
+    fn notify_page_title_changed(&self, _webview: WebView, _title: Option<String>) {}
 }
 
 /// How many seconds a load may take before it is reported as failed. A
@@ -120,15 +116,6 @@ fn load_timeout_secs() -> u64 {
         .ok()
         .and_then(|seconds| seconds.parse().ok())
         .unwrap_or(if cfg!(test) { 15 } else { 60 })
-/// Keep Soliloquy V8 dispatcher DOM reads aligned with Servo WebView state.
-fn sync_soliloquy_webview_snapshot(webview: &WebView) {
-    let id = webview.id();
-    record_webview_page_title(id, webview.page_title());
-    record_webview_history_change(
-        id,
-        webview.url().map(|url| url.to_string()),
-    );
-    record_webview_load_status(id, webview.load_status());
 }
 
 struct EventLoopWakerImpl(Arc<AtomicBool>);
@@ -515,7 +502,6 @@ impl ServoRenderer {
                 return Some(Err("the renderer has no web view".to_string()));
             };
             self.install_polyfills(&webview);
-            sync_soliloquy_webview_snapshot(&webview);
             webview.paint();
             self.polyfills_installed = true;
             self.loaded_at = Some(Instant::now());
@@ -551,7 +537,6 @@ impl ServoRenderer {
         )
         .map_err(|_| format!("load did not finish within {load_timeout_secs} seconds"))?;
         self.install_polyfills(webview);
-        sync_soliloquy_webview_snapshot(webview);
         webview.paint();
         let frame_timeout_secs = if cfg!(test) { 10 } else { 45 };
         self.pump_until(
@@ -641,9 +626,6 @@ impl ServoRenderer {
             return Err("the last load did not finish".to_string());
         }
         let webview = extra.webview.clone();
-        if script_needs_page_dom_bridge(script) {
-            sync_soliloquy_webview_snapshot(&webview);
-        }
         let (tx, rx) = mpsc::channel();
         webview.evaluate_javascript(script, move |result| {
             let _ = tx.send(result);
@@ -832,25 +814,17 @@ impl ServoRenderer {
             .unwrap_or_default()
     }
 
-    /// Evaluate JavaScript via the Soliloquy V8 path (embedder dispatcher), with DOM-shaped
-    /// scripts routed through the live snapshot bridge when needed.
+    /// Evaluates `script` in the page and returns what it answered, as text.
     pub fn evaluate_script_sync(&mut self, script: &str) -> Result<String, String> {
         if let Some(reason) = self.page_unavailable() {
             return Err(reason);
         }
-        if script_needs_page_dom_bridge(script) {
-            self.evaluate_dom_via_bridge(script)
-        } else {
-            self.evaluate_raw(script)
-        }
+        self.evaluate_raw(script)
     }
 
-    /// Evaluate JavaScript against linked renderer/engine state.
-    /// Known live-DOM bridge properties sync first; other scripts fall through raw eval.
+    /// Evaluates `script` in the page behind a wrapper that names the page's
+    /// objects once, as the older paths that read them expect.
     pub fn evaluate_in_page_scope(&mut self, script: &str) -> Result<String, String> {
-        if script_needs_page_dom_bridge(script) {
-            return self.evaluate_dom_via_bridge(script);
-        }
         // ponytail: keep legacy wrapper for constellation/mozjs fall-through paths.
         let wrapped = format!(
             "(function(){{var w=globalThis,d=w.document,l=w.location,n=w.navigator,f=w.fetch;return eval({});}}).call(globalThis)",
@@ -899,12 +873,6 @@ impl ServoRenderer {
             return Err(reason);
         }
         use std::sync::mpsc;
-
-        if script_needs_page_dom_bridge(script) {
-            if let Some(webview) = &self.webview {
-                sync_soliloquy_webview_snapshot(webview);
-            }
-        }
 
         let (tx, rx) = mpsc::channel();
         let Some(webview) = &self.webview else {
@@ -1010,12 +978,6 @@ impl ServoRenderer {
         }
     }
 
-    fn evaluate_dom_via_bridge(&mut self, script: &str) -> Result<String, String> {
-        if let Some(webview) = &self.webview {
-            sync_soliloquy_webview_snapshot(webview);
-        }
-        self.evaluate_raw(script)
-    }
 }
 
 fn js_value_to_string(value: &JSValue) -> String {
@@ -1534,6 +1496,86 @@ mod tests {
         );
     }
 
+    /// Page script reads an item of a collection by its number and a member of
+    /// that item. It also reads what a page keeps on a proxy of its own: the
+    /// address in `location`, a style by its name, and a member of `window`.
+    fn page_script_reads_collection_items() -> Result<(), String> {
+        let page = "<html><head><title>Items</title></head><body><button id='one'>First</button><button id='two'>Second</button><a id='link' href='/x'>A link</a><p id='last' style='color:red'>Text</p><select id='choice'><option>Red</option><option>Blue</option></select></body></html>";
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate(&format!("data:text/html,{page}"))?;
+        renderer.evaluate_script_sync(
+            "document.getElementById('two').style.color = 'blue'",
+        )?;
+        for (script, expected) in [
+            ("document.querySelectorAll('button').length", "2"),
+            ("document.querySelectorAll('button')[1].id", "two"),
+            ("document.body.children[0].tagName", "BUTTON"),
+            (
+                "document.getElementById('link').childNodes[0].textContent",
+                "A link",
+            ),
+            ("document.getElementById('choice').length", "2"),
+            (
+                "document.getElementById('choice').options[1].text",
+                "Blue",
+            ),
+            ("document.getElementById('last').style.color", "red"),
+            ("document.getElementById('two').style.color", "blue"),
+            ("location.protocol", "data:"),
+            ("typeof window", "object"),
+            ("window.btoa('ab')", "YWI="),
+            (
+                "window.getComputedStyle(document.getElementById('one')).display",
+                "inline-block",
+            ),
+        ] {
+            let found = renderer.evaluate_script_sync(script)?;
+            if found != expected {
+                return Err(format!("{script} answered {found:?}, not {expected:?}"));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn page_script_reads_a_collection_by_number() {
+        let exe = std::env::current_exe().expect("current exe");
+        let marker = "RV8_CHILD_TEST_COLLECTIONS";
+        if std::env::var_os(marker).is_some() {
+            let code = match page_script_reads_collection_items() {
+                Ok(()) => {
+                    println!("page script collection check passed");
+                    0
+                },
+                Err(error) => {
+                    eprintln!("page script collection check failed: {error}");
+                    1
+                },
+            };
+            std::process::exit(code);
+        }
+
+        // As above, the check runs in a child and must say that it ran.
+        let output = std::process::Command::new(exe)
+            .arg(harness_test_name("page_script_reads_a_collection_by_number"))
+            .args(["--exact", "--nocapture"])
+            .env(marker, "1")
+            .output()
+            .expect("spawn child test");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stdout.contains("page script collection check passed"),
+            "child ran no check: {:?}\nstdout: {stdout}\nstderr: {stderr}",
+            output.status
+        );
+        assert!(
+            output.status.success(),
+            "child check failed: {:?}\nstdout: {stdout}\nstderr: {stderr}",
+            output.status
+        );
+    }
+
     /// A page script calls `document.createElement` and the new element appears
     /// in the rendered frame.
     #[test]
@@ -1819,19 +1861,19 @@ mod tests {
         assert_eq!(
             renderer
                 .evaluate_script_sync("document.readyState")
-                .expect("readyState via soliloquy v8"),
+                .expect("readyState"),
             "complete"
         );
         assert_eq!(
             renderer
                 .evaluate_script_sync("(() => 21 * 2)()")
-                .expect("arrow fn via rusty_v8"),
+                .expect("arrow function"),
             "42"
         );
         assert_eq!(
             renderer
                 .evaluate_script_sync("['rv', 8].join('')")
-                .expect("array join via rusty_v8"),
+                .expect("array join"),
             "rv8"
         );
         assert_eq!(
@@ -1843,24 +1885,12 @@ mod tests {
         assert_eq!(
             renderer
                 .evaluate_script_sync("document.title")
-                .expect("document.title via synced bridge"),
+                .expect("document.title"),
             "RV8 Link"
-        );
-        assert_eq!(
-            renderer
-                .evaluate_script_sync("window.__soliloquyEngineBackend")
-                .expect("soliloquy v8 backend marker"),
-            "v8"
-        );
-        assert_eq!(
-            renderer
-                .evaluate_script_sync("window.__soliloquyEngineBridgeReady")
-                .expect("bridge ready after snapshot sync"),
-            "true"
         );
         let href = renderer
             .evaluate_script_sync("location.href")
-            .expect("location.href via synced bridge");
+            .expect("location.href");
         assert!(
             href.starts_with("data:text/html"),
             "expected data URL href, got: {href}"
@@ -1868,7 +1898,7 @@ mod tests {
         assert_eq!(
             renderer
                 .evaluate_in_page_scope("document.title")
-                .expect("page-scope title uses bridge"),
+                .expect("page-scope title"),
             "RV8 Link"
         );
         // ── extended: V8 realm + polyfill coverage ──
@@ -1998,7 +2028,7 @@ mod tests {
         assert!(res.is_err(), "Expected error before navigation");
         assert_eq!(res.unwrap_err(), "JavaScript evaluation requested before navigation");
 
-        // 2. Error before navigation (DOM bridge)
+        // 2. Error before navigation
         let res = renderer.evaluate_script_sync("document.title");
         assert!(res.is_err(), "Expected error before navigation");
         assert_eq!(res.unwrap_err(), "JavaScript evaluation requested before navigation");
@@ -2275,15 +2305,3 @@ impl ServoHost {
         let _ = self.tx.send(ServoCmd::Shutdown);
     }
 }
-
-fn script_needs_page_dom_bridge(script: &str) -> bool {
-    let script = script.trim();
-    [
-        "document.title",
-        "document.readyState",
-        "location.href",
-        "window.location.href",
-    ]
-    .contains(&script)
-}
-
