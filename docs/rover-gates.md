@@ -1,4 +1,4 @@
-RV8 has passed 5 of 8 gates on this Mac. Before Rover can use it alongside WebKit, RV8 still needs tabs that keep users signed in, protection from page crashes and hangs, and a pass on all 19 Rover acceptance tests.
+RV8 has passed 6 of 8 gates on this Mac. Before Rover can use it alongside WebKit, RV8 still needs protection from page crashes and hangs, and a pass on all 19 Rover acceptance tests.
 
 ## 1. Build and render with Servo: done
 
@@ -28,9 +28,11 @@ Servo drops a new navigation while the same webview has a load pending. After a 
 
 The read comes from a script that runs in the page. It covers links, buttons, text fields, check boxes, radio buttons, select menus, images and headings. It leaves out an element outside the viewport, and it does not check that another element is drawn on top of one. Rover’s own page-reading script has not run on RV8 yet.
 
-## 6. Keep users signed in across tabs: not started
+## 6. Keep users signed in across tabs: done
 
-RV8’s multi-process manager cannot open a tab on macOS. A test must open several tabs and show that the user stays signed in when switching between them.
+`tabs_keep_sign_in_in_each_tab` opens three tabs at once. A page in the first one sets a sign-in cookie, and a page in each of the other two shows that the cookie arrived. The first tab keeps its own page while the others are open.
+
+Cookies and storage of a renderer live in memory only. A sign-in does not survive the end of the process, and RV8’s multi-process manager still cannot open a tab on macOS.
 
 ## 7. Protect Rover from page failures: not started
 

@@ -50,6 +50,41 @@ use crate::js::soliloquy::ensure_soliloquy_v8_selected;
 use crate::js::JsValue;
 use crate::renderer::RenderFrame;
 
+/// What a web view's delegate reports about its page.
+#[derive(Clone)]
+struct TabFlags {
+    frame_ready: Arc<AtomicBool>,
+    load_complete: Arc<AtomicBool>,
+    head_parsed: Arc<AtomicBool>,
+}
+
+impl TabFlags {
+    fn new() -> Self {
+        Self {
+            frame_ready: Arc::new(AtomicBool::new(false)),
+            load_complete: Arc::new(AtomicBool::new(false)),
+            head_parsed: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    fn delegate(&self) -> Rc<EmbedderDelegate> {
+        Rc::new(EmbedderDelegate {
+            frame_ready: self.frame_ready.clone(),
+            load_complete: self.load_complete.clone(),
+            head_parsed: self.head_parsed.clone(),
+        })
+    }
+}
+
+/// A tab beyond the first. The first tab is the renderer's own web view.
+struct ExtraTab {
+    webview: WebView,
+    flags: TabFlags,
+    /// Set when a navigation did not finish. The web view is replaced
+    /// before the tab's next navigation.
+    replace_webview: bool,
+}
+
 struct EmbedderDelegate {
     frame_ready: Arc<AtomicBool>,
     load_complete: Arc<AtomicBool>,
@@ -297,6 +332,8 @@ pub struct ServoRenderer {
     /// Set when a navigation did not finish. The webview is replaced before
     /// the next navigation.
     replace_webview: bool,
+    /// Tabs after the first, in the order they were opened.
+    extra_tabs: Vec<ExtraTab>,
     delegate: Rc<EmbedderDelegate>,
     width: u32,
     height: u32,
@@ -365,6 +402,7 @@ impl ServoRenderer {
             native_surface,
             webview: None,
             replace_webview: false,
+            extra_tabs: Vec::new(),
             delegate,
             width,
             height,
@@ -378,6 +416,11 @@ impl ServoRenderer {
 
     pub fn navigate(&mut self, url: &str) -> Result<(), String> {
         let parsed = Url::parse(url).map_err(|e| format!("invalid URL: {e}"))?;
+        let flags = TabFlags {
+            frame_ready: self.frame_ready.clone(),
+            load_complete: self.load_complete.clone(),
+            head_parsed: self.head_parsed.clone(),
+        };
         if self.replace_webview {
             // Servo keeps a navigation that never finished pending and drops
             // every later navigation of the same webview. A new webview is the
@@ -385,9 +428,6 @@ impl ServoRenderer {
             self.webview = None;
             self.replace_webview = false;
         }
-        self.load_complete.store(false, Ordering::Relaxed);
-        self.head_parsed.store(false, Ordering::Relaxed);
-        self.frame_ready.store(false, Ordering::Relaxed);
         if let Some(webview) = &self.webview {
             webview.load(parsed);
         } else {
@@ -398,36 +438,155 @@ impl ServoRenderer {
                     .build(),
             );
         }
-        if let Some(webview) = &self.webview {
-            webview.show();
+        let Some(webview) = self.webview.clone() else {
+            return Err("the renderer has no web view".to_string());
+        };
+        webview.show();
+        let loaded = self.wait_for_load_and_frame(&webview, &flags);
+        if loaded
+            .as_ref()
+            .err()
+            .is_some_and(|error| error.starts_with("load did not finish"))
+        {
+            self.replace_webview = true;
         }
+        loaded
+    }
 
+    /// Waits in `webview` for its current load to finish and for a frame of it
+    /// to arrive. `flags` are what the web view's delegate reports to.
+    fn wait_for_load_and_frame(
+        &mut self,
+        webview: &WebView,
+        flags: &TabFlags,
+    ) -> Result<(), String> {
+        flags.load_complete.store(false, Ordering::Relaxed);
+        flags.head_parsed.store(false, Ordering::Relaxed);
+        flags.frame_ready.store(false, Ordering::Relaxed);
         let load_timeout_secs = std::env::var("RV8_LOAD_TIMEOUT_SECS")
             .ok()
             .and_then(|s| s.parse().ok())
             .unwrap_or(if cfg!(test) { 15 } else { 180 });
-        let loaded = self.pump_until(
-            || self.load_complete.load(Ordering::Relaxed),
+        self.pump_until(
+            || flags.load_complete.load(Ordering::Relaxed),
             Duration::from_secs(load_timeout_secs),
-        );
-        if loaded.is_err() {
-            self.replace_webview = true;
-            return Err(format!(
-                "load did not finish within {load_timeout_secs} seconds"
-            ));
-        }
-        self.install_polyfills();
-        if let Some(webview) = &self.webview {
-            sync_soliloquy_webview_snapshot(webview);
-            webview.paint();
-        }
+        )
+        .map_err(|_| format!("load did not finish within {load_timeout_secs} seconds"))?;
+        self.install_polyfills(webview);
+        sync_soliloquy_webview_snapshot(webview);
+        webview.paint();
         let frame_timeout_secs = if cfg!(test) { 10 } else { 45 };
         self.pump_until(
-            || self.frame_ready.load(Ordering::Relaxed),
+            || flags.frame_ready.load(Ordering::Relaxed),
             Duration::from_secs(frame_timeout_secs),
         )
-        .map_err(|_| format!("no frame arrived within {frame_timeout_secs} seconds"))?;
-        Ok(())
+        .map_err(|_| format!("no frame arrived within {frame_timeout_secs} seconds"))
+    }
+
+    /// How many tabs are open. The first tab has the number 0.
+    pub fn tab_count(&self) -> usize {
+        1 + self.extra_tabs.len()
+    }
+
+    /// Opens `url` in a new tab, waits until it has loaded and its first frame
+    /// has arrived, and returns the tab's number. Tabs of one renderer share
+    /// the engine's cookies and storage.
+    pub fn open_tab(&mut self, url: &str) -> Result<usize, String> {
+        let parsed = Url::parse(url).map_err(|e| format!("invalid URL: {e}"))?;
+        let flags = TabFlags::new();
+        let webview = WebViewBuilder::new(&self.servo, self.rendering_context.clone())
+            .delegate(flags.delegate())
+            .url(parsed)
+            .build();
+        webview.show();
+        let loaded = self.wait_for_load_and_frame(&webview, &flags);
+        let number = self.tab_count();
+        self.extra_tabs.push(ExtraTab {
+            webview,
+            flags,
+            replace_webview: false,
+        });
+        loaded.map(|()| number)
+    }
+
+    /// Loads `url` in the tab with the number `tab`, and waits as `navigate`
+    /// does.
+    pub fn navigate_tab(&mut self, tab: usize, url: &str) -> Result<(), String> {
+        if tab == 0 {
+            return self.navigate(url);
+        }
+        let parsed = Url::parse(url).map_err(|e| format!("invalid URL: {e}"))?;
+        let number = tab - 1;
+        let Some(extra) = self.extra_tabs.get_mut(number) else {
+            return Err(format!("there is no tab {tab}"));
+        };
+        let flags = extra.flags.clone();
+        if extra.replace_webview {
+            extra.webview = WebViewBuilder::new(&self.servo, self.rendering_context.clone())
+                .delegate(flags.delegate())
+                .build();
+            extra.replace_webview = false;
+        }
+        let webview = extra.webview.clone();
+        webview.load(parsed);
+        webview.show();
+        let loaded = self.wait_for_load_and_frame(&webview, &flags);
+        if loaded
+            .as_ref()
+            .err()
+            .is_some_and(|error| error.starts_with("load did not finish"))
+        {
+            if let Some(extra) = self.extra_tabs.get_mut(number) {
+                extra.replace_webview = true;
+            }
+        }
+        loaded
+    }
+
+    /// Closes the tab with the number `tab`. The first tab cannot be closed.
+    pub fn close_tab(&mut self, tab: usize) {
+        if tab > 0 && tab <= self.extra_tabs.len() {
+            self.extra_tabs.remove(tab - 1);
+        }
+    }
+
+    /// Evaluates a script in the page of the tab with the number `tab`.
+    pub fn evaluate_in_tab(&mut self, tab: usize, script: &str) -> Result<String, String> {
+        if tab == 0 {
+            return self.evaluate_script_sync(script);
+        }
+        use std::sync::mpsc;
+        let Some(extra) = self.extra_tabs.get(tab - 1) else {
+            return Err(format!("there is no tab {tab}"));
+        };
+        let webview = extra.webview.clone();
+        if script_needs_page_dom_bridge(script) {
+            sync_soliloquy_webview_snapshot(&webview);
+        }
+        let (tx, rx) = mpsc::channel();
+        webview.evaluate_javascript(script, move |result| {
+            let _ = tx.send(result);
+        });
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            self.servo.spin_event_loop();
+            match rx.recv_timeout(Duration::from_millis(1)) {
+                Ok(result) => {
+                    return match result {
+                        Ok(value) => Ok(js_value_to_string(&value)),
+                        Err(err) => Err(format!("JavaScript evaluation failed: {err:?}")),
+                    };
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if Instant::now() >= deadline {
+                        return Err("JavaScript evaluation timed out".to_string());
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err("JavaScript evaluation failed: channel disconnected".to_string());
+                }
+            }
+        }
     }
 
     pub fn tick(&self) {
@@ -516,9 +675,11 @@ impl ServoRenderer {
         if let Some(webview) = &self.webview {
             webview.notify_input_event(InputEvent::MouseMove(MouseMoveEvent::new(point)));
             for action in [MouseButtonAction::Down, MouseButtonAction::Up] {
-                webview.notify_input_event(InputEvent::MouseButton(
-                    MouseButtonEvent::new(action, MouseButton::Left, point),
-                ));
+                webview.notify_input_event(InputEvent::MouseButton(MouseButtonEvent::new(
+                    action,
+                    MouseButton::Left,
+                    point,
+                )));
             }
             self.frame_ready.store(true, Ordering::Relaxed);
             self.tick();
@@ -531,7 +692,12 @@ impl ServoRenderer {
     /// or shorter than a pixel, is left out.
     pub fn read_page(&mut self) -> Result<super::page_read::PageRead, String> {
         use crate::js::JsValue;
-        let script = format!("({})({}, {})", super::page_read::SCRIPT, self.width, self.height);
+        let script = format!(
+            "({})({}, {})",
+            super::page_read::SCRIPT,
+            self.width,
+            self.height
+        );
         match self.evaluate_script_value_sync(&script)? {
             JsValue::String(answer) => super::page_read::parse(&answer, self.width, self.height),
             other => Err(format!("the page read returned {other:?} instead of text")),
@@ -717,17 +883,15 @@ impl ServoRenderer {
         Some(frame)
     }
 
-    fn install_polyfills(&mut self) {
+    fn install_polyfills(&mut self, webview: &WebView) {
         let done = Arc::new(AtomicBool::new(false));
         let done_cb = done.clone();
-        if let Some(webview) = &self.webview {
-            webview.evaluate_javascript(embedder_polyfills::SCRIPT, move |result| {
-                if let Err(err) = result {
-                    eprintln!("[rv8] embedder polyfill injection failed: {err:?}");
-                }
-                done_cb.store(true, Ordering::Relaxed);
-            });
-        }
+        webview.evaluate_javascript(embedder_polyfills::SCRIPT, move |result| {
+            if let Err(err) = result {
+                eprintln!("[rv8] embedder polyfill injection failed: {err:?}");
+            }
+            done_cb.store(true, Ordering::Relaxed);
+        });
         let polyfill_timeout_secs = if cfg!(test) { 3 } else { 8 };
         let _ = self.pump_until(
             || done.load(Ordering::Relaxed),
@@ -899,6 +1063,15 @@ mod tests {
         }
     }
 
+    /// Fails with a message when the page answered something other than
+    /// `expected`.
+    fn expect_page_value(actual: String, expected: &str, what: &str) -> Result<(), String> {
+        if actual == expected {
+            return Ok(());
+        }
+        Err(format!("{what}: expected {expected:?}, got {actual:?}"))
+    }
+
     /// Pumps the engine until a script on the page returns `expected`, and
     /// fails with the last other value after three seconds. Input reaches the
     /// page through other threads, so its effect is not in the next spin.
@@ -978,11 +1151,11 @@ mod tests {
                 Ok(()) => {
                     println!("input check passed");
                     0
-                },
+                }
                 Err(error) => {
                     eprintln!("input check failed: {error}");
                     1
-                },
+                }
             };
             std::process::exit(code);
         }
@@ -1000,6 +1173,135 @@ mod tests {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
             stdout.contains("input check passed"),
+            "child ran no check: {:?}\nstdout: {stdout}\nstderr: {stderr}",
+            output.status
+        );
+        assert!(
+            output.status.success(),
+            "child check failed: {:?}\nstdout: {stdout}\nstderr: {stderr}",
+            output.status
+        );
+    }
+
+    /// A server that signs a visitor in at `/sign-in` and greets a signed-in
+    /// visitor at `/home` with "Welcome back". Anyone else is asked to sign in.
+    fn start_sign_in_server() -> (std::net::SocketAddr, std::thread::JoinHandle<()>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind the sign-in server");
+        let address = listener.local_addr().expect("local address");
+        let handle = std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else {
+                    break;
+                };
+                let mut request = Vec::new();
+                let mut buffer = [0u8; 4096];
+                while !request.windows(4).any(|bytes| bytes == b"\r\n\r\n") {
+                    let Ok(read) = stream.read(&mut buffer) else {
+                        break;
+                    };
+                    if read == 0 {
+                        break;
+                    }
+                    request.extend_from_slice(&buffer[..read]);
+                }
+                let request = String::from_utf8_lossy(&request).to_ascii_lowercase();
+                let path = request.split_whitespace().nth(1).unwrap_or("/").to_string();
+                let signed_in = request.contains("cookie: rover_session=s3cret");
+                let (cookie, title) = match path.as_str() {
+                    "/sign-in" => ("Set-Cookie: rover_session=s3cret; Path=/\r\n", "Signed in"),
+                    "/home" if signed_in => ("", "Welcome back"),
+                    _ => ("", "Please sign in"),
+                };
+                let body = format!(
+                    "<html><head><title>{title}</title></head><body><h1>{title}</h1></body></html>"
+                );
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n{cookie}Connection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        (address, handle)
+    }
+
+    /// Tabs are open at once, and a sign-in made in one is kept in the others.
+    fn tabs_keep_sign_in() -> Result<(), String> {
+        let (address, server) = start_sign_in_server();
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate(&format!("http://{address}/sign-in"))?;
+        let title = |renderer: &mut ServoRenderer, tab: usize| {
+            renderer.evaluate_in_tab(tab, "document.title")
+        };
+        expect_page_value(
+            title(&mut renderer, 0)?,
+            "Signed in",
+            "the first tab after signing in",
+        )?;
+
+        // The second tab opens while the first one stays open, and it is signed in too.
+        let second = renderer.open_tab(&format!("http://{address}/home"))?;
+        if renderer.tab_count() != 2 {
+            return Err(format!("{} tabs are open, not 2", renderer.tab_count()));
+        }
+        expect_page_value(
+            title(&mut renderer, second)?,
+            "Welcome back",
+            "the second tab's page",
+        )?;
+        expect_page_value(
+            title(&mut renderer, 0)?,
+            "Signed in",
+            "the first tab after a second one opened",
+        )?;
+        let third = renderer.open_tab(&format!("http://{address}/home"))?;
+        expect_page_value(
+            title(&mut renderer, third)?,
+            "Welcome back",
+            "the third tab's page",
+        )?;
+        renderer.close_tab(second);
+        if renderer.tab_count() != 2 {
+            return Err(format!(
+                "{} tabs are open after closing one, not 2",
+                renderer.tab_count()
+            ));
+        }
+        drop(server);
+        Ok(())
+    }
+
+    #[test]
+    fn tabs_keep_sign_in_in_each_tab() {
+        let exe = std::env::current_exe().expect("current exe");
+        if std::env::var_os("RV8_CHILD_TEST_TABS").is_some() {
+            let code = match tabs_keep_sign_in() {
+                Ok(()) => {
+                    println!("tabs check passed");
+                    0
+                }
+                Err(error) => {
+                    eprintln!("tabs check failed: {error}");
+                    1
+                }
+            };
+            std::process::exit(code);
+        }
+
+        // Servo initialises once per process, so the check runs in a child.
+        // The child must report that it ran its check, because a child that
+        // matches no test exits successfully without checking anything.
+        let output = std::process::Command::new(exe)
+            .arg(harness_test_name("tabs_keep_sign_in_in_each_tab"))
+            .args(["--exact", "--nocapture"])
+            .env("RV8_CHILD_TEST_TABS", "1")
+            .output()
+            .expect("spawn child test");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stdout.contains("tabs check passed"),
             "child ran no check: {:?}\nstdout: {stdout}\nstderr: {stderr}",
             output.status
         );
@@ -1036,8 +1338,20 @@ mod tests {
             .collect();
         let expected = [
             ("link", "First link", "a", [10.0, 10.0, 200.0, 40.0], "a:1"),
-            ("button", "Press me", "button", [10.0, 60.0, 200.0, 40.0], "button:1"),
-            ("textbox", "Name", "input", [10.0, 110.0, 200.0, 30.0], "input:1"),
+            (
+                "button",
+                "Press me",
+                "button",
+                [10.0, 60.0, 200.0, 40.0],
+                "button:1",
+            ),
+            (
+                "textbox",
+                "Name",
+                "input",
+                [10.0, 110.0, 200.0, 30.0],
+                "input:1",
+            ),
         ];
         for (role, name, tag, rect, path) in expected {
             let wanted = (
@@ -1048,11 +1362,15 @@ mod tests {
                 path.to_string(),
             );
             if !items.contains(&wanted) {
-                return Err(format!("the read has no {role} {wanted:?}. It has {items:?}"));
+                return Err(format!(
+                    "the read has no {role} {wanted:?}. It has {items:?}"
+                ));
             }
         }
         if read.items.len() != expected.len() {
-            return Err(format!("the read lists more than the page's controls: {read:?}"));
+            return Err(format!(
+                "the read lists more than the page's controls: {read:?}"
+            ));
         }
 
         // Frame bytes are in BGRA order on macOS. The link and the button are
@@ -1075,10 +1393,12 @@ mod tests {
             (190, 125, [255, 255, 255], "inside the input"),
         ] {
             match pixel(x, y) {
-                Some(found) if found == colour => {},
+                Some(found) if found == colour => {}
                 other => {
-                    return Err(format!("the pixel at {x},{y} {what} is {other:?}, not {colour:?}"));
-                },
+                    return Err(format!(
+                        "the pixel at {x},{y} {what} is {other:?}, not {colour:?}"
+                    ));
+                }
             }
         }
         Ok(())
@@ -1092,11 +1412,11 @@ mod tests {
                 Ok(()) => {
                     println!("page read check passed");
                     0
-                },
+                }
                 Err(error) => {
                     eprintln!("page read check failed: {error}");
                     1
-                },
+                }
             };
             std::process::exit(code);
         }
@@ -1600,7 +1920,9 @@ mod tests {
 
         // Ensure navigation settled
         assert_eq!(
-            renderer.evaluate_script_sync("document.readyState").expect("ready state"),
+            renderer
+                .evaluate_script_sync("document.readyState")
+                .expect("ready state"),
             "complete"
         );
 
