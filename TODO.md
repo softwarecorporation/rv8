@@ -46,6 +46,11 @@ A page script can create and attach an element today. Most scripts on real pages
 - [x] Navigate and quit, with metadata and pixel frames on stdout. Verified for local pages over `file://` and HTTP.
 - [x] Send a real click with `CLICK`. It goes through Servo's input pipeline, where it used to run a script on the page. `real_input_reaches_the_page` checks that a page's own listeners run after a click.
 - [x] Answer `READ` with a page read, as an `RV8J` record of JSON. `tests/viewportd_tests.rs` reads one after a page has loaded.
+- [x] Report a failure to the host as an `RV8E` record, such as a load that did not finish or a page read that cannot run.
+- [x] Keep answering commands while a load is pending. The viewport thread polls a navigation between commands, and a page read waits for a pending load or refuses at once when the last load did not finish.
+- [x] Prove that a crashed or hung page cannot take the host down. `viewportd_reports_a_hung_load_and_recovers`, `viewportd_reports_a_page_stuck_in_script` and `viewportd_crash_leaves_the_host_running` in `tests/viewportd_tests.rs` check a server that never answers, a page whose script never ends, and a crash.
+- [ ] Find out why a navigation does not complete in the same process after a page is stuck in script. Today the host quits that daemon and starts another.
+- [ ] Decide how long a load may take before it is reported. The limit is 180 seconds, and `RV8_LOAD_TIMEOUT_SECS` changes it.
 - [ ] Check the effect of the resize, scroll and find in page commands. `viewportd` accepts them, but their output was not verified.
 - [ ] Return frames in RGBA, or document BGRA. Frame bytes are in BGRA order on macOS, although the README used to say RGBA.
 - [ ] Send uncaught page-script errors to stderr. Today they are printed to stdout, which also carries frames.

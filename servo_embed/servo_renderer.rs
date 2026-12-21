@@ -332,6 +332,11 @@ pub struct ServoRenderer {
     /// Set when a navigation did not finish. The webview is replaced before
     /// the next navigation.
     replace_webview: bool,
+    /// When the navigation being polled started, and when its load finished.
+    navigation_started: Option<Instant>,
+    loaded_at: Option<Instant>,
+    /// Whether the embedder's polyfills were installed for the current page.
+    polyfills_installed: bool,
     /// Tabs after the first, in the order they were opened.
     extra_tabs: Vec<ExtraTab>,
     delegate: Rc<EmbedderDelegate>,
@@ -402,6 +407,9 @@ impl ServoRenderer {
             native_surface,
             webview: None,
             replace_webview: false,
+            navigation_started: None,
+            loaded_at: None,
+            polyfills_installed: false,
             extra_tabs: Vec::new(),
             delegate,
             width,
@@ -414,13 +422,27 @@ impl ServoRenderer {
         Ok(renderer)
     }
 
+    /// Loads `url` and waits until it has finished loading and a frame of it
+    /// has arrived.
+    ///
+    /// A load that does not finish within `RV8_LOAD_TIMEOUT_SECS` seconds, 180
+    /// by default, or a frame that does not arrive within 45 seconds, is an
+    /// error. After a load that does not finish, the next navigation gets a
+    /// new web view.
     pub fn navigate(&mut self, url: &str) -> Result<(), String> {
+        self.start_navigation(url)?;
+        loop {
+            match self.poll_navigation() {
+                Some(result) => return result,
+                None => std::thread::sleep(Duration::from_millis(1)),
+            }
+        }
+    }
+
+    /// Starts loading `url` without waiting for it. Call `poll_navigation`
+    /// until it returns a result.
+    pub fn start_navigation(&mut self, url: &str) -> Result<(), String> {
         let parsed = Url::parse(url).map_err(|e| format!("invalid URL: {e}"))?;
-        let flags = TabFlags {
-            frame_ready: self.frame_ready.clone(),
-            load_complete: self.load_complete.clone(),
-            head_parsed: self.head_parsed.clone(),
-        };
         if self.replace_webview {
             // Servo keeps a navigation that never finished pending and drops
             // every later navigation of the same webview. A new webview is the
@@ -428,6 +450,10 @@ impl ServoRenderer {
             self.webview = None;
             self.replace_webview = false;
         }
+        self.load_complete.store(false, Ordering::Relaxed);
+        self.head_parsed.store(false, Ordering::Relaxed);
+        self.frame_ready.store(false, Ordering::Relaxed);
+        self.polyfills_installed = false;
         if let Some(webview) = &self.webview {
             webview.load(parsed);
         } else {
@@ -438,19 +464,69 @@ impl ServoRenderer {
                     .build(),
             );
         }
-        let Some(webview) = self.webview.clone() else {
-            return Err("the renderer has no web view".to_string());
-        };
-        webview.show();
-        let loaded = self.wait_for_load_and_frame(&webview, &flags);
-        if loaded
-            .as_ref()
-            .err()
-            .is_some_and(|error| error.starts_with("load did not finish"))
-        {
-            self.replace_webview = true;
+        self.navigation_started = Some(Instant::now());
+        if let Some(webview) = &self.webview {
+            webview.show();
         }
-        loaded
+        Ok(())
+    }
+
+    /// Why no script can run on the first tab's page now: a load is pending,
+    /// or the last one did not finish. A script on such a page would block
+    /// for seconds before it fails.
+    fn page_unavailable(&self) -> Option<String> {
+        if self.navigation_started.is_some() {
+            return Some("a load is pending".to_string());
+        }
+        if self.replace_webview {
+            return Some("the last load did not finish".to_string());
+        }
+        None
+    }
+
+    /// Does a little work on the navigation started by `start_navigation`,
+    /// and returns its result when the load has finished and a frame has
+    /// arrived, or when one of them took too long. Returns `None` until then.
+    pub fn poll_navigation(&mut self) -> Option<Result<(), String>> {
+        let started = self.navigation_started?;
+        self.tick();
+        if !self.polyfills_installed {
+            if !self.load_complete.load(Ordering::Relaxed) {
+                let load_timeout_secs = std::env::var("RV8_LOAD_TIMEOUT_SECS")
+                    .ok()
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(if cfg!(test) { 15 } else { 180 });
+                if started.elapsed() < Duration::from_secs(load_timeout_secs) {
+                    return None;
+                }
+                self.navigation_started = None;
+                self.replace_webview = true;
+                return Some(Err(format!(
+                    "load did not finish within {load_timeout_secs} seconds"
+                )));
+            }
+            let Some(webview) = self.webview.clone() else {
+                self.navigation_started = None;
+                return Some(Err("the renderer has no web view".to_string()));
+            };
+            self.install_polyfills(&webview);
+            sync_soliloquy_webview_snapshot(&webview);
+            webview.paint();
+            self.polyfills_installed = true;
+            self.loaded_at = Some(Instant::now());
+        }
+        if self.frame_ready.load(Ordering::Relaxed) {
+            self.navigation_started = None;
+            return Some(Ok(()));
+        }
+        let frame_timeout_secs = if cfg!(test) { 10 } else { 45 };
+        if self.loaded_at.is_some_and(|at| at.elapsed() >= Duration::from_secs(frame_timeout_secs)) {
+            self.navigation_started = None;
+            return Some(Err(format!(
+                "no frame arrived within {frame_timeout_secs} seconds"
+            )));
+        }
+        None
     }
 
     /// Waits in `webview` for its current load to finish and for a frame of it
@@ -559,6 +635,9 @@ impl ServoRenderer {
         let Some(extra) = self.extra_tabs.get(tab - 1) else {
             return Err(format!("there is no tab {tab}"));
         };
+        if extra.replace_webview {
+            return Err("the last load did not finish".to_string());
+        }
         let webview = extra.webview.clone();
         if script_needs_page_dom_bridge(script) {
             sync_soliloquy_webview_snapshot(&webview);
@@ -691,6 +770,9 @@ impl ServoRenderer {
     /// top left of the viewport. An element outside the viewport, or narrower
     /// or shorter than a pixel, is left out.
     pub fn read_page(&mut self) -> Result<super::page_read::PageRead, String> {
+        if let Some(reason) = self.page_unavailable() {
+            return Err(reason);
+        }
         use crate::js::JsValue;
         let script = format!(
             "({})({}, {})",
@@ -751,6 +833,9 @@ impl ServoRenderer {
     /// Evaluate JavaScript via the Soliloquy V8 path (embedder dispatcher), with DOM-shaped
     /// scripts routed through the live snapshot bridge when needed.
     pub fn evaluate_script_sync(&mut self, script: &str) -> Result<String, String> {
+        if let Some(reason) = self.page_unavailable() {
+            return Err(reason);
+        }
         if script_needs_page_dom_bridge(script) {
             self.evaluate_dom_via_bridge(script)
         } else {
@@ -808,6 +893,9 @@ impl ServoRenderer {
     }
 
     pub fn evaluate_script_value_sync(&mut self, script: &str) -> Result<JsValue, String> {
+        if let Some(reason) = self.page_unavailable() {
+            return Err(reason);
+        }
         use std::sync::mpsc;
 
         if script_needs_page_dom_bridge(script) {

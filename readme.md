@@ -52,6 +52,7 @@ The eight completion gates for Rover's use of RV8, with which ones pass and what
 - A real click and real key presses reach a page. Its own `mousedown`, `click` and `keydown` listeners run, a click focuses an input, and keys type into it. `real_input_reaches_the_page` checks it.
 - The host can read a page as data. `ServoRenderer::read_page` and the `READ` command of `viewportd` list each control and heading with its role, its name and its rectangle. `page_read_matches_the_frame` checks that the rectangles match the rendered frame.
 - Several tabs can be open at once in one `ServoRenderer`, and they share the engine's cookies. `tabs_keep_sign_in_in_each_tab` signs in on one tab, opens two more, and finds each of them signed in.
+- A crashed or hung page does not take the host down. `viewportd` runs the engine in a process of its own. It reports a load that does not finish, keeps answering other commands while a load is pending, and a crashed engine ends only that process. `tests/viewportd_tests.rs` checks a server that never answers, a page stuck in script, and a crash.
 - Storage, cookies, IndexedDB, networking, extensions and the optimization modules have unit tests, and `cargo test` passes with the default features.
 
 What does not work yet:
@@ -59,6 +60,7 @@ What does not work yet:
 - The DOM is exercised only as far as creating and appending an element, reading attributes such as `id` and `textContent`, measuring layout, and running mouse and key listeners on one page. Other web APIs, including other events, timers, `fetch` and storage, are untested. [TODO.md](TODO.md) lists what is missing.
 - The smoke test's `document.readyState`, `document.title` and `location.href` checks are answered from a snapshot of the page that the embedder keeps. Other reads, including the same properties written differently, come from the page itself. Reading `location` from the page fails, and reading the number of elements in a `querySelectorAll` result fails.
 - Interface names such as `HTMLElement` are not resolved on the page's global object, so `instanceof` checks against them fail in page script, and `new MouseEvent('click')` fails with `MouseEvent is not a constructor`.
+- After a page is stuck in script, a later navigation in the same `viewportd` process does not complete. The host must quit that daemon and start another. A server that never answers does not have this problem: the next navigation loads in the same daemon.
 - Tabs of one `ServoRenderer` share cookies and storage only inside that process: nothing is saved to disk when it ends. The multi-process tab model does not open a tab on macOS, and the `single-process` feature has no effect.
 - Uncaught page-script errors are printed to stdout, which is also the frame channel of `viewportd`.
 
@@ -78,10 +80,11 @@ RV8_VIEWPORT_WIDTH=1280 RV8_VIEWPORT_HEIGHT=800 ./target/debug/viewportd
 | Navigate | `NAV https://example.com/` |
 | Resize | `SIZE 1280 800` |
 | Scroll | `SCROLL 0.0 120.0` (device pixels; positive `y` reveals content below) |
-| Read the page | `READ` |
+| Read the page | `READ` (waits for a pending load first) |
+| End as a crashed page does | `CRASH` (exit code 1) |
 | Quit | `QUIT` |
 
-**Stdout:** `RV8M` metadata frames (title/url), then `RV8F` frames. A frame has a 24-byte header, `RV8F`, a `u64` generation, `u32` width, `u32` height and `u32` byte length, all little-endian, followed by the pixels. Pixel bytes are in BGRA order on macOS: a page colour of `#0b5fff` comes back as `(255, 95, 11, 255)`. A page read, which answers `READ`, is `RV8J`, a `u32` byte length and UTF-8 JSON: the title, the viewport and a list of the controls and headings drawn in it, each with a `role`, a `name`, a `tag`, a rectangle `x`, `y`, `width` and `height` in CSS pixels, and a `path` from the body to the element. The first frame follows the load: about 1.1 seconds after `NAV` for a local page. Keep reading stdout, because the daemon blocks when its output is not drained. See `src/bin/viewportd.rs` and `servo_embed/viewport.rs`.
+**Stdout:** `RV8M` metadata frames (title/url), then `RV8F` frames. A frame has a 24-byte header, `RV8F`, a `u64` generation, `u32` width, `u32` height and `u32` byte length, all little-endian, followed by the pixels. Pixel bytes are in BGRA order on macOS: a page colour of `#0b5fff` comes back as `(255, 95, 11, 255)`. A failure, such as a load that did not finish within its limit, is `RV8E`, a `u32` byte length and UTF-8 text. A load has 180 seconds to finish unless `RV8_LOAD_TIMEOUT_SECS` says otherwise. A page read, which answers `READ`, is `RV8J`, a `u32` byte length and UTF-8 JSON: the title, the viewport and a list of the controls and headings drawn in it, each with a `role`, a `name`, a `tag`, a rectangle `x`, `y`, `width` and `height` in CSS pixels, and a `path` from the body to the element. The first frame follows the load: about 1.1 seconds after `NAV` for a local page. Keep reading stdout, because the daemon blocks when its output is not drained. See `src/bin/viewportd.rs` and `servo_embed/viewport.rs`.
 
 Product-side clients should stay thin (`roverite`); engine behavior, extensions, and polyfills belong here in `rv8`.
 

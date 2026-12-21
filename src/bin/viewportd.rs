@@ -14,15 +14,31 @@ const FIND_MAGIC: &[u8; 4] = b"RV8S";
 const LINK_MAGIC: &[u8; 4] = b"RV8L";
 /// A page read, as UTF-8 JSON: `RV8J`, a `u32` byte length and the bytes.
 const READ_MAGIC: &[u8; 4] = b"RV8J";
+/// A failure in the engine, as UTF-8 text: `RV8E`, a `u32` byte length and the bytes.
+const ERROR_MAGIC: &[u8; 4] = b"RV8E";
 
 enum Cmd {
     Navigate(String),
-    Resize { width: u32, height: u32 },
-    Scroll { delta_x: f32, delta_y: f32 },
-    FindInPage { query: String, forward: bool },
+    Resize {
+        width: u32,
+        height: u32,
+    },
+    Scroll {
+        delta_x: f32,
+        delta_y: f32,
+    },
+    FindInPage {
+        query: String,
+        forward: bool,
+    },
     FindStop,
-    Click { x: f32, y: f32 },
+    Click {
+        x: f32,
+        y: f32,
+    },
     Read,
+    /// Ends the daemon the way a crashed page does.
+    Crash,
     Quit,
 }
 
@@ -73,6 +89,14 @@ fn write_find(out: &mut impl Write, matches: u32, active: u32) -> io::Result<()>
     out.flush()
 }
 
+fn write_error(out: &mut impl Write, text: &str) -> io::Result<()> {
+    let bytes = text.as_bytes();
+    out.write_all(ERROR_MAGIC)?;
+    out.write_all(&(bytes.len() as u32).to_le_bytes())?;
+    out.write_all(bytes)?;
+    out.flush()
+}
+
 fn write_page_read(out: &mut impl Write, json: &str) -> io::Result<()> {
     let bytes = json.as_bytes();
     out.write_all(READ_MAGIC)?;
@@ -115,6 +139,10 @@ fn main() {
         for line in stdin.lock().lines().map_while(Result::ok) {
             let line = line.trim();
             if line.is_empty() {
+                continue;
+            }
+            if line == "CRASH" {
+                let _ = cmd_tx.send(Cmd::Crash);
                 continue;
             }
             if line == "READ" {
@@ -214,6 +242,8 @@ fn main() {
             for cmd in cmds {
                 match cmd {
                     Cmd::Quit => return,
+                    // A page that crashes a Servo thread ends this process with exit code 1.
+                    Cmd::Crash => std::process::exit(1),
                     Cmd::Navigate(url) => viewport.navigate(&url),
                     Cmd::Resize { width, height } => viewport.resize(width, height),
                     Cmd::Scroll { delta_x, delta_y } => viewport.scroll_by(delta_x, delta_y),
@@ -268,6 +298,10 @@ fn main() {
                 let mut out = io::stdout().lock();
                 let _ = write_favicon(&mut out, mime, favicon_data, gen32);
             }
+        }
+        for event in viewport.take_events() {
+            let mut out = io::stdout().lock();
+            let _ = write_error(&mut out, &event);
         }
         if snap.find_matches != last_find_matches || snap.find_active != last_find_active {
             last_find_matches = snap.find_matches;

@@ -1,4 +1,4 @@
-RV8 has passed 6 of 8 gates on this Mac. Before Rover can use it alongside WebKit, RV8 still needs protection from page crashes and hangs, and a pass on all 19 Rover acceptance tests.
+RV8 has passed 7 of 8 gates on this Mac. Before Rover can use it alongside WebKit, RV8 still needs a pass on all 19 Rover acceptance tests.
 
 ## 1. Build and render with Servo: done
 
@@ -34,9 +34,17 @@ The read comes from a script that runs in the page. It covers links, buttons, te
 
 Cookies and storage of a renderer live in memory only. A sign-in does not survive the end of the process, and RV8’s multi-process manager still cannot open a tab on macOS.
 
-## 7. Protect Rover from page failures: not started
+## 7. Protect Rover from page failures: done
 
-`viewportd` runs the engine in a separate process. A test must crash a page and hang a page, then show that Rover stays responsive in both cases. A navigation timeout alone does not prove this.
+`viewportd` runs the engine in a process of its own, and three tests in `tests/viewportd_tests.rs` check what a host can count on.
+
+A server that never answers: `viewportd` reports the failed load within its limit, answers other commands meanwhile, and loads the next page in the same process.
+
+A page whose script never ends: `viewportd` reports the failed load, refuses a page read at once, and still quits when asked. The next page does not load in that process, so the host quits it and starts another.
+
+A crash: the engine ends the process with exit code 1, and a new process that the host starts draws a page.
+
+A load has 180 seconds to finish by default. The host can set `RV8_LOAD_TIMEOUT_SECS` to change that.
 
 ## 8. Pass Rover’s WebKit acceptance suite: not started
 

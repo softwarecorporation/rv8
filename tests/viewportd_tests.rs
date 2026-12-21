@@ -60,7 +60,9 @@ fn test_viewportd_command_parsing() {
             break;
         };
         output.extend_from_slice(&chunk);
-        (frame_count, page_read) = read_output(&output);
+        let records = Records::from_output(&output);
+        frame_count = records.frames;
+        page_read = records.page_read;
         if frame_count > 0 && !asked_for_read {
             let _ = writeln!(stdin, "READ");
             let _ = stdin.flush();
@@ -130,71 +132,375 @@ fn test_viewportd_command_parsing() {
     }
 }
 
-/// Reads the records in the daemon's output: the number of pixel frames, and
-/// the last page read. Bytes that start no record are skipped.
-fn read_output(bytes: &[u8]) -> (usize, Option<serde_json::Value>) {
-    let mut position = 0;
-    let mut frames = 0;
-    let mut page_read = None;
-    while position + 4 <= bytes.len() {
-        let magic = &bytes[position..position + 4];
-        let start = position;
-        position += 4;
-        let length = match magic {
-            // A frame: a `u64` generation, `u32` width, height and byte length, then the pixels.
-            b"RV8F" => match bytes.get(position + 16..position + 20) {
-                Some(length) => {
-                    frames += 1;
-                    20 + u32::from_le_bytes(length.try_into().expect("four bytes")) as usize
-                }
-                None => break,
-            },
-            // Metadata: a `u64` generation, then `u32` lengths and the title and the address.
-            b"RV8M" => match bytes.get(position + 8..position + 16) {
-                Some(lengths) => {
-                    let title = u32::from_le_bytes(lengths[..4].try_into().expect("four bytes"));
-                    let url = u32::from_le_bytes(lengths[4..].try_into().expect("four bytes"));
-                    16 + title as usize + url as usize
-                }
-                None => break,
-            },
-            // A find: `u32` counts of matches and of the active one.
-            b"RV8S" => 8,
-            // A link or a page read: a `u32` byte length, then the bytes.
-            b"RV8L" => match bytes.get(position..position + 4) {
-                Some(length) => {
-                    4 + u32::from_le_bytes(length.try_into().expect("four bytes")) as usize
-                }
-                None => break,
-            },
-            b"RV8J" => match bytes.get(position..position + 4) {
-                Some(length) => {
-                    let length =
-                        u32::from_le_bytes(length.try_into().expect("four bytes")) as usize;
-                    if let Some(json) = bytes.get(position + 4..position + 4 + length) {
-                        page_read = serde_json::from_slice(json).ok();
+/// What the daemon has written so far.
+#[derive(Debug, Default)]
+struct Records {
+    frames: usize,
+    /// The title of the last page the daemon reported.
+    title: Option<String>,
+    /// The last page read.
+    page_read: Option<serde_json::Value>,
+    /// The last failure the engine reported.
+    error: Option<String>,
+}
+
+impl Records {
+    fn from_output(bytes: &[u8]) -> Self {
+        let mut records = Records::default();
+        let mut position = 0;
+        while position + 4 <= bytes.len() {
+            let magic = &bytes[position..position + 4];
+            let start = position;
+            position += 4;
+            let length = match magic {
+                // A frame: a `u64` generation, `u32` width, height and byte length, then the pixels.
+                b"RV8F" => match bytes.get(position + 16..position + 20) {
+                    Some(length) => {
+                        records.frames += 1;
+                        20 + u32::from_le_bytes(length.try_into().expect("four bytes")) as usize
+                    }
+                    None => break,
+                },
+                // Metadata: a `u64` generation, then `u32` lengths and the title and the address.
+                b"RV8M" => match bytes.get(position + 8..position + 16) {
+                    Some(lengths) => {
+                        let title = u32::from_le_bytes(lengths[..4].try_into().expect("four bytes"))
+                            as usize;
+                        let url = u32::from_le_bytes(lengths[4..].try_into().expect("four bytes"))
+                            as usize;
+                        if let Some(title) = bytes.get(position + 16..position + 16 + title) {
+                            records.title = Some(String::from_utf8_lossy(title).into_owned());
+                        }
+                        16 + title + url
+                    }
+                    None => break,
+                },
+                // A find: `u32` counts of matches and of the active one.
+                b"RV8S" => 8,
+                // A link, a page read or a failure: a `u32` byte length, then the bytes.
+                b"RV8L" => match bytes.get(position..position + 4) {
+                    Some(length) => {
+                        4 + u32::from_le_bytes(length.try_into().expect("four bytes")) as usize
+                    }
+                    None => break,
+                },
+                b"RV8J" | b"RV8E" => match bytes.get(position..position + 4) {
+                    Some(length) => {
+                        let length =
+                            u32::from_le_bytes(length.try_into().expect("four bytes")) as usize;
+                        let Some(text) = bytes.get(position + 4..position + 4 + length) else {
+                            break;
+                        };
+                        if magic == b"RV8J" {
+                            records.page_read = serde_json::from_slice(text).ok();
+                        } else {
+                            records.error = Some(String::from_utf8_lossy(text).into_owned());
+                        }
                         4 + length
-                    } else {
-                        break;
+                    }
+                    None => break,
+                },
+                // A favicon: `u32` lengths of the type and the data, a `u32` generation, then both.
+                b"RV8I" => match bytes.get(position..position + 12) {
+                    Some(lengths) => {
+                        let mime = u32::from_le_bytes(lengths[..4].try_into().expect("four bytes"))
+                            as usize;
+                        let data = u32::from_le_bytes(lengths[4..8].try_into().expect("four bytes"))
+                            as usize;
+                        12 + mime + data
+                    }
+                    None => break,
+                },
+                _ => {
+                    position = start + 1;
+                    continue;
+                }
+            };
+            position += length;
+        }
+        records
+    }
+}
+
+/// A running `viewportd`, with threads draining its output.
+struct Daemon {
+    child: std::process::Child,
+    stdin: Option<std::process::ChildStdin>,
+    chunks: std::sync::mpsc::Receiver<Vec<u8>>,
+    /// Everything the daemon wrote, as far as it has been read.
+    output: Vec<u8>,
+    stderr: std::sync::mpsc::Receiver<Vec<u8>>,
+}
+
+impl Daemon {
+    /// Starts the daemon with the environment `env` added to its own.
+    fn start(env: &[(&str, &str)]) -> Self {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_viewportd"));
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        for (name, value) in env {
+            command.env(name, value);
+        }
+        let mut child = command.spawn().expect("spawn viewportd");
+        let stdin = child.stdin.take().expect("open stdin");
+        let mut stdout = child.stdout.take().expect("open stdout");
+        let mut stderr = child.stderr.take().expect("open stderr");
+        let (tx, chunks) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut buffer = [0u8; 8192];
+            while let Ok(read) = stdout.read(&mut buffer) {
+                if read == 0 || tx.send(buffer[..read].to_vec()).is_err() {
+                    break;
+                }
+            }
+        });
+        let (err_tx, err_rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = stderr.read_to_end(&mut bytes);
+            let _ = err_tx.send(bytes);
+        });
+        Self {
+            child,
+            stdin: Some(stdin),
+            chunks,
+            output: Vec::new(),
+            stderr: err_rx,
+        }
+    }
+
+    fn send(&mut self, line: &str) {
+        if let Some(stdin) = &mut self.stdin {
+            let _ = writeln!(stdin, "{line}");
+            let _ = stdin.flush();
+        }
+    }
+
+    /// Reads the daemon's output until `ready` finds what a test waits for,
+    /// and returns it. Returns `None` when it did not come within `timeout`.
+    fn wait_for<T>(
+        &mut self,
+        timeout: Duration,
+        ready: impl Fn(&Records) -> Option<T>,
+    ) -> Option<T> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if let Some(found) = ready(&Records::from_output(&self.output)) {
+                return Some(found);
+            }
+            let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+                return None;
+            };
+            match self
+                .chunks
+                .recv_timeout(left.min(Duration::from_millis(50)))
+            {
+                Ok(chunk) => self.output.extend_from_slice(&chunk),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    std::thread::sleep(Duration::from_millis(20));
+                    if self.child.try_wait().ok().flatten().is_some() {
+                        return None;
                     }
                 }
-                None => break,
-            },
-            // A favicon: `u32` lengths of the type and the data, a `u32` generation, then both.
-            b"RV8I" => match bytes.get(position..position + 12) {
-                Some(lengths) => {
-                    let mime = u32::from_le_bytes(lengths[..4].try_into().expect("four bytes"));
-                    let data = u32::from_le_bytes(lengths[4..8].try_into().expect("four bytes"));
-                    12 + mime as usize + data as usize
-                }
-                None => break,
-            },
-            _ => {
-                position = start + 1;
-                continue;
             }
-        };
-        position += length;
+        }
     }
-    (frames, page_read)
+
+    /// Asks the daemon to quit and waits up to twenty seconds for it. A daemon
+    /// still running then is stopped, and `None` is returned.
+    fn quit(mut self) -> Option<i32> {
+        self.send("QUIT");
+        let id = self.child.id();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let code = self.child.wait().ok().and_then(|status| status.code());
+            let _ = tx.send(code);
+        });
+        match rx.recv_timeout(Duration::from_secs(20)) {
+            Ok(code) => code,
+            Err(_) => {
+                let _ = Command::new("kill").arg("-9").arg(id.to_string()).status();
+                None
+            }
+        }
+    }
+
+    fn stderr_text(&self) -> String {
+        String::from_utf8_lossy(
+            &self
+                .stderr
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap_or_default(),
+        )
+        .into_owned()
+    }
+}
+
+/// A server that accepts connections and never answers them.
+fn hanging_server() -> std::net::SocketAddr {
+    use std::io::Read;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind the hanging server");
+    let address = listener.local_addr().expect("local address");
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else {
+                break;
+            };
+            let mut buffer = [0u8; 1024];
+            while let Ok(read) = stream.read(&mut buffer) {
+                if read == 0 {
+                    break;
+                }
+            }
+        }
+    });
+    address
+}
+
+const GOOD_PAGE: &str =
+    "data:text/html,<html><head><title>RV8%20host</title></head><body><h1>Hello%20host</h1></body></html>";
+
+/// Waits until the daemon has drawn `title`, and returns when it has not.
+fn wait_for_title(daemon: &mut Daemon, title: &str) -> Result<(), String> {
+    let found = daemon.wait_for(Duration::from_secs(20), |records| {
+        (records.title.as_deref() == Some(title) && records.frames > 0).then_some(())
+    });
+    found.ok_or_else(|| {
+        format!(
+            "the daemon did not draw {title:?}. Its records are {:?}",
+            Records::from_output(&daemon.output)
+        )
+    })
+}
+
+/// A load that never finishes is reported to the host within the limit, the
+/// daemon keeps answering meanwhile, and it loads another page afterwards.
+#[test]
+fn viewportd_reports_a_hung_load_and_recovers() {
+    let server = hanging_server();
+    // One second is the limit for a load in this daemon.
+    let mut daemon = Daemon::start(&[("RV8_LOAD_TIMEOUT_SECS", "1")]);
+    daemon.send(&format!("NAV http://{server}/"));
+    let started = Instant::now();
+    // Another command is answered while the load is pending.
+    std::thread::sleep(Duration::from_millis(200));
+    daemon.send("SIZE 320 240");
+    let error = daemon.wait_for(Duration::from_secs(10), |records| {
+        records.error.as_ref().and_then(|error| {
+            error
+                .contains(&format!(
+                    "navigate http://{server}/: load did not finish within 1 seconds"
+                ))
+                .then_some(error.clone())
+        })
+    });
+    let elapsed = started.elapsed();
+    assert!(
+        error.is_some(),
+        "no failure for the hung load within ten seconds. Records: {:?}. stderr: {}",
+        Records::from_output(&daemon.output),
+        daemon.stderr_text()
+    );
+    assert!(
+        elapsed < Duration::from_secs(5),
+        "the failure came after {elapsed:?}"
+    );
+    assert!(
+        daemon.child.try_wait().expect("wait").is_none(),
+        "the daemon exited during a hung load"
+    );
+
+    daemon.send(&format!("NAV {GOOD_PAGE}"));
+    wait_for_title(&mut daemon, "RV8 host").expect("the page after the hung load");
+    daemon.send("READ");
+    let read = daemon
+        .wait_for(Duration::from_secs(10), |records| records.page_read.clone())
+        .expect("a page read after the hung load");
+    assert_eq!(read["title"], "RV8 host", "{read}");
+    daemon.send("QUIT");
+    let code = daemon.child.wait().expect("wait for the daemon");
+    assert!(code.success(), "the daemon exited with {code}");
+}
+
+/// A crashed engine ends only the daemon. The host sees it exit and starts a
+/// new one that draws a page.
+#[test]
+fn viewportd_crash_leaves_the_host_running() {
+    let mut daemon = Daemon::start(&[]);
+    daemon.send(&format!("NAV {GOOD_PAGE}"));
+    wait_for_title(&mut daemon, "RV8 host").expect("the page before the crash");
+    daemon.send("CRASH");
+    let code = daemon.child.wait().expect("wait for the crashed daemon");
+    // A page that crashes a Servo thread ends the process with exit code 1.
+    assert_eq!(
+        code.code(),
+        Some(1),
+        "the crashed daemon exited with {code}"
+    );
+
+    let mut fresh = Daemon::start(&[]);
+    fresh.send(&format!("NAV {GOOD_PAGE}"));
+    wait_for_title(&mut fresh, "RV8 host").expect("the page in the new daemon");
+    fresh.send("QUIT");
+    let code = fresh.child.wait().expect("wait for the new daemon");
+    assert!(code.success(), "the new daemon exited with {code}");
+}
+
+/// A page whose script never ends is reported as a load that did not finish.
+/// The daemon keeps answering and still quits when asked, so the host can
+/// replace it with a new one. A later navigation in the same daemon does not
+/// complete, because the thread that runs the page cannot be stopped.
+#[test]
+fn viewportd_reports_a_page_stuck_in_script() {
+    let stuck = "data:text/html,<html><head><title>Stuck</title></head><body><script>while(true){}</script></body></html>";
+    // One second is the limit for a load in this daemon.
+    let mut daemon = Daemon::start(&[("RV8_LOAD_TIMEOUT_SECS", "1")]);
+    daemon.send(&format!("NAV {stuck}"));
+    let started = Instant::now();
+    let error = daemon.wait_for(Duration::from_secs(15), |records| {
+        records.error.as_ref().and_then(|error| {
+            (error.contains("load did not finish within 1 seconds")).then_some(error.clone())
+        })
+    });
+    assert!(
+        error.is_some(),
+        "no failure for the page stuck in script within fifteen seconds. Records: {:?}. stderr: {}",
+        Records::from_output(&daemon.output),
+        daemon.stderr_text()
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "the failure came after {:?}",
+        started.elapsed()
+    );
+
+    // The daemon answers at once that the page did not load, instead of
+    // running a script on a page that cannot answer.
+    daemon.send("READ");
+    let read_error = daemon.wait_for(Duration::from_secs(3), |records| {
+        records.error.as_ref().and_then(|error| {
+            (error.contains("page read: the last load did not finish")).then_some(())
+        })
+    });
+    assert!(
+        read_error.is_some(),
+        "a page read on a page stuck in script was not refused at once. Records: {:?}",
+        Records::from_output(&daemon.output)
+    );
+
+    let code = daemon.quit();
+    assert_eq!(
+        code,
+        Some(0),
+        "the daemon did not quit while a page was stuck"
+    );
+
+    let mut fresh = Daemon::start(&[]);
+    fresh.send(&format!("NAV {GOOD_PAGE}"));
+    wait_for_title(&mut fresh, "RV8 host").expect("the page in the new daemon");
+    let code = fresh.quit();
+    assert_eq!(code, Some(0));
 }
