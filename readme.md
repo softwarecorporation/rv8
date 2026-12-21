@@ -42,18 +42,21 @@ RV8 uses a Chrome-like multi-process architecture:
 
 What works today, checked on macOS:
 
+The eight completion gates for Rover's use of RV8, with which ones pass and what each still needs, are in [docs/rover-gates.md](docs/rover-gates.md).
+
 - Servo parses, lays out and paints static pages through the `servo-render` feature. `viewportd` returns frames and page metadata for local and remote pages.
 - V8 runs page scripts. `cargo test --features servo-render servo_v8_linking_smoke` passes.
 - A page script can create an element and attach it to the document, and the element appears in the rendered frame. `page_script_created_element_renders` checks it.
 - The host can read live state from a page. An element's size and text come from the page's own script context and follow its current layout. `embedder_reads_live_dom` checks that a size read from the host matches the frame before and after the host changes the page's style.
 - `navigate` returns an error when a page load never finishes, and the first frame follows the load without a fixed wait. A page can be loaded after a failed navigation. `navigation_reports_failure_and_frames_arrive_quickly` checks all three.
+- A real click and real key presses reach a page. Its own `mousedown`, `click` and `keydown` listeners run, a click focuses an input, and keys type into it. `real_input_reaches_the_page` checks it.
 - Storage, cookies, IndexedDB, networking, extensions and the optimization modules have unit tests, and `cargo test` passes with the default features.
 
 What does not work yet:
 
-- The DOM is exercised only as far as creating and appending an element, reading attributes such as `id` and `textContent`, and measuring layout. Other web APIs, including events, timers, `fetch` and storage, are untested. [TODO.md](TODO.md) lists what is missing.
+- The DOM is exercised only as far as creating and appending an element, reading attributes such as `id` and `textContent`, measuring layout, and running mouse and key listeners on one page. Other web APIs, including other events, timers, `fetch` and storage, are untested. [TODO.md](TODO.md) lists what is missing.
 - The smoke test's `document.readyState`, `document.title` and `location.href` checks are answered from a snapshot of the page that the embedder keeps. Other reads, including the same properties written differently, come from the page itself. Reading `location` from the page fails, and reading the number of elements in a `querySelectorAll` result fails.
-- Interface names such as `HTMLElement` are not resolved on the page's global object, so `instanceof` checks against them fail in page script.
+- Interface names such as `HTMLElement` are not resolved on the page's global object, so `instanceof` checks against them fail in page script, and `new MouseEvent('click')` fails with `MouseEvent is not a constructor`.
 - The multi-process tab model does not open a tab on macOS, and the `single-process` feature has no effect.
 - Uncaught page-script errors are printed to stdout, which is also the frame channel of `viewportd`.
 

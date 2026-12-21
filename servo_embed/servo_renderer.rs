@@ -503,11 +503,48 @@ impl ServoRenderer {
         }
     }
 
+    /// Moves the mouse to a point of the page, then presses and releases the
+    /// left button there. The point is in device pixels from the top left.
     pub fn handle_mouse_click_at(&mut self, x: f32, y: f32) {
-        let script = build_click_script(x, y);
-        let _ = self.evaluate_script_sync(&script);
-        self.frame_ready.store(true, Ordering::Relaxed);
-        self.tick();
+        use embedder_traits::{
+            InputEvent, MouseButton, MouseButtonAction, MouseButtonEvent, MouseMoveEvent,
+            WebViewPoint,
+        };
+        use servo::DevicePoint;
+
+        let point = WebViewPoint::Device(DevicePoint::new(x, y));
+        if let Some(webview) = &self.webview {
+            webview.notify_input_event(InputEvent::MouseMove(MouseMoveEvent::new(point)));
+            for action in [MouseButtonAction::Down, MouseButtonAction::Up] {
+                webview.notify_input_event(InputEvent::MouseButton(
+                    MouseButtonEvent::new(action, MouseButton::Left, point),
+                ));
+            }
+            self.frame_ready.store(true, Ordering::Relaxed);
+            self.tick();
+        }
+    }
+
+    /// Presses and releases a character key.
+    pub fn handle_key_press(&mut self, key: &str) {
+        self.handle_key_event(keyboard_types::KeyboardEvent {
+            state: keyboard_types::KeyState::Down,
+            key: keyboard_types::Key::Character(key.into()),
+            code: keyboard_types::Code::KeyA,
+            location: keyboard_types::Location::Standard,
+            modifiers: keyboard_types::Modifiers::empty(),
+            repeat: false,
+            is_composing: false,
+        });
+        self.handle_key_event(keyboard_types::KeyboardEvent {
+            state: keyboard_types::KeyState::Up,
+            key: keyboard_types::Key::Character(key.into()),
+            code: keyboard_types::Code::KeyA,
+            location: keyboard_types::Location::Standard,
+            modifiers: keyboard_types::Modifiers::empty(),
+            repeat: false,
+            is_composing: false,
+        });
     }
 
     pub fn handle_key_event(&mut self, event: keyboard_types::KeyboardEvent) {
@@ -774,7 +811,7 @@ mod tests {
             println!("servo host navigate check passed");
             std::process::exit(0);
         } else {
-            let output = std::process::Command::new(exe)
+            let output = std::process::Command::new(exe.clone())
                 .arg(harness_test_name("test_servo_host_navigate"))
                 .args(["--exact", "--nocapture"])
                 .env("RV8_CHILD_TEST", "1")
@@ -847,6 +884,117 @@ mod tests {
             }
             renderer.tick();
         }
+    }
+
+    /// Pumps the engine until a script on the page returns `expected`, and
+    /// fails with the last other value after three seconds. Input reaches the
+    /// page through other threads, so its effect is not in the next spin.
+    fn wait_for_page_value(
+        renderer: &mut ServoRenderer,
+        script: &str,
+        expected: &str,
+        what: &str,
+    ) -> Result<(), String> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        let mut actual = String::new();
+        loop {
+            renderer.tick();
+            actual = renderer.evaluate_script_sync(script)?;
+            if actual == expected {
+                return Ok(());
+            }
+            if std::time::Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        Err(format!(
+            "{what}: expected {expected:?} after waiting, got {actual:?}"
+        ))
+    }
+
+    /// A real click and real key presses reach the page: its own listeners
+    /// run, and its default actions happen.
+    fn real_input_reaches_page() -> Result<(), String> {
+        // `#` starts the fragment of a URL, so the id selector is written as `%23`.
+        let page = "<html><head><style>html,body{margin:0;background:white}%23box{width:240px;height:160px;background:rgb(215,38,61);color:white}</style></head><body><div id='box'>box</div><input id='field' style='position:absolute;left:300px;top:20px;width:200px'><script>window.__log=[];var box=document.getElementById('box');box.addEventListener('mousedown',function(){window.__log.push('down')});box.addEventListener('click',function(e){window.__log.push('click '+(e.clientX|0)+','+(e.clientY|0))});var field=document.getElementById('field');field.addEventListener('keydown',function(e){window.__log.push('key '+e.key)});</script></body></html>";
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate(&format!("data:text/html,{page}"))?;
+        let log = "window.__log.join('|')";
+
+        // The box fills the top left 240 by 160 pixels of the page.
+        renderer.handle_mouse_click_at(120.0, 80.0);
+        wait_for_page_value(
+            &mut renderer,
+            log,
+            "down|click 120,80",
+            "the page's log after a click on its box",
+        )?;
+
+        // A click on the input focuses it, and keys then type into it.
+        renderer.handle_mouse_click_at(350.0, 25.0);
+        wait_for_page_value(
+            &mut renderer,
+            "document.activeElement.id",
+            "field",
+            "the focused element after a click on the input",
+        )?;
+        for key in ["h", "i"] {
+            renderer.handle_key_press(key);
+        }
+        wait_for_page_value(
+            &mut renderer,
+            "window.field.value",
+            "hi",
+            "the input's value after two keys",
+        )?;
+        wait_for_page_value(
+            &mut renderer,
+            log,
+            "down|click 120,80|key h|key i",
+            "the page's log after two keys",
+        )?;
+        Ok(())
+    }
+
+    #[test]
+    fn real_input_reaches_the_page() {
+        let exe = std::env::current_exe().expect("current exe");
+        if std::env::var_os("RV8_CHILD_TEST_INPUT").is_some() {
+            let code = match real_input_reaches_page() {
+                Ok(()) => {
+                    println!("input check passed");
+                    0
+                },
+                Err(error) => {
+                    eprintln!("input check failed: {error}");
+                    1
+                },
+            };
+            std::process::exit(code);
+        }
+
+        // Servo initialises once per process, so the check runs in a child.
+        // The child must report that it ran its check, because a child that
+        // matches no test exits successfully without checking anything.
+        let output = std::process::Command::new(exe)
+            .arg(harness_test_name("real_input_reaches_the_page"))
+            .args(["--exact", "--nocapture"])
+            .env("RV8_CHILD_TEST_INPUT", "1")
+            .output()
+            .expect("spawn child test");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stdout.contains("input check passed"),
+            "child ran no check: {:?}\nstdout: {stdout}\nstderr: {stderr}",
+            output.status
+        );
+        assert!(
+            output.status.success(),
+            "child check failed: {:?}\nstdout: {stdout}\nstderr: {stderr}",
+            output.status
+        );
     }
 
     /// A page script calls `document.createElement` and the new element appears
@@ -1600,16 +1748,3 @@ fn script_needs_page_dom_bridge(script: &str) -> bool {
     .contains(&script)
 }
 
-fn build_click_script(x: f32, y: f32) -> String {
-    let mut s = String::with_capacity(256);
-    s.push_str("var e=document.elementFromPoint(");
-    s.push_str(&x.to_string());
-    s.push(',');
-    s.push_str(&y.to_string());
-    s.push_str(");if(e){e.click();e.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,clientX:");
-    s.push_str(&x.to_string());
-    s.push_str(",clientY:");
-    s.push_str(&y.to_string());
-    s.push_str("}));}");
-    s
-}

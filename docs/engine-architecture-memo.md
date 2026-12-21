@@ -26,6 +26,7 @@ Keep RV8 as a Servo-based browser engine with a narrow RV8 embedder API. Do not 
    - `data_page_renders_with_layout` does not exist, and `engine_uses_configured_viewport` compiles only without `servo-render`.
    - Servo starts once per process, so each test that starts Servo needs its own process.
    - `navigation_reports_failure_and_frames_arrive_quickly` proves that a load which never finishes is reported as an error, that the first frame follows the load without a fixed wait, and that a page loads after a failed navigation. It starts Servo in two children, one per check.
+   - `real_input_reaches_the_page` proves that a real click and real key presses reach a page: its own listeners run with the event, a click focuses an input, and keys type into it.
    - Add a gate in which a page script creates an element and the element appears in the frame. That is the first proof of DOM bindings.
 5. Keep process boundaries boring: browser owns tabs, storage, policy, and renderer lifecycle; renderer owns page execution and pixels.
 6. Do not add `mono-protocol`, sync envelopes, mesh, gateway, device trust, or 2FA flows here.
@@ -33,8 +34,8 @@ Keep RV8 as a Servo-based browser engine with a narrow RV8 embedder API. Do not 
 ## Next work
 
 - Make more DOM bindings reach page scripts. Since the binding bridge (`support/js_stub/src/bindings_bridge.rs` in the Servo fork) and the primitive conversions in the shim, a page script can create an element and append it, and the host can read attributes and measured layout from the page. `embedder_reads_live_dom` checks that host reads follow the page's layout.
-  - Interface names such as `HTMLElement` are still not resolved on the page's global object. The shim never calls the global object's resolve hook, and the pinned `rusty_v8` has no named-property interceptor, so the names need another route, such as defining them eagerly.
-  - Events, timers, `fetch`, storage and style changes made through `style` have not been exercised from page script or from the host.
+  - Interface names such as `HTMLElement` are still not resolved on the page's global object. The shim never calls the global object's resolve hook, and the pinned `rusty_v8` has no named-property interceptor, so the names need another route, such as defining them eagerly. Interface constructors such as `MouseEvent` are missing for the same reason.
+  - Mouse and key listeners run on one page since `IsCallable`, `Call` and the conversion of a DOM object to a script value were implemented in the shim. Other events, timers, `fetch`, storage and style changes made through `style` have not been exercised from page script or from the host.
   - `location` is read only through the embedder's snapshot bridge. Reading it from the page fails.
   - Each step needs a test like `page_script_created_element_renders`.
 - Run each Servo test in its own process. `test_servo_host_navigate` now checks that its child ran.

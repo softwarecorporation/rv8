@@ -19,7 +19,9 @@ The bindings stop in the V8 shim, `third_party/servo/support/js_stub`:
 - [x] Add a gate in which a page script creates an element and the element appears in the rendered frame. It is `page_script_created_element_renders`.
 - [x] Convert numbers, booleans and strings between script and Rust. Before this, every number, boolean or string a DOM getter returned was `undefined`, and every number or boolean argument arrived as zero or false.
 - [x] Let the host read live layout from a page. `embedder_reads_live_dom` reads an element's size, changes its style from the host, and reads it again.
-- [ ] Use more of the DOM from page scripts and from the host, and check each step with a test: events, timers, `fetch`, storage and style changes made through `style`.
+- [x] Call a function that a page's script defined. A listener added with `addEventListener` is now invoked with its event. Three defects kept that from working: `IsCallable` always said that an object is not a function, `Call` only knew the functions the shim makes for native methods, and a DOM object handed to a page's function arrived as `undefined`. `real_input_reaches_the_page` checks mouse and key listeners on one page.
+- [ ] Use more of the DOM from page scripts and from the host, and check each step with a test: events other than the mouse and key listeners of one page, timers, `fetch`, storage and style changes made through `style`.
+- [ ] Expose interface constructors to page scripts. `new MouseEvent('click')` fails with `MouseEvent is not a constructor`, for the same reason that interface names such as `HTMLElement` are missing.
 - [ ] Read `location` from the page itself. `location.href` works only as that exact string, which the embedder answers from a snapshot. Any other way of reading it fails.
 - [ ] Return element collections from the page. Reading the `length` of a `querySelectorAll` result fails.
 
@@ -39,7 +41,8 @@ A page script can create and attach an element today. Most scripts on real pages
 ## Host protocol (`viewportd`)
 
 - [x] Navigate and quit, with metadata and pixel frames on stdout. Verified for local pages over `file://` and HTTP.
-- [ ] Check the effect of the resize, scroll, find in page and click commands. `viewportd` accepts them, but their output was not verified.
+- [x] Send a real click with `CLICK`. It goes through Servo's input pipeline, where it used to run a script on the page. `real_input_reaches_the_page` checks that a page's own listeners run after a click.
+- [ ] Check the effect of the resize, scroll and find in page commands. `viewportd` accepts them, but their output was not verified.
 - [ ] Return frames in RGBA, or document BGRA. Frame bytes are in BGRA order on macOS, although the README used to say RGBA.
 - [ ] Send uncaught page-script errors to stderr. Today they are printed to stdout, which also carries frames.
 - [x] Remove the fixed 3.5 second settle before the first frame. The first frame of a first page now arrives in under a second in a test on this Mac. `navigation_reports_failure_and_frames_arrive_quickly` checks that it takes under three.
