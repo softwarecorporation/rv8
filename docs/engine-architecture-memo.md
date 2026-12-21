@@ -29,6 +29,7 @@ Keep RV8 as a Servo-based browser engine with a narrow RV8 embedder API. Do not 
    - `real_input_reaches_the_page` proves that a real click and real key presses reach a page: its own listeners run with the event, a click focuses an input, and keys type into it.
    - `page_read_matches_the_frame` proves that the host can read a page as data that matches the frame: a link, a button and a text field come back with their role, their name and their rectangle, and pixels inside each rectangle have the page's colours.
    - `tabs_keep_sign_in_in_each_tab` proves that tabs are open at once and keep a sign-in: a page sets a cookie in one tab, and two tabs opened afterwards receive it.
+   - The eighth gate, Rover's 19 acceptance tests, is not met: two pass and 17 fail. `conformance/runner` runs them against `rv8-conformance-renderer`. Most fail at Rover's page-reading script, which reads a collection by number, and RV8 does not answer that yet.
    - Three tests in `tests/viewportd_tests.rs` prove that a crashed or hung page cannot take the host down. A load that never answers is reported within its limit while the daemon keeps answering, and the next load works. A page stuck in script is reported, and the daemon still quits when asked. A crash ends only the daemon, and a new one draws a page.
    - Add a gate in which a page script creates an element and the element appears in the frame. That is the first proof of DOM bindings.
 5. Keep process boundaries boring: browser owns tabs, storage, policy, and renderer lifecycle; renderer owns page execution and pixels.
@@ -42,6 +43,8 @@ Keep RV8 as a Servo-based browser engine with a narrow RV8 embedder API. Do not 
   - `location` is read only through the embedder's snapshot bridge. Reading it from the page fails.
   - Each step needs a test like `page_script_created_element_renders`.
 - Run each Servo test in its own process. `test_servo_host_navigate` now checks that its child ran.
+- Make Rover's page-reading script run on RV8. It needs an item of a collection by its number, and then the tests that fail for other reasons need tracing.
+- Give the host a script world of its own on a page. Three of Rover's tests ask for it.
 - Find out why a navigation does not complete in the same process after a page is stuck in script. Until then the host replaces the `viewportd` process.
 - Decide whether the Servo fork should let a new navigation replace a pending one. Today the constellation drops a top-level navigation while an earlier one for the same webview has not finished. `navigate` works around a timed-out load by building a new webview, which discards the page that was on screen.
 - Fix the multi-process renderer spawn on macOS, and wire up or remove the `single-process` feature.

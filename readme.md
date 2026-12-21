@@ -52,6 +52,7 @@ The eight completion gates for Rover's use of RV8, with which ones pass and what
 - A real click and real key presses reach a page. Its own `mousedown`, `click` and `keydown` listeners run, a click focuses an input, and keys type into it. `real_input_reaches_the_page` checks it.
 - The host can read a page as data. `ServoRenderer::read_page` and the `READ` command of `viewportd` list each control and heading with its role, its name and its rectangle. `page_read_matches_the_frame` checks that the rectangles match the rendered frame.
 - Several tabs can be open at once in one `ServoRenderer`, and they share the engine's cookies. `tabs_keep_sign_in_in_each_tab` signs in on one tab, opens two more, and finds each of them signed in.
+- Two of the 19 acceptance tests of Rover's browser automation pass on RV8. The other 17 fail, most of them because Rover's page-reading script does not finish on RV8. `conformance/readme.md` says how to run the suite and what the engine lacks.
 - A crashed or hung page does not take the host down. `viewportd` runs the engine in a process of its own. It reports a load that does not finish, keeps answering other commands while a load is pending, and a crashed engine ends only that process. `tests/viewportd_tests.rs` checks a server that never answers, a page stuck in script, and a crash.
 - Storage, cookies, IndexedDB, networking, extensions and the optimization modules have unit tests, and `cargo test` passes with the default features.
 

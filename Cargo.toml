@@ -24,6 +24,13 @@ path = "src/bin/viewportd.rs"
 required-features = ["servo-render"]
 
 [[bin]]
+# The engine side of Rover's browser-automation conformance suite. See
+# conformance/readme.md.
+name = "rv8-conformance-renderer"
+path = "conformance/renderer/main.rs"
+required-features = ["servo-render"]
+
+[[bin]]
 name = "roverite"
 path = "src/bin/roverite.rs"
 required-features = ["chrome"]

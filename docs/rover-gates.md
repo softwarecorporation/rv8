@@ -1,4 +1,4 @@
-RV8 has passed 7 of 8 gates on this Mac. Before Rover can use it alongside WebKit, RV8 still needs a pass on all 19 Rover acceptance tests.
+RV8 has passed 7 of 8 gates on this Mac. The eighth gate is not met: two of Rover’s 19 acceptance tests pass on RV8, and 17 fail, most of them because the page-reading script of Rover’s browser automation does not finish on RV8.
 
 ## 1. Build and render with Servo: done
 
@@ -46,6 +46,14 @@ A crash: the engine ends the process with exit code 1, and a new process that th
 
 A load has 180 seconds to finish by default. The host can set `RV8_LOAD_TIMEOUT_SECS` to change that.
 
-## 8. Pass Rover’s WebKit acceptance suite: not started
+## 8. Pass Rover’s WebKit acceptance suite: not passed
 
-RV8 must pass all 19 shared tests on this Mac. They check, for example, that actions stay on the right tab after tabs move, a repeated operation never clicks twice, and a form submits only after the user approves.
+Two of the 19 shared tests pass on RV8 today: `an_executor_used_on_its_own_thread_fails_instead_of_waiting` and `a_page_loads_while_the_host_keeps_drawing`. The other 17 fail.
+
+The suite runs on RV8 with `conformance/runner`, a crate of its own in the RV8 repository that drives `rv8-conformance-renderer`, a binary of RV8. `conformance/readme.md` says how to run it.
+
+Most tests fail before they check what they set out to. They start by reading the page with Rover’s page-reading script, which runs in the page and does not finish on RV8. The script walks the controls of a page through a collection, and an item of a collection cannot be read by its number on RV8 yet. Reading the `length` of a collection, `item`, `style`, `classList` and the reason a native refuses a value were made to work while this was found.
+
+Three tests ask for a script world of the host’s own, which RV8 does not have. The other failures have not been traced past the page read.
+
+The harness gives every tab a process of its own, so tabs share no state in the suite. RV8 itself keeps a sign-in across tabs of one renderer, as gate 6 shows.

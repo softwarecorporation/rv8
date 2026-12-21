@@ -23,6 +23,8 @@ The bindings stop in the V8 shim, `third_party/servo/support/js_stub`:
 - [x] Read a page as data. `ServoRenderer::read_page` and the `READ` command of `viewportd` list each control and heading with its role, its name and its rectangle. `page_read_matches_the_frame` checks the rectangles against the frame. The read comes from a script that runs in the page and uses the DOM features known to work there. A getter with nothing to return now gives `null` where it gave an empty object, and a sequence comes back as an array.
 - [ ] Use more of the DOM from page scripts and from the host, and check each step with a test: events other than the mouse and key listeners of one page, timers, `fetch`, storage and style changes made through `style`.
 - [ ] Expose interface constructors to page scripts. `new MouseEvent('click')` fails with `MouseEvent is not a constructor`, for the same reason that interface names such as `HTMLElement` are missing.
+- [x] Give each DOM object that is a proxy its own class. All of them shared the class of the one made last, so the `length` of a `querySelectorAll` result, `style` and `classList` failed.
+- [x] Tell page script why a native refused a value. The error now names the interface it expected.
 - [ ] Read `location` from the page itself. `location.href` works only as that exact string, which the embedder answers from a snapshot. Any other way of reading it fails.
 - [ ] Return element collections from the page. Reading the `length` of a `querySelectorAll` result fails.
 
@@ -40,6 +42,14 @@ A page script can create and attach an element today. Most scripts on real pages
 - [x] Keep a sign-in across tabs. `open_tab`, `navigate_tab`, `close_tab` and `evaluate_in_tab` in `servo_embed/servo_renderer.rs` manage tabs of one renderer. A page sets a cookie in the first tab, and two more tabs opened at the same time receive it. `tabs_keep_sign_in_in_each_tab` checks it.
 - [ ] Save cookies and storage of a renderer to disk, so that a sign-in outlives the process. Today they live in memory only.
 - [ ] Let a webview load another address while an earlier navigation is pending. The constellation drops a top-level navigation when one for the same webview has not finished yet (`load_url` in `components/constellation/constellation.rs` of the fork). After a load that times out, `navigate` builds a new webview for the next load, which discards the page that was on screen. In the code, a navigation sent while an earlier page is still loading is dropped the same way. That case was not exercised.
+
+## Rover's acceptance tests (`conformance/`)
+
+- [x] Run the 19 tests of Rover's browser automation on RV8. `conformance/runner` drives `rv8-conformance-renderer`, a binary of RV8, and prints one line per test. Two tests pass today.
+- [ ] Let page script read an item of a collection by its number, as in `nodes[0]` from `querySelectorAll`. Rover's page-reading script walks a page this way, so 15 tests fail at the page read until it works. The shim needs to answer a numeric property on a DOM proxy from the collection behind it.
+- [ ] Give the host a script world of its own on a page. Three tests ask for it, and Rover's reads must be safe from page script. `ServoRenderer` can only evaluate in the page's own world.
+- [ ] Share state between tabs of the suite's engine. The harness gives each tab its own process, while tabs of one `ServoRenderer` share cookies. Moving the harness to one process per engine is the next step once the page read works.
+- [ ] Trace the failures that remain after the page read works.
 
 ## Host protocol (`viewportd`)
 

@@ -1,0 +1,292 @@
+#[path = "../../protocol.rs"]
+mod protocol;
+use protocol::{Reply, Request};
+use rover_browser_agent::conformance::{self, ConformanceEngine};
+use rover_browser_agent::{
+    executor::PageWorker, snapshot, ControlState, Element, EngineError as Error, PageEngine,
+    Snapshot, TabId, World,
+};
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::io::{self, BufRead, BufReader, Write};
+use std::process::{Child, Command, ExitCode, Stdio};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::time::{Duration, Instant};
+
+struct Tab {
+    child: Child,
+    replies: Receiver<Reply>,
+    address: String,
+    loaded: Cell<bool>,
+}
+
+impl Drop for Tab {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Tab {
+    fn spawn() -> io::Result<Self> {
+        let path = std::env::current_exe()?.with_file_name("rv8-conformance-renderer");
+        let mut child = Command::new(path)
+            .env("RV8_LOAD_TIMEOUT_SECS", "15")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let output = child.stdout.take().expect("piped renderer output");
+        let (send, replies) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(output).lines().map_while(Result::ok) {
+                if let Some(json) = line.strip_prefix("RV8:") {
+                    let reply = serde_json::from_str(json).unwrap_or_else(|e| Err(e.to_string()));
+                    if send.send(reply).is_err() {
+                        break;
+                    }
+                }
+            }
+        });
+        Ok(Self {
+            child,
+            replies,
+            address: String::new(),
+            loaded: Cell::new(false),
+        })
+    }
+
+    fn send(&self, request: Request) -> Result<(), Error> {
+        let mut input = self.child.stdin.as_ref().expect("piped renderer input");
+        let line = serde_json::to_string(&request).map_err(|e| Error::Internal(e.to_string()))?;
+        writeln!(input, "{line}").map_err(|e| Error::Internal(e.to_string()))
+    }
+
+    fn receive(&self) -> Result<String, Error> {
+        self.replies
+            .recv_timeout(Duration::from_secs(65))
+            .map_err(|e| Error::Internal(format!("renderer: {e}")))?
+            .map_err(Error::Script)
+    }
+
+    fn call(&self, request: Request) -> Result<String, Error> {
+        if !self.loaded.get() {
+            return Err(Error::Unavailable("navigation pending".into()));
+        }
+        self.send(request)?;
+        self.receive()
+    }
+
+    fn script(&self, script: String) -> Result<String, Error> {
+        self.call(Request::Evaluate(script))
+    }
+}
+
+#[derive(Default)]
+struct Engine {
+    tabs: HashMap<TabId, Tab>,
+    next: u64,
+}
+
+impl Engine {
+    fn tab(&self, id: TabId) -> Result<&Tab, Error> {
+        self.tabs.get(&id).ok_or(Error::TabClosed(id))
+    }
+}
+
+impl ConformanceEngine for Engine {
+    fn open(address: &str) -> Result<(PageWorker<Self>, TabId), Error> {
+        let mut engine = Self::default();
+        let id = Self::open_in(&mut engine, address)?;
+        Ok((PageWorker::new(engine), id))
+    }
+
+    fn open_in(engine: &mut Self, address: &str) -> Result<TabId, Error> {
+        let mut tab = Tab::spawn().map_err(|e| Error::Internal(e.to_string()))?;
+        tab.address = address.into();
+        tab.send(Request::Navigate(address.into()))?;
+        tab.receive()?;
+        tab.loaded.set(true);
+        engine.next += 1;
+        let id = TabId(engine.next);
+        engine.tabs.insert(id, tab);
+        Ok(id)
+    }
+
+    fn close(&mut self, tab: TabId) -> bool {
+        self.tabs.remove(&tab).is_some()
+    }
+
+    fn navigate(&mut self, id: TabId, address: &str) -> Result<(), Error> {
+        let tab = self.tabs.get_mut(&id).ok_or(Error::TabClosed(id))?;
+        if !tab.loaded.get() {
+            return Err(Error::Unavailable("navigation pending".into()));
+        }
+        tab.send(Request::Navigate(address.into()))?;
+        tab.address = address.into();
+        tab.loaded.set(false);
+        Ok(())
+    }
+
+    fn is_loaded(&self, id: TabId, address: &str) -> Result<bool, Error> {
+        let tab = self.tab(id)?;
+        if tab.address != address {
+            return Ok(false);
+        }
+        if !tab.loaded.get() {
+            match tab.replies.try_recv() {
+                Ok(reply) => {
+                    reply.map_err(Error::Internal)?;
+                    tab.loaded.set(true);
+                }
+                Err(TryRecvError::Empty) => return Ok(false),
+                Err(TryRecvError::Disconnected) => {
+                    return Err(Error::Internal("renderer exited".into()))
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    fn draw_frame() {
+        // The renderer pumps Servo independently, including during navigate().
+        std::thread::sleep(Duration::from_millis(16));
+    }
+}
+
+impl PageEngine for Engine {
+    fn read(&self, tab: TabId) -> Result<Snapshot, Error> {
+        self.read_after(tab, 0)
+    }
+
+    fn read_after(&self, tab: TabId, skip: usize) -> Result<Snapshot, Error> {
+        let json = self
+            .tab(tab)?
+            .script(format!("({})({skip})", snapshot::SCRIPT))?;
+        snapshot::parse(&json, tab)
+    }
+
+    fn activate(&self, tab: TabId, element: &Element) -> Result<(), Error> {
+        let (x, y) = element.click_point();
+        if !(0.0..800.0).contains(&x) || !(0.0..600.0).contains(&y) {
+            return Err(Error::Unavailable(format!("({x}, {y}) outside viewport")));
+        }
+        self.tab(tab)?.call(Request::Click(x as f32, y as f32))?;
+        Ok(())
+    }
+
+    fn scroll_into_view(&self, tab: TabId, element: &Element) -> Result<(), Error> {
+        let result = self.tab(tab)?.script(snapshot::scroll_script(element))?;
+        if result != "scrolled" {
+            return Err(Error::Script(format!("scroll returned {result:?}")));
+        }
+        Ok(())
+    }
+
+    fn type_text(&self, tab: TabId, element: &Element, text: &str) -> Result<(), Error> {
+        self.activate(tab, element)?;
+        let view = self.tab(tab)?;
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            let held = self.state_of(tab, element)?.text;
+            if held.is_empty() {
+                break;
+            }
+            if Instant::now() >= deadline {
+                return Err(Error::Timeout(format!("field still holds {held:?}")));
+            }
+            view.call(Request::Delete { backward: true })?;
+            if self.state_of(tab, element)?.text == held {
+                view.call(Request::Delete { backward: false })?;
+            }
+        }
+        self.type_and_wait(tab, element, text)
+    }
+
+    fn choose_option(&self, tab: TabId, element: &Element, option: &str) -> Result<(), Error> {
+        let view = self.tab(tab)?;
+        if view.script(snapshot::choice_script(element, option))? != "found" {
+            return Err(Error::Script(format!("no option {option:?}")));
+        }
+        if self.state_of(tab, element)?.option.as_deref() == Some(option) {
+            return Ok(());
+        }
+        if view.script(snapshot::focus_script(element))? != "focused" {
+            return Err(Error::Script("choice did not take focus".into()));
+        }
+        self.type_and_wait(tab, element, option)
+    }
+
+    fn state_of(&self, tab: TabId, element: &Element) -> Result<ControlState, Error> {
+        snapshot::parse_state(&self.tab(tab)?.script(snapshot::state_script(element))?)
+    }
+
+    fn evaluate(&self, tab: TabId, world: World, expression: &str) -> Result<String, Error> {
+        let view = self.tab(tab)?;
+        match world {
+            World::Page => view.script(expression.into()),
+            World::Isolated => Err(Error::Unavailable(
+                "ServoRenderer exposes no isolated script world".into(),
+            )),
+        }
+    }
+}
+
+impl Engine {
+    fn type_and_wait(&self, tab: TabId, element: &Element, text: &str) -> Result<(), Error> {
+        self.tab(tab)?.call(Request::Type(text.into()))?;
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let held = self.state_of(tab, element)?;
+            if held.value() == text {
+                return Ok(());
+            }
+            if Instant::now() >= deadline {
+                return Err(Error::Timeout(format!(
+                    "control holds {:?} instead of {text:?}",
+                    held.value()
+                )));
+            }
+            Self::draw_frame();
+        }
+    }
+}
+
+fn main() -> io::Result<ExitCode> {
+    let tests = conformance::tests::<Engine>();
+    if let Some(name) = std::env::args().nth(1) {
+        return Ok(
+            if tests.iter().any(|(test, _)| *test == name)
+                && conformance::run::<Engine>(Some(&name))
+            {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(101)
+            },
+        );
+    }
+
+    // Keep Rover's runner on a main thread and collapse multiline assertion messages.
+    let executable = std::env::current_exe()?;
+    let mut passed = true;
+    for (name, _) in tests {
+        let output = Command::new(&executable).arg(name).output()?;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        if output.status.success() && stdout.contains(&format!("test {name} ... ok")) {
+            println!("{name} pass");
+        } else {
+            passed = false;
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let reason = stdout
+                .split_once(&format!("test {name} ... FAILED: "))
+                .and_then(|(_, rest)| rest.rsplit_once("\ntest result:"))
+                .map(|(reason, _)| reason.to_owned())
+                .unwrap_or_else(|| format!("{}: {}", output.status, stderr.trim()));
+            println!("{name} fail {}", reason.replace(['\n', '\r'], " "));
+        }
+    }
+    Ok(if passed {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(101)
+    })
+}
