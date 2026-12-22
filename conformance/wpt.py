@@ -54,7 +54,9 @@ RESPONSE_MINIMUMS = {
     'fetch/api/response/response-stream-with-broken-then.any.html': 6,
 }
 # A module that never loads can silently skip registering its tests.
+SEARCH_PARAMS_CONSTRUCTOR = 'url/urlsearchparams-constructor.any.html'
 SMOKE_MINIMUMS = {
+    SEARCH_PARAMS_CONSTRUCTOR: 27,
     'encoding/api-basics.any.html': 6,
     'encoding/textencoder-utf16-surrogates.any.html': 7,
     'encoding/textencoder-constructor-non-utf.any.html': 79,
@@ -79,6 +81,9 @@ SMOKE_MINIMUMS = {
     'html/dom/documents/resource-metadata-management/document-compatmode-03.html': 1,
     'html/semantics/document-metadata/the-title-element/title.text-01.html': 1,
     'html/semantics/embedded-content/the-img-element/Image-constructor.html': 5,
+    'html/semantics/embedded-content/the-img-element/img.complete.html': 19,
+    'html/semantics/embedded-content/the-img-element/already-loaded-image-sync-width.html': 1,
+    'html/semantics/embedded-content/the-img-element/update-src-complete.html': 1,
     'html/semantics/embedded-content/the-img-element/not-rendered-dimension-getter.html': 1,
     'html/semantics/embedded-content/the-audio-element/audio_constructor.html': 11,
     'html/semantics/forms/the-option-element/option-element-constructor.html': 11,
@@ -86,6 +91,7 @@ SMOKE_MINIMUMS = {
     'html/semantics/scripting-1/the-script-element/module/duplicated-imports-1.html': 1,
     'html/semantics/scripting-1/the-script-element/module/compilation-error-1.html': 1,
     'html/semantics/scripting-1/the-script-element/module/import-subgraph-404.html': 1,
+    'webidl/ecmascript-binding/sequence-conversion.html': 8,
     'webidl/ecmascript-binding/class-string-interface.any.html': 8,
     'webidl/ecmascript-binding/builtin-function-properties.any.html': 3,
     'webidl/ecmascript-binding/class-string-iterator-prototype-object.any.html': 5,
@@ -96,6 +102,20 @@ SMOKE_MINIMUMS = {
     'webidl/ecmascript-binding/allow-resizable.html': 2,
     'webidl/ecmascript-binding/legacy-callback-interface-object.html': 8,
     'webmessaging/Channel_postMessage_ports_readonly_array.any.html': 1,
+}
+SEARCH_PARAMS_MINIMUMS = {
+    'url/url-searchparams.any.html': 4,
+    'url/urlsearchparams-append.any.html': 4,
+    SEARCH_PARAMS_CONSTRUCTOR: SMOKE_MINIMUMS[SEARCH_PARAMS_CONSTRUCTOR],
+    'url/urlsearchparams-delete.any.html': 8,
+    'url/urlsearchparams-foreach.any.html': 6,
+    'url/urlsearchparams-get.any.html': 2,
+    'url/urlsearchparams-getall.any.html': 2,
+    'url/urlsearchparams-has.any.html': 4,
+    'url/urlsearchparams-set.any.html': 2,
+    'url/urlsearchparams-size.any.html': 4,
+    'url/urlsearchparams-sort.any.html': 17,
+    'url/urlsearchparams-stringifier.any.html': 14,
 }
 IMAGE_DECODE_MINIMUMS = {
     f'html/semantics/embedded-content/the-img-element/decode/{page}.html': count
@@ -108,6 +128,7 @@ IMAGE_DECODE_MINIMUMS = {
 }
 PAGE_MINIMUMS = {
     **SMOKE_MINIMUMS,
+    **SEARCH_PARAMS_MINIMUMS,
     **IMAGE_DECODE_MINIMUMS,
     **STRUCTURED_CLONE_MINIMUMS,
     **RESPONSE_MINIMUMS,
@@ -334,27 +355,25 @@ def main():
                         help='run static HTTP WebIDL ECMAScript binding pages and window .any.js tests')
     suites.add_argument('--encoding', action='store_true',
                         help='run top-level encoding window .any.js tests including numeric subsets')
-    suites.add_argument('--structured-clone', action='store_true',
+    suites.add_argument('--structured-clone', action='store_const', dest='selection',
+                        const=STRUCTURED_CLONE_MINIMUMS,
                         help='run static window structured clone, transfer, and failure-ordering tests')
     suites.add_argument('--messaging', action='store_true',
                         help='run webmessaging and message-channels window .any.js tests')
-    suites.add_argument('--response', action='store_true',
+    suites.add_argument('--response', action='store_const', dest='selection', const=RESPONSE_MINIMUMS,
                         help='run Fetch Response window tests with static fixtures')
-    suites.add_argument('--image-decode', action='store_true',
+    suites.add_argument('--search-params', action='store_const', dest='selection', const=SEARCH_PARAMS_MINIMUMS,
+                        help='run URLSearchParams window tests and URL integration')
+    suites.add_argument('--image-decode', action='store_const', dest='selection', const=IMAGE_DECODE_MINIMUMS,
                         help='run HTML image decode, source changes, picture and attachment tests')
     parser.add_argument('--timeout', type=int, default=20, help='seconds per page')
     args = parser.parse_args()
     if args.timeout <= 0:
         parser.error('timeout must be positive')
-    if args.pages and (args.structured_clone or args.messaging or args.response
-                       or args.dom_nodes or args.webidl or args.encoding or args.image_decode):
+    if args.pages and (args.selection or args.messaging or args.dom_nodes or args.webidl or args.encoding):
         parser.error('choose a suite or individual pages')
-    if args.structured_clone:
-        args.pages = list(STRUCTURED_CLONE_MINIMUMS)
-    elif args.image_decode:
-        args.pages = list(IMAGE_DECODE_MINIMUMS)
-    elif args.response:
-        args.pages = list(RESPONSE_MINIMUMS)
+    if args.selection:
+        args.pages = list(args.selection)
     elif args.messaging:
         for directory in ('webmessaging', 'webmessaging/message-channels'):
             scripts = sorted((WPT / directory).glob('*.any.js'))

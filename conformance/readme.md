@@ -71,6 +71,7 @@ python3 conformance/wpt.py webidl/ecmascript-binding/class-string-interface.any.
 python3 conformance/wpt.py --encoding
 python3 conformance/wpt.py --structured-clone
 python3 conformance/wpt.py --messaging
+python3 conformance/wpt.py --search-params
 python3 conformance/wpt.py --image-decode --timeout 60
 python3 conformance/wpt.py --response --timeout 15
 for engine in chromium webkit firefox; do
@@ -130,6 +131,8 @@ for invalid labels and single-byte fatal decoding. `--structured-clone` runs eig
 window pages for `structuredClone`, `MessageChannel`, window messaging and
 transfer errors. The pinned tests register 478 checks on each reference engine.
 The runner rejects incomplete reports, including a missing second port test.
+`--search-params` runs 94 checks on 12 URLSearchParams pages, including the
+constructor page shared with smoke, parameter mutation and URL serialization.
 `--messaging` runs HTTP window `.any.js` pages in `webmessaging` and its
 `message-channels` directory. Four also run in `--structured-clone`, so don't
 add the totals. Some tests need server features the runner lacks.

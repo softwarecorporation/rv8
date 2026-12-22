@@ -1601,6 +1601,17 @@ mod tests {
                 })()",
                 "73,31,91,47,29,31",
             ),
+            (
+                "(() => {
+                    const option = new Option('oak', 'v', true, true);
+                    const div = document.createElement('div');
+                    div.append('a', 'b', 'c');
+                    div.append('d', 'e', 'f', 'g');
+                    return [option.text, option.value, option.defaultSelected,
+                            option.selected, div.textContent].join();
+                })()",
+                "oak,v,true,true,abcdefg",
+            ),
             ("location.protocol", "data:"),
             ("String(location) === location.href", "true"),
             ("Object.prototype.toString.call(document.body)", "[object HTMLBodyElement]"),
