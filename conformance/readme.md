@@ -75,8 +75,10 @@ self-contained HTTP pages that load both scripts. This static server does
 not implement WPT substitutions, custom headers, HTTPS, multiple origins,
 server scripts or testdriver. It does not sandbox requests made by page code.
 
-`PASS` requires an OK harness and at least one subtest, all passing. `FAIL`
-lists non-passing subtests. `ERROR` includes harness errors, missing results
+`PASS` requires an OK harness and at least one subtest, all passing. Smoke
+pages must also report at least the number of checks in `SMOKE_MINIMUMS`.
+A missing script can otherwise leave a partial result that looks green.
+`FAIL` lists non-passing subtests. `ERROR` includes harness errors, missing results
 and renderer failures. `TIMEOUT` means WPT reported a timeout or the renderer
 ran out of time (20 seconds per page by default, including navigation).
 The exit status is zero only if every page passes. `--dom-nodes` selects every
@@ -89,8 +91,15 @@ so compare page outcomes as well as subtest counts.
 On macOS with Python Playwright and its Chromium headless shell installed, run
 `python3 conformance/compare.py target/release/rv8-conformance-renderer`.
 Add `--engines chromium webkit firefox` to time all three Playwright browsers
-after installing them. Only Chromium exposes the browser PID through CDP.
+after installing them.
 Each engine creates and reads back 5,000 rows after a 500-row warmup, in five
-fresh processes. The script verifies each row and reports page and automation
-times separately. Neither measures startup or painting. Summed resident memory
-can count shared pages twice and compares a renderer with a whole browser.
+fresh processes. Add `--indexed` to instead read the warmup rows from a static
+NodeList 3,000 times. Each read must match the corresponding element from
+the parent's children. The page timer excludes setup; the automation round
+trip includes it. Neither measures startup or painting.
+
+The script samples resident memory for RV8's renderer and the Chromium and
+Firefox process trees. It identifies Chromium through CDP and Firefox as the
+Playwright driver's new child. It skips WebKit because macOS runs its web
+processes outside that tree. Summed RSS can count shared pages twice. Compare
+changes under load, not absolute renderer versus whole-browser memory.

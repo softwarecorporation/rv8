@@ -1573,6 +1573,8 @@ mod tests {
         for (script, expected) in [
             ("document.querySelectorAll('button').length", "2"),
             ("document.querySelectorAll('button')[1].id", "two"),
+            ("document.body.children[1] === document.querySelectorAll('button')[1]", "true"),
+            ("['+1', '01', '', 'ı', '4294967295'].every(k => document.body.children[k] === undefined)", "true"),
             ("document.body.children[0].tagName", "BUTTON"),
             (
                 "document.getElementById('link').childNodes[0].textContent",

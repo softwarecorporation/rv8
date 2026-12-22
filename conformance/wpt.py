@@ -14,20 +14,26 @@ from urllib.parse import quote, unquote, urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 WPT = (ROOT / 'third_party/servo/tests/wpt/tests').resolve()
 RENDERER = ROOT / 'target/release/rv8-conformance-renderer'
-DEFAULTS = [
-    'dom/nodes/Document-getElementById.html',
-    'dom/nodes/Document-createTextNode.html',
-    'dom/nodes/Element-children.html',
-    'dom/nodes/Node-childNodes.html',
-    'dom/nodes/Node-cloneNode.html',
-    'dom/nodes/MutationObserver-childList.html',
-    'html/dom/documents/resource-metadata-management/document-compatmode-03.html',
-    'html/semantics/document-metadata/the-title-element/title.text-01.html',
-    'html/semantics/scripting-1/the-script-element/module/imports.html',
-    'html/semantics/scripting-1/the-script-element/module/duplicated-imports-1.html',
-    'html/semantics/scripting-1/the-script-element/module/compilation-error-1.html',
-    'html/semantics/scripting-1/the-script-element/module/import-subgraph-404.html',
-]
+# A module that never loads can silently skip registering its tests.
+SMOKE_MINIMUMS = {
+    'dom/nodes/Document-getElementById.html': 18,
+    'dom/nodes/Document-createTextNode.html': 6,
+    'dom/nodes/Element-children.html': 2,
+    'dom/nodes/Element-classlist.html': 1420,
+    'dom/nodes/Node-childNodes.html': 6,
+    'dom/nodes/Node-cloneNode.html': 135,
+    'dom/nodes/Node-lookupNamespaceURI.html': 75,
+    'dom/nodes/Node-nodeValue.html': 7,
+    'dom/nodes/Node-textContent.html': 81,
+    'dom/nodes/MutationObserver-childList.html': 38,
+    'dom/nodes/MutationObserver-attributes.html': 42,
+    'html/dom/documents/resource-metadata-management/document-compatmode-03.html': 1,
+    'html/semantics/document-metadata/the-title-element/title.text-01.html': 1,
+    'html/semantics/scripting-1/the-script-element/module/imports.html': 5,
+    'html/semantics/scripting-1/the-script-element/module/duplicated-imports-1.html': 1,
+    'html/semantics/scripting-1/the-script-element/module/compilation-error-1.html': 1,
+    'html/semantics/scripting-1/the-script-element/module/import-subgraph-404.html': 1,
+}
 
 # WPT reserves testharnessreport.js for the browser vendor's reporter.
 REPORT = b'''
@@ -45,6 +51,11 @@ def local_file(name):
     path = (WPT / name).resolve()
     if path.is_relative_to(WPT) and path.is_file():
         return path
+
+
+class WPTServer(ThreadingHTTPServer):
+    # A single module graph can burst past Python's five pending connections.
+    request_queue_size = 64
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -114,6 +125,9 @@ def report(name, result):
         outcome = 'TIMEOUT'
     elif harness != 'OK' or not counts:
         outcome = 'ERROR'
+    elif len(result['tests']) < SMOKE_MINIMUMS.get(name, 1):
+        outcome = 'ERROR'
+        print(f"Incomplete report: expected at least {SMOKE_MINIMUMS[name]} subtests for {name}")
     elif set(counts) != {'Pass'}:
         outcome = 'FAIL'
     else:
@@ -145,13 +159,13 @@ def main():
         if not args.pages:
             parser.error('no dom/nodes tests found; check the Servo submodule')
     elif not args.pages:
-        args.pages = DEFAULTS
+        args.pages = list(SMOKE_MINIMUMS)
     for page in args.pages:
         if Path(page).is_absolute() or not page.endswith('.html') or not local_file(page):
             parser.error(f'expected a local WPT HTML file: {page}')
     totals = Counter()
     subtests = Counter()
-    with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
+    with WPTServer(('127.0.0.1', 0), Handler) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         for page in args.pages:
             try:
