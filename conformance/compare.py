@@ -3,7 +3,7 @@
 Reference engines need Python Playwright. Use --baseline for RV8 alone. Each sample
 starts a fresh process, opens one 800x600 page, warms it up and measures one
 batch. Neither timer includes launch or navigation. The page timer measures
-synchronous DOM work, not paint; the round trip includes the automation API.
+synchronous page work, not paint; the round trip includes the automation API.
 RSS is a snapshot, not peak or private memory. It counts shared pages more
 than once and compares a standalone RV8 renderer with a whole headless browser.
 """
@@ -157,20 +157,78 @@ def string_reads(evaluate):
     return page_ms, elapsed
 
 
+def encoding(evaluate, iterations=10000):
+    script = r'''(n => {
+        const encoder = new TextEncoder();
+        const source = 'A\u00a2\u20ac\ud83d\ude00Z'.repeat(128);
+        const bytes = [0x41, 0xc2, 0xa2, 0xe2, 0x82, 0xac, 0xf0, 0x9f, 0x98, 0x80, 0x5a];
+        // Full output, just before Z, and inside the final 4-, 3-, and 2-byte scalar.
+        const cases = [[1408, 768, 1408], [1407, 767, 1407], [1406, 765, 1403],
+                       [1402, 764, 1400], [1399, 763, 1398]].map(([size, read, written]) => {
+            const buffer = new Uint8Array(size + 16);
+            buffer.fill(0xa5);
+            return {buffer, view: buffer.subarray(7, 7 + size), read, written};
+        });
+        function checkCounts(result, test) {
+            if (result.read !== test.read || result.written !== test.written)
+                throw new Error('incorrect encodeInto read/written: ' + JSON.stringify(result));
+        }
+        function checkBytes(test) {
+            for (let i = 0; i < test.buffer.length; ++i) {
+                const expected = i >= 7 && i < 7 + test.written ? bytes[(i - 7) % 11] : 0xa5;
+                if (test.buffer[i] !== expected)
+                    throw new Error('incorrect encodeInto byte or offset guard at ' + i);
+            }
+        }
+        for (const test of cases) {
+            checkCounts(encoder.encodeInto(source, test.view), test);
+            checkBytes(test);
+        }
+        let calls = 0, read = 0, written = 0;
+        const start = performance.now();
+        for (let k = 0; k < n; ++k) {
+            for (const test of cases) {
+                const result = encoder.encodeInto(source, test.view);
+                checkCounts(result, test);
+                read += result.read;
+                written += result.written;
+                ++calls;
+            }
+        }
+        const elapsed = performance.now() - start;
+        for (const test of cases) checkBytes(test);
+        return JSON.stringify([elapsed, calls, read, written]);
+    })'''
+    start = time.perf_counter()
+    result = evaluate(f'{script}({iterations})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, calls, read, written = json.loads(result)
+    # A 500-call warmup can finish within one coarse browser clock tick.
+    if (calls != 5 * iterations or read != 3827 * iterations or written != 7016 * iterations
+            or not page_ms >= 0 or (iterations == 10000 and page_ms == 0)):
+        raise RuntimeError(f'invalid TextEncoder.encodeInto: {result}')
+    return page_ms, elapsed
+
+
 def compare(runners, workload, rounds):
     samples = {name: [] for name in runners}
     label, measure = {
         'rows': (f'{ROWS} rows', lambda evaluate: batch(evaluate, ROWS)),
         'indexed': ('1,500,000 NodeList reads', indexed_reads),
         'strings': ('100,000 DOM string reads', string_reads),
+        'encoding': ('50,000 TextEncoder.encodeInto calls (offset views, UTF-8 boundaries)', encoding),
     }[workload]
-    print(f'{label}, 500 warmup rows')
+    warmup = '500 encodeInto calls' if workload == 'encoding' else '500 warmup rows'
+    print(f'{label}, {warmup}')
     for i in range(rounds):
         names = list(samples)
         offset = i % len(names)
         for name in names[offset:] + names[:offset]:
             with runners[name]() as (pid, evaluate):
-                batch(evaluate, 500)
+                if workload == 'encoding':
+                    encoding(evaluate, 100)
+                else:
+                    batch(evaluate, 500)
                 if workload == 'rows':
                     evaluate("document.querySelector('main').textContent = ''")
                 time.sleep(0.5)
@@ -204,6 +262,8 @@ if __name__ == '__main__':
                            help='measure NodeList reads on the warmup DOM')
     workloads.add_argument('--strings', dest='workload', action='store_const', const='strings',
                            help='measure repeated attribute and text reads on the warmup DOM')
+    workloads.add_argument('--encoding', dest='workload', action='store_const', const='encoding',
+                           help='measure validated TextEncoder.encodeInto with offset views and UTF-8 boundaries')
     parser.set_defaults(workload='rows')
     targets = parser.add_mutually_exclusive_group()
     targets.add_argument('--engines', nargs='+', choices=['chromium', 'webkit', 'firefox'],

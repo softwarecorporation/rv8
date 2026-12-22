@@ -68,6 +68,8 @@ python3 conformance/wpt.py --webidl
 python3 conformance/wpt.py --webidl --reference chromium
 python3 conformance/wpt.py --timeout 30 dom/nodes/Document-getElementById.html
 python3 conformance/wpt.py webidl/ecmascript-binding/class-string-interface.any.html
+python3 conformance/wpt.py --encoding
+python3 conformance/wpt.py --reference chromium encoding/encodeInto.any.html
 ```
 
 The runner serves the vendored files on `127.0.0.1` and starts a fresh RV8
@@ -78,12 +80,29 @@ browser context. Both paths supply the vendor hook `/resources/testharnessreport
 to collect the completion callback from the original `testharness.js`.
 For a window `.any.html` URL it wraps the corresponding `.any.js` file with
 the harness, reporter and WPT `GLOBAL` helpers. It accepts title, long timeout
-and window global metadata. It rejects variants, dependencies and worker-only
-tests rather than counting an incomplete run. It does not rewrite tests or
-supply missing browser APIs. Choose trusted,
-self-contained HTTP pages that load both scripts. This static server does
-not implement WPT substitutions, custom headers, HTTPS, multiple origins,
-server scripts or testdriver. It does not sandbox requests made by page code.
+and window global metadata. Local static `META: script=` dependencies load in
+declaration order, after the reporter and before the test script. Paths can be
+relative to the test or start at the WPT root (`/common/sab.js`, for example).
+Missing files, paths outside the WPT checkout, external URLs, query strings,
+fragments, non-JavaScript files and `.sub.` substitutions are rejected, as are
+worker-only tests. Numeric subset variants such as `?1-1000` and `?1001-last`
+run at separate URLs. Other variant formats are rejected.
+
+Generated pages also receive static `Cross-Origin-Opener-Policy` and
+`Cross-Origin-Embedder-Policy` headers from the test's `.any.js.headers` file,
+matching the underlying file chosen by WPT's wrapper. Other headers and
+substituted `.sub.headers` files are rejected. Directory-wide headers and
+headers on ordinary static responses are not implemented. The vendored
+`encoding/encodeInto.any.js` uses both `/common/sab.js` and these isolation
+headers; its window page should report 111 subtests, including failures on
+engines that lack the tested behavior. A reference browser need not pass all
+of them.
+
+The runner does not rewrite tests or supply missing browser APIs. Choose
+trusted, self-contained HTTP pages that load both harness scripts. This static
+server does not implement other WPT custom headers, substitutions, HTTPS,
+multiple origins, server scripts or testdriver. It does not sandbox requests
+made by page code.
 
 `PASS` requires an OK harness and at least one subtest, all passing. Smoke
 pages must also report at least the number of checks in `SMOKE_MINIMUMS`.
@@ -94,11 +113,13 @@ ran out of time (20 seconds per page by default, including navigation).
 The exit status is zero only if every page passes. `--dom-nodes` selects every
 top-level HTML file in `dom/nodes` containing `testharnessreport.js`.
 `--webidl` selects such HTML files and window `.any.js` tests at the top level
-of `webidl/ecmascript-binding`, excluding `.https.` files. Some need
+of `webidl/ecmascript-binding`, excluding `.https.` files. `--encoding` runs
+top-level HTTP `encoding/*.any.js` window pages, including the declared subsets
+for invalid labels and single-byte fatal decoding. Some tests need
 server features the runner lacks. Pages without a report contribute no subtests,
 so compare page outcomes as well as subtest counts.
 
-## Compare synchronous DOM work
+## Compare synchronous page work
 
 On macOS with Python Playwright and its Chromium headless shell installed, run
 `python3 conformance/compare.py target/release/rv8-conformance-renderer`.
@@ -111,6 +132,11 @@ fresh processes. Add `--indexed` to instead read the warmup rows from a static
 NodeList 3,000 times. Each read must match the corresponding element from
 the parent's children. Use `--strings` to read the attribute and text of each
 warmup row 100 times, checking all 100,000 results against expected strings.
+Use `--encoding` for 500 warmup and 50,000 measured `TextEncoder.encodeInto`
+calls instead of rows. Five offset views fit the entire string or truncate it
+at and inside UTF-8 scalar boundaries. Each call checks the UTF-16 units read
+and bytes written. The harness checks the resulting bytes and guards outside
+the write range before and after timing.
 The page timer excludes setup; the automation round
 trip includes it. Neither measures startup or painting.
 

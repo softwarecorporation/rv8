@@ -19,6 +19,14 @@ WPT = (ROOT / 'third_party/servo/tests/wpt/tests').resolve()
 RENDERER = ROOT / 'target/release/rv8-conformance-renderer'
 # A module that never loads can silently skip registering its tests.
 SMOKE_MINIMUMS = {
+    'encoding/api-basics.any.html': 6,
+    'encoding/textencoder-utf16-surrogates.any.html': 7,
+    'encoding/textencoder-constructor-non-utf.any.html': 79,
+    'encoding/textdecoder-arguments.any.html': 4,
+    'encoding/textdecoder-copy.any.html': 2,
+    'encoding/textdecoder-fatal.any.html': 36,
+    'encoding/textdecoder-mistakes.any.html': 87,
+    'encoding/textdecoder-streaming.any.html': 32,
     'dom/nodes/Document-getElementById.html': 18,
     'dom/nodes/Document-createTextNode.html': 6,
     'dom/nodes/Element-children.html': 2,
@@ -59,14 +67,56 @@ globalThis.add_completion_callback(function(tests, harness) {
 
 
 def local_file(name):
+    # Match the GET rewrite in WPT tools/serve/serve.py.
+    if name == 'resources/WebIDLParser.js':
+        name = 'resources/webidl2/lib/webidl2.js'
     path = (WPT / name).resolve()
     if path.is_relative_to(WPT) and path.is_file():
         return path
 
 
+def script_dependency(script, value):
+    """Resolve only static local scripts, not WPT pipelines or substitutions."""
+    url = urlsplit(value)
+    if (not value or url.scheme or url.netloc or '?' in value or '#' in value
+            or '\\' in value or any(c.isspace() or ord(c) < 32 for c in value)):
+        raise ValueError(f'{script}: unsupported META script={value}')
+    name = unquote(url.path)
+    name = name.lstrip('/') if name.startswith('/') else str(Path(script).parent / name)
+    if not name.endswith('.js') or '.sub.' in name:
+        raise ValueError(f'{script}: unsupported META script={value}')
+    path = local_file(name)
+    if not path:
+        raise ValueError(f'{script}: missing or non-local META script={value}')
+    return '/' + quote(str(path.relative_to(WPT)))
+
+
+def window_headers(script):
+    """AnyHtmlHandler loads headers from the underlying .any.js, not .html."""
+    if local_file(script + '.sub.headers'):
+        raise ValueError(f'{script}: unsupported substituted headers')
+    path = local_file(script + '.headers')
+    headers = []
+    if path:
+        for line in path.read_text(encoding='utf-8').splitlines():
+            if not line.strip():
+                continue
+            key, separator, value = line.partition(':')
+            key, value = key.strip(), value.strip()
+            if (not separator or key.lower() not in {
+                    'cross-origin-opener-policy', 'cross-origin-embedder-policy'}
+                    or not value or '{{' in value
+                    or any(ord(c) < 32 or ord(c) > 126 for c in value)):
+                raise ValueError(f'{script}: unsupported header {line}')
+            headers.append((key, value))
+    return headers
+
+
 def window_page(script):
     """Static subset of WPT tools/serve/serve.py's AnyHtmlHandler."""
     meta = []
+    dependencies = []
+    variants = []
     globals_seen = False
     for line in local_file(script).read_text(encoding='utf-8-sig').splitlines():
         match = re.match(r'^//\s*META:\s*(\w*)=(.*)$', line)
@@ -81,13 +131,18 @@ def window_page(script):
             meta.append(f'<title>{escape(value)}</title>')
         elif key == 'timeout' and value == 'long':
             meta.append('<meta name=timeout content=long>')
+        elif key == 'script':
+            dependencies.append(f'<script src="{escape(script_dependency(script, value))}"></script>')
+        elif key == 'variant' and re.fullmatch(r'\?[1-9][0-9]*-(?:[1-9][0-9]*|last)', value):
+            variants.append(value)
         else:
             raise ValueError(f'{script}: unsupported META {key}={value}')
     return f'''<!doctype html><meta charset=utf-8>{''.join(meta)}
 <script>self.GLOBAL = {{isWindow: () => true, isWorker: () => false, isShadowRealm: () => false}};</script>
 <script src="/resources/testharness.js"></script>
 <script src="/resources/testharnessreport.js"></script>
-<div id=log></div><script src="/{quote(script)}"></script>'''.encode()
+{''.join(dependencies)}
+<div id=log></div><script src="/{quote(script)}"></script>'''.encode(), variants
 
 
 class WPTServer(ThreadingHTTPServer):
@@ -108,6 +163,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header('Content-Type', mimetypes.guess_type(name)[0] or 'application/octet-stream')
         self.send_header('Content-Length', str(len(body)))
+        for key, value in self.server.generated_headers.get(name, []):
+            self.send_header(key, value)
         self.end_headers()
         self.wfile.write(body)
 
@@ -178,9 +235,13 @@ def run_reference(url, timeout, browser):
 def report(name, result):
     counts = Counter(status for status, _, _ in result['tests'])
     harness = result['status']
+    subset = re.search(r'\?(\d+)-(\d+)$', name)
     if harness == 'Timeout' or counts['Timeout']:
         outcome = 'TIMEOUT'
     elif harness != 'OK' or not counts:
+        outcome = 'ERROR'
+    elif subset and len(result['tests']) != int(subset[2]) - int(subset[1]) + 1:
+        print(f'Unexpected subtest count for range: {name}')
         outcome = 'ERROR'
     elif len(result['tests']) < SMOKE_MINIMUMS.get(name, 1):
         outcome = 'ERROR'
@@ -210,37 +271,46 @@ def main():
                         help='run dom/nodes HTML pages that include the WPT reporter')
     suites.add_argument('--webidl', action='store_true',
                         help='run static HTTP WebIDL ECMAScript binding pages and window .any.js tests')
+    suites.add_argument('--encoding', action='store_true',
+                        help='run top-level encoding window .any.js tests including numeric subsets')
     parser.add_argument('--timeout', type=int, default=20, help='seconds per page')
     args = parser.parse_args()
     if args.timeout <= 0:
         parser.error('timeout must be positive')
-    if args.dom_nodes or args.webidl:
+    if args.dom_nodes or args.webidl or args.encoding:
         if args.pages:
             parser.error('choose a suite or individual pages')
         directory = 'dom/nodes' if args.dom_nodes else 'webidl/ecmascript-binding'
+        if args.encoding:
+            directory = 'encoding'
         for path in sorted((WPT / directory).glob('*')):
-            if args.webidl and '.https.' in path.name:
+            if not args.dom_nodes and '.https.' in path.name:
                 continue
-            if args.webidl and path.name.endswith('.any.js'):
+            if not args.dom_nodes and path.name.endswith('.any.js'):
                 args.pages.append(str(path.relative_to(WPT).with_suffix('.html')))
-            elif path.suffix == '.html' and b'testharnessreport.js' in path.read_bytes():
+            elif not args.encoding and path.suffix == '.html' and b'testharnessreport.js' in path.read_bytes():
                 args.pages.append(str(path.relative_to(WPT)))
         if not args.pages:
             parser.error(f'no {directory} tests found; check the Servo submodule')
     elif not args.pages:
         args.pages = list(SMOKE_MINIMUMS)
     generated = {'resources/testharnessreport.js': REPORT}
+    generated_headers = {}
+    pages = []
     for page in args.pages:
         if page.endswith('.any.html') and not local_file(page):
             script = page.removesuffix('.html') + '.js'
             if not Path(page).is_absolute() and local_file(script):
                 try:
-                    generated[page] = window_page(script)
+                    generated[page], variants = window_page(script)
+                    generated_headers[page] = window_headers(script)
+                    pages.extend(page + variant for variant in variants or [''])
                 except ValueError as error:
                     parser.error(str(error))
                 continue
         if Path(page).is_absolute() or not page.endswith('.html') or not local_file(page):
             parser.error(f'expected a local WPT HTML file or window .any.html URL: {page}')
+        pages.append(page)
     totals = Counter()
     subtests = Counter()
     with ExitStack() as stack, WPTServer(('127.0.0.1', 0), Handler) as server:
@@ -251,10 +321,11 @@ def main():
             browser = stack.enter_context(getattr(driver, args.reference).launch(headless=True))
             print(args.reference, browser.version)
         server.generated = generated
+        server.generated_headers = generated_headers
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        for page in args.pages:
+        for page in pages:
             try:
-                url = f'http://127.0.0.1:{server.server_port}/{quote(page)}'
+                url = f'http://127.0.0.1:{server.server_port}/{quote(page, safe="/?")}'
                 if args.reference:
                     result = run_reference(url, args.timeout, browser)
                 else:
@@ -271,7 +342,7 @@ def main():
         server.shutdown()
     print('Reported subtests:', dict(subtests))
     print('Pages:', dict(totals))
-    return int(totals['PASS'] != len(args.pages))
+    return int(totals['PASS'] != len(pages))
 
 
 if __name__ == '__main__':

@@ -1598,6 +1598,18 @@ mod tests {
                 "true",
             ),
             (
+                "(() => { const bytes = new Uint8Array(9).fill(42); const r = new TextEncoder().encodeInto('A😀é', bytes.subarray(2, 8)); return [r.read, r.written, ...bytes].join(); })()",
+                "3,5,42,42,65,240,159,152,128,42,42",
+            ),
+            (
+                "(() => { try { new TextEncoder().encodeInto('x', new Uint8ClampedArray(1)); } catch (e) { return e.name; } })()",
+                "TypeError",
+            ),
+            (
+                "(() => { const bytes = new TextEncoder().encode('abc'); return new TextDecoder().decode(new DataView(bytes.buffer, 1, 1), { get stream() { bytes[1] = 90; return false; } }); })()",
+                "Z",
+            ),
+            (
                 "window.getComputedStyle(document.getElementById('one')).display",
                 "inline-block",
             ),
