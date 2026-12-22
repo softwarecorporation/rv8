@@ -14,7 +14,9 @@ different versions of one crate, so they cannot share a dependency graph.
 
 ## Run
 
-A checkout of Rover must sit beside the RV8 checkout, as `../rover`. Servo
+A checkout of Rover must sit beside the RV8 checkout, as `../rover`, from
+Rover's private main at `cfcbf35` on, which gives `snapshot::selection_scripts`.
+Servo
 starts once per process, so every tab is a process of its own and tabs share
 no state. Each tab is 800 by 600.
 
@@ -30,21 +32,23 @@ test's own output.
 
 ## What the engine still lacks
 
-Twenty-eight of the 29 tests pass today. The runner reads a page with
-Rover's own page-reading script, which runs in the world of the host and
-finishes on RV8. The engine still lacks:
+All 29 tests pass, and so does a test of the runner's own, whose name starts
+with `rv8_`. The runner reads a page with Rover's own page-reading script,
+which runs in the world of the host and finishes on RV8. The engine still
+lacks:
 
 - constructors such as `Event`, which page script needs to dispatch an
   event.
 
-The runner gives a field new text by clicking it, selecting its whole text
-and typing over the selection, so that nothing depends on where a click
-leaves the caret. `a_field_is_emptied_before_it_is_given_new_text` counts
-15 keys on RV8 and expects 28, the delete keys of WebKit. It passes once
-the engine of WebKit selects the whole text too and the test counts 15.
+The runner gives a field new text as the engine of WebKit does. A script
+of the host, `select.js` of Rover, watches the click and selects the whole
+text of the field when the click reached it and the field kept the focus.
+The text is typed over the selection, an empty text deletes the selection
+with one key, and a field whose click moves the focus to another field is
+given nothing. `rv8_replacement_stays_in_the_clicked_field` checks the three
+on a page with a text area, a field for an address, a field for a number
+and a field whose click moves the focus.
 
 A choice takes a letter typed into it, a handler written in a page runs,
 page script can set a member of `location`, and a key or a click is
 answered after the page has handled it.
-
-`docs/rover-gates.md` lists what each of the other failures stops at.

@@ -51,12 +51,12 @@ A page script can create and attach an element today. Most scripts on real pages
 
 ## Rover's acceptance tests (`conformance/`)
 
-- [x] Run Rover's browser-automation tests on RV8. `conformance/runner` drives `rv8-conformance-renderer`, a binary of RV8, and prints one line per test. Twenty-eight of the 29 tests pass today, and the page reading runs in the world of the host. The last test counts the keys that give a field new text and expects the delete keys of the engine of WebKit.
+- [x] Run Rover's browser-automation tests on RV8. `conformance/runner` drives `rv8-conformance-renderer`, a binary of RV8, and prints one line per test. All 29 tests pass today, and the page reading runs in the world of the host.
 - [x] Let page script read an item of a collection by its number, as in `nodes[0]` from `querySelectorAll`. Rover's page-reading script walks a page this way and now finishes.
 - [ ] Share state between tabs of the suite's engine. The harness gives each tab its own process, while tabs of one `ServoRenderer` share cookies. Moving the harness to one process per engine is the next step once the page read works.
 - [x] Trace the tests that failed. Each of four defects is fixed in the fork of Servo: a slot of the DOM that the style threads read from several threads at once failed on one load in eight, a choice had no keyboard, an event handler written in a page was never compiled, and a page read of 260 controls timed out. The renderer also answers a key or a click only after the page has handled it, where it answered before and the page was read before the key arrived.
 - [x] Let page script set a member of `location`. Setting a member led the shim back to the same setter until the stack was full. The shim now calls the setter that the binding reads the member through. `page_script_sets_the_hash_of_its_location` sends a form like the one of Rover's suite and reads the hash back.
-- [x] Give a field new text without depending on where a click leaves the caret. The runner of the suite selects the whole text of the field before it types. The field takes 15 keys where Rover's test expects 28 from the delete keys of WebKit, so the test passes on RV8 once the engine of WebKit does the same and the test counts 15.
+- [x] Give a field new text without depending on where a click leaves the caret. A script of the host watches the click and selects the whole text of the field when the click reached it and the field kept the focus. An empty text clears a field with one delete key, and a field whose click moves the focus to another is given nothing. The field takes 15 keys, as Rover's test expects. `rv8_replacement_stays_in_the_clicked_field` checks the three.
 
 ## Host protocol (`viewportd`)
 

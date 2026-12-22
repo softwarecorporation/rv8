@@ -1,4 +1,4 @@
-RV8 has passed 7 of 8 gates on this Mac. The eighth gate is not met: 28 of Rover’s 29 acceptance tests pass on RV8, and one fails.
+RV8 has passed 8 of 8 gates on this Mac: all 29 of Rover’s acceptance tests pass on RV8.
 
 ## 1. Build and render with Servo: done
 
@@ -52,9 +52,9 @@ A crash: the engine ends the process with exit code 1, and a new process that th
 
 A load has 60 seconds to finish by default. The host can set `RV8_LOAD_TIMEOUT_SECS` to change that.
 
-## 8. Pass Rover’s WebKit acceptance suite: not passed
+## 8. Pass Rover’s WebKit acceptance suite: done
 
-Twenty-eight of the 29 shared tests pass on RV8 today, and the other one fails. The page reading of the suite runs in the world of the host.
+All 29 shared tests pass on RV8, in two runs in a row against Rover’s private main at `cfcbf35`. The page reading of the suite runs in the world of the host. The runner also has a test of its own, `rv8_replacement_stays_in_the_clicked_field`, so it prints 30 lines that end in `pass`.
 
 The suite runs on RV8 with `conformance/runner`, a crate of its own in the RV8 repository that drives `rv8-conformance-renderer`, a binary of RV8. `conformance/readme.md` says how to run it.
 
@@ -70,10 +70,12 @@ Five defects stopped tests that pass now.
 
 A page read of 260 controls took over 30 seconds and timed out. It takes about 2 seconds now: the shim keeps an index from each object of the engine to its handle, where each native call walked a list.
 
-One test still fails. `a_field_is_emptied_before_it_is_given_new_text` counts the keys that give a field new text. The runner of the suite selects the whole text of the field before it types, so that giving new text does not depend on where a click leaves the caret. The field takes 15 keys. The test expects 28, which is what the delete keys of WebKit take when a click leaves the caret one character before the end of `Grace Hopper`: that was measured in WebKit on this Mac, with three clicks in a row. The test passes on RV8 once the engine of WebKit selects the whole text too and the test counts 15.
+`a_field_is_emptied_before_it_is_given_new_text` counts 15 keys, as Rover’s test expects since its private main at `cfcbf35`: twelve keys type the first name and three the second, over the whole text of the field. A script of the host watches the click and selects the whole text when the click reached the field and the field kept the focus. An empty text deletes the selection with one key, and a field whose click moves the focus to another field is given nothing. Where WebKit leaves the caret after a click no longer matters, so the engine does not copy the text metrics of WebKit.
+
+`rv8_replacement_stays_in_the_clicked_field` checks this on a page with a text area, a field for an address, a field for a number and a field whose click moves the focus to the text area. The text meant for the last field does not reach the text area. When the runner was made to ignore the refusal, the test failed with `control 0 holds "wrong" instead of ""`.
 
 `a_form_is_filled_in_with_real_keys_and_sent_after_the_user_approves` passes now. Setting a member of `location` used to lead the shim back to the same setter until the stack was full. The shim calls the setter that the binding reads the member through, and `page_script_sets_the_hash_of_its_location` sends a form like the one of the suite and reads the hash back.
 
-Three tests load a page from a small server of the suite or wait for a page under load. Each failed in some runs of the suite on a Mac that was running other builds, and passed alone afterwards. Each server gives a connection 200 milliseconds to carry its request.
+Three tests load a page from a small server of the suite or wait for a page under load. They failed in some earlier runs of the suite on a Mac that was running other builds, and passed alone afterwards. Each server gives a connection 200 milliseconds to carry its request. Both runs that passed every test were made while other threads were building.
 
 The harness gives every tab a process of its own, so tabs share no state in the suite. RV8 itself keeps a sign-in across tabs of one renderer, as gate 6 shows.
