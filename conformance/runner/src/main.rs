@@ -183,23 +183,18 @@ impl PageEngine for Engine {
         Ok(())
     }
 
+    /// Gives new text to a field as the engines of Rover do: the field is
+    /// clicked, its whole text is selected, and the text is typed over the
+    /// selection. Nothing depends on where the click leaves the caret.
     fn type_text(&self, tab: TabId, element: &Element, text: &str) -> Result<(), Error> {
         refuse_control_characters(text)?;
         self.activate(tab, element)?;
-        let view = self.tab(tab)?;
-        let deadline = Instant::now() + Duration::from_secs(3);
-        loop {
-            let held = self.state_of(tab, element)?.text;
-            if held.is_empty() {
-                break;
-            }
-            if Instant::now() >= deadline {
-                return Err(Error::Timeout(format!("field still holds {held:?}")));
-            }
-            view.call(Request::Delete { backward: true })?;
-            if self.state_of(tab, element)?.text == held {
-                view.call(Request::Delete { backward: false })?;
-            }
+        let path = serde_json::to_string(&element.identity.path).expect("a string is valid JSON");
+        let selected = self.tab(tab)?.script(format!("({SELECT_SCRIPT})({path})"))?;
+        if selected != "selected" {
+            return Err(Error::Script(
+                "the field did not select its whole text".to_string(),
+            ));
         }
         self.type_and_wait(tab, element, text)
     }
@@ -231,6 +226,17 @@ impl PageEngine for Engine {
         }
     }
 }
+
+/// Selects the whole text of the field that `path` names. A field that does
+/// not report its selection is taken as selected.
+const SELECT_SCRIPT: &str = r#"function (path) {
+  var element = document.querySelector(path);
+  if (!element || typeof element.select !== 'function') return 'none';
+  element.select();
+  var start = element.selectionStart, end = element.selectionEnd;
+  if (start === null || start === undefined) return 'selected';
+  return start === 0 && end === element.value.length ? 'selected' : 'refused';
+}"#;
 
 /// A field cannot be given a control character other than a space, such as
 /// a line break. The text is refused before any key reaches the page.
