@@ -30,15 +30,13 @@ test's own output.
 
 ## What the engine still lacks
 
-Nine of the 22 tests pass today. The runner reads a page with Rover's own
-page-reading script, which runs in the page's script context and finishes
-on RV8. The engine still lacks:
+Twenty-three of the 29 tests pass today. The runner reads a page with
+Rover's own page-reading script, which runs in the world of the host and
+finishes on RV8. The engine still lacks:
 
-- a script world of the host's own. Seven tests need it: four ask for it by
-  name, and three read the page in that world before a control is opened;
-- a read of the page itself, and not of its frame, when the page holds an
-  iframe;
 - constructors such as `Event`, which page script needs to dispatch an
-  event.
+  event;
+- a report to the host of a dialog that a page shows, such as one about
+  cookies.
 
 `docs/rover-gates.md` lists what each of the other failures stops at.

@@ -158,10 +158,11 @@ impl PageEngine for Engine {
         self.read_after(tab, 0)
     }
 
+    /// The read runs in the world of the host, as it does in the engines of Rover.
     fn read_after(&self, tab: TabId, skip: usize) -> Result<Snapshot, Error> {
         let json = self
             .tab(tab)?
-            .script(format!("({})({skip})", snapshot::SCRIPT))?;
+            .call(Request::EvaluateInHostWorld(format!("({})({skip})", snapshot::SCRIPT)))?;
         snapshot::parse(&json, tab)
     }
 
@@ -224,9 +225,7 @@ impl PageEngine for Engine {
         let view = self.tab(tab)?;
         match world {
             World::Page => view.script(expression.into()),
-            World::Isolated => Err(Error::Unavailable(
-                "ServoRenderer exposes no isolated script world".into(),
-            )),
+            World::Isolated => view.call(Request::EvaluateInHostWorld(expression.into())),
         }
     }
 }

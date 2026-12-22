@@ -11,6 +11,7 @@ fn execute(view: &mut ServoRenderer, request: Request) -> Reply {
     match request {
         Request::Navigate(url) => view.navigate(&url)?,
         Request::Evaluate(script) => return view.evaluate_script_sync(&script),
+        Request::EvaluateInHostWorld(script) => return view.evaluate_in_host_world(&script),
         Request::Click(x, y) => view.handle_mouse_click_at(x, y),
         Request::Type(text) => {
             for c in text.chars() {

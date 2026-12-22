@@ -837,15 +837,31 @@ impl ServoRenderer {
     }
 
     fn evaluate_raw(&mut self, script: &str) -> Result<String, String> {
+        self.evaluate_in(script, false)
+    }
+
+    /// Evaluates `script` in the world of the host of the page and returns
+    /// what it answered, as text. The script uses the objects of the page, and
+    /// the variables it stores are invisible to the page's own scripts.
+    pub fn evaluate_in_host_world(&mut self, script: &str) -> Result<String, String> {
+        self.evaluate_in(script, true)
+    }
+
+    fn evaluate_in(&mut self, script: &str, host_world: bool) -> Result<String, String> {
         use std::sync::mpsc;
 
         let (tx, rx) = mpsc::channel();
         let Some(webview) = &self.webview else {
             return Err("JavaScript evaluation requested before navigation".to_string());
         };
-        webview.evaluate_javascript(script, move |result| {
+        let done = move |result| {
             let _ = tx.send(result);
-        });
+        };
+        if host_world {
+            webview.evaluate_javascript_in_host_world(script, done);
+        } else {
+            webview.evaluate_javascript(script, done);
+        }
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
             self.servo.spin_event_loop();
@@ -1566,6 +1582,103 @@ mod tests {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
             stdout.contains("page script collection check passed"),
+            "child ran no check: {:?}\nstdout: {stdout}\nstderr: {stderr}",
+            output.status
+        );
+        assert!(
+            output.status.success(),
+            "child check failed: {:?}\nstdout: {stdout}\nstderr: {stderr}",
+            output.status
+        );
+    }
+
+    /// A script of the host runs in a world of its own. It uses the objects of
+    /// the page, it has a `window` where the page cannot see what it stores,
+    /// and what it stores is there for a later script of the host.
+    fn host_world_is_its_own() -> Result<(), String> {
+        let page = "<html><head><title>Host</title></head><body><button id='one'>First</button></body></html>";
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate(&format!("data:text/html,{page}"))?;
+        for (script, expected) in [
+            ("document.title", "Host"),
+            ("document.querySelectorAll('button')[0].id", "one"),
+            ("location.protocol", "data:"),
+            ("window.innerWidth", "800"),
+            ("getComputedStyle(document.body).display", "block"),
+            ("this === window", "true"),
+            ("typeof window.__kept", "undefined"),
+            ("window.__kept = 41; window.__kept + 1", "42"),
+            ("typeof window.__pageKept", "undefined"),
+        ] {
+            let found = renderer.evaluate_in_host_world(script)?;
+            if found != expected {
+                return Err(format!("the host's {script} answered {found:?}, not {expected:?}"));
+            }
+        }
+        for (script, expected) in [
+            ("window.__pageKept = 'page'; window.__pageKept", "page"),
+            ("typeof window.__kept", "undefined"),
+        ] {
+            let found = renderer.evaluate_script_sync(script)?;
+            if found != expected {
+                return Err(format!("the page's {script} answered {found:?}, not {expected:?}"));
+            }
+        }
+        for (script, expected) in [
+            ("window.__kept", "41"),
+            ("typeof window.__pageKept", "undefined"),
+            ("__pageKept", "page"),
+        ] {
+            let found = renderer.evaluate_in_host_world(script)?;
+            if found != expected {
+                return Err(format!("the host's {script} answered {found:?}, not {expected:?}"));
+            }
+        }
+
+        // A page with a frame is read as itself, and not as its frame.
+        let framed = "<html><head><title>Outer</title></head><body><h1>Outer</h1><iframe title='frame' src='about:blank'></iframe><button id='in'>In</button></body></html>";
+        renderer.navigate(&format!("data:text/html,{framed}"))?;
+        for (script, expected) in [
+            ("document.title", "Outer"),
+            ("document.querySelectorAll('button').length", "1"),
+        ] {
+            let found = renderer.evaluate_script_sync(script)?;
+            if found != expected {
+                return Err(format!("the page's {script} answered {found:?}, not {expected:?}"));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn host_script_world_is_its_own() {
+        let exe = std::env::current_exe().expect("current exe");
+        let marker = "RV8_CHILD_TEST_HOST_WORLD";
+        if std::env::var_os(marker).is_some() {
+            let code = match host_world_is_its_own() {
+                Ok(()) => {
+                    println!("host world check passed");
+                    0
+                },
+                Err(error) => {
+                    eprintln!("host world check failed: {error}");
+                    1
+                },
+            };
+            std::process::exit(code);
+        }
+
+        // As above, the check runs in a child and must say that it ran.
+        let output = std::process::Command::new(exe)
+            .arg(harness_test_name("host_script_world_is_its_own"))
+            .args(["--exact", "--nocapture"])
+            .env(marker, "1")
+            .output()
+            .expect("spawn child test");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stdout.contains("host world check passed"),
             "child ran no check: {:?}\nstdout: {stdout}\nstderr: {stderr}",
             output.status
         );

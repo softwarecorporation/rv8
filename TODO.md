@@ -36,6 +36,9 @@ A page script can create and attach an element today. Most scripts on real pages
 
 - [x] Parse, lay out and paint static pages. Verified with `cargo test --features servo-render servo_v8_linking_smoke` and with local pages through `viewportd`.
 - [x] Run page scripts in V8.
+- [x] Give the host a script world of its own on a page. `ServoRenderer::evaluate_in_host_world` runs a script in the context of the page, with a `window` of the world and inside a scope that holds what it stores. The page cannot see those values. The `window` of the world hides what the page stored on its own window, and the scope finds every other name on the page, except `eval` and names that start with `__rv8_`. A second V8 context did not work: the `rusty_v8` the Servo fork pins, 0.32.1, has no call that lets two contexts trust each other, so a script of the host could not touch the window of the page. `host_script_world_is_its_own` checks the world.
+- [x] Read a page that holds an iframe as itself. The thread kept one V8 context, that of the last global made, so a script sent to the top page ran in its frame. Each realm now has its context, prototypes and principals in a table, and entering a realm switches to them.
+- [x] Report the reason a script failed. A script that threw left the embedder an error with no reason, and its exception stayed pending, where the next native found it. A failed script now leaves its exception pending, and reporting it takes it and gives the host its message.
 - [x] Run every script the host evaluates in the page. The embedder used to answer a script that named none of `document`, `window.` and a few others in an isolate of its own, and `document.title` and `location.href` from a saved snapshot, so `typeof window` answered `undefined`. The dispatcher and the snapshot bridge are gone from the Servo fork.
 - [ ] DOM access from page scripts. See the section above.
 - [ ] Run every test in one `cargo test --features servo-render`. Servo starts once per process, so a second test that starts Servo panics with `Already initialized`. Each such test needs its own process.
@@ -48,12 +51,10 @@ A page script can create and attach an element today. Most scripts on real pages
 
 ## Rover's acceptance tests (`conformance/`)
 
-- [x] Run Rover's browser-automation tests on RV8. `conformance/runner` drives `rv8-conformance-renderer`, a binary of RV8, and prints one line per test. Nine of the 22 tests pass today.
+- [x] Run Rover's browser-automation tests on RV8. `conformance/runner` drives `rv8-conformance-renderer`, a binary of RV8, and prints one line per test. Twenty-three of the 29 tests pass today, and the page reading runs in the world of the host.
 - [x] Let page script read an item of a collection by its number, as in `nodes[0]` from `querySelectorAll`. Rover's page-reading script walks a page this way and now finishes.
-- [ ] Give the host a script world of its own on a page. Seven tests need it: four ask for it by name and three read the page in that world before a control is opened. Rover's reads must also be safe from page script. `ServoRenderer` can only evaluate in the page's own world.
-- [ ] Evaluate a script of the host in the page it was sent to when the page holds an iframe. The script runs in the frame instead, so a read of a page with an iframe returns the frame.
 - [ ] Share state between tabs of the suite's engine. The harness gives each tab its own process, while tabs of one `ServoRenderer` share cookies. Moving the harness to one process per engine is the next step once the page read works.
-- [ ] Trace the failures that remain after the host has its own world. One test times out while it reads a page of 260 controls. One reads a page before timers list its late controls. Two fail while a field or a choice is given text, and one finds no address in the page after tabs are reordered.
+- [ ] Trace the six tests that still fail. One times out while it reads a page of 260 controls. One reads a page before timers list its late controls. Two fail while a field or a choice is given text: the text arrives with line breaks, or a choice keeps its first option. Two stop at a dialog about cookies, which RV8 does not report to the host.
 
 ## Host protocol (`viewportd`)
 
