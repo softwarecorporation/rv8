@@ -29,7 +29,7 @@ Keep RV8 as a Servo-based browser engine with a narrow RV8 embedder API. Do not 
    - `page_read_matches_the_frame` proves that the host can read a page as data that matches the frame: a link, a button and a text field come back with their role, their name and their rectangle, and pixels inside each rectangle have the page's colours.
    - `tabs_keep_sign_in_in_each_tab` proves that tabs are open at once and keep a sign-in: a page sets a cookie in one tab, and two tabs opened afterwards receive it.
    - `a_new_navigation_replaces_a_pending_one` proves that a new navigation takes the place of one that is still pending, in the same webview: a page loads while a navigation to a server that never answers is pending, and it finds what the page before it kept in the session storage of the view.
-   - The eighth gate, Rover's 29 acceptance tests, is not met: 27 pass and two fail. `conformance/runner` runs them against `rv8-conformance-renderer`. Rover's page-reading script finishes on RV8 since a DOM proxy answers page script, and it runs in the world of the host, which `ServoRenderer::evaluate_in_host_world` gives a page. `docs/rover-gates.md` lists what each remaining failure stops at.
+   - The eighth gate, Rover's 29 acceptance tests, is not met: 28 pass and one fails. `conformance/runner` runs them against `rv8-conformance-renderer`. Rover's page-reading script finishes on RV8 since a DOM proxy answers page script, and it runs in the world of the host, which `ServoRenderer::evaluate_in_host_world` gives a page. `docs/rover-gates.md` lists what each remaining failure stops at.
    - Three tests in `tests/viewportd_tests.rs` prove that a crashed or hung page cannot take the host down. A load that never answers is reported within its limit while the daemon keeps answering, and the next load works. A page stuck in script is reported, and the daemon still quits when asked. A crash ends only the daemon, and a new one draws a page.
    - `page_script_created_element_renders` proves that a page script can create an element and the element appears in the frame.
 5. Keep process boundaries boring: browser owns tabs, storage, policy, and renderer lifecycle; renderer owns page execution and pixels.
@@ -43,8 +43,7 @@ Keep RV8 as a Servo-based browser engine with a narrow RV8 embedder API. Do not 
   - `location` is read from the page, and so is a style by its name. `page_script_reads_a_collection_by_number` checks them with a collection read by number.
   - Each step needs a test like `page_script_created_element_renders`.
 - Run each Servo test in its own process. `test_servo_host_navigate` now checks that its child ran.
-- Let page script set a member of `location`. The form test of Rover's suite stops there: `location.hash = 'sent'` throws `Maximum call stack size exceeded`.
-- Make the count of keys in the test that empties a field match, or have the test accept where another engine leaves the caret. It expects the caret of WebKit and counts one key more on RV8.
+- Have the engine of WebKit select the whole text of a field before it types, and have `a_field_is_emptied_before_it_is_given_new_text` count 15 keys. The runner of RV8 does both, and the test passes on RV8 once Rover does.
 - Find out why a navigation does not complete in the same process after a page is stuck in script. Until then the host replaces the `viewportd` process.
 - Fix the multi-process renderer spawn on macOS, and wire up or remove the `single-process` feature.
 - Decide whether to move the Servo fork closer to upstream before investing in the shim. The `rv8` branch of `softwarecorporation/servo` is 3,935 commits behind upstream.

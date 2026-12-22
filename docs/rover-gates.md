@@ -1,4 +1,4 @@
-RV8 has passed 7 of 8 gates on this Mac. The eighth gate is not met: 27 of Rover’s 29 acceptance tests pass on RV8, and two fail.
+RV8 has passed 7 of 8 gates on this Mac. The eighth gate is not met: 28 of Rover’s 29 acceptance tests pass on RV8, and one fails.
 
 ## 1. Build and render with Servo: done
 
@@ -54,7 +54,7 @@ A load has 60 seconds to finish by default. The host can set `RV8_LOAD_TIMEOUT_S
 
 ## 8. Pass Rover’s WebKit acceptance suite: not passed
 
-Twenty-seven of the 29 shared tests pass on RV8 today, and the other two fail. The page reading of the suite runs in the world of the host.
+Twenty-eight of the 29 shared tests pass on RV8 today, and the other one fails. The page reading of the suite runs in the world of the host.
 
 The suite runs on RV8 with `conformance/runner`, a crate of its own in the RV8 repository that drives `rv8-conformance-renderer`, a binary of RV8. `conformance/readme.md` says how to run it.
 
@@ -70,8 +70,10 @@ Five defects stopped tests that pass now.
 
 A page read of 260 controls took over 30 seconds and timed out. It takes about 2 seconds now: the shim keeps an index from each object of the engine to its handle, where each native call walked a list.
 
-Two tests still fail. `a_form_is_filled_in_with_real_keys_and_sent_after_the_user_approves` fills the form and sends it, and the page then sets the `hash` of its location. On RV8 that throws `Maximum call stack size exceeded`: setting a member of `location` leads back to the same setter until the stack is full. `a_field_is_emptied_before_it_is_given_new_text` counts the keys that empty a field. The count follows where a click leaves the caret, and the test expects the caret one character before the end of the text, as WebKit leaves it. On RV8 the click leaves it one character earlier, so it takes 29 keys where the test expects 28.
+One test still fails. `a_field_is_emptied_before_it_is_given_new_text` counts the keys that give a field new text. The runner of the suite selects the whole text of the field before it types, so that giving new text does not depend on where a click leaves the caret. The field takes 15 keys. The test expects 28, which is what the delete keys of WebKit take when a click leaves the caret one character before the end of `Grace Hopper`: that was measured in WebKit on this Mac, with three clicks in a row. The test passes on RV8 once the engine of WebKit selects the whole text too and the test counts 15.
 
-Two tests load a page from a small server of the suite. Each failed once in six runs of the suite on a Mac that was running other builds, with `Error loading page`, and passed alone afterwards.
+`a_form_is_filled_in_with_real_keys_and_sent_after_the_user_approves` passes now. Setting a member of `location` used to lead the shim back to the same setter until the stack was full. The shim calls the setter that the binding reads the member through, and `page_script_sets_the_hash_of_its_location` sends a form like the one of the suite and reads the hash back.
+
+Three tests load a page from a small server of the suite or wait for a page under load. Each failed in some runs of the suite on a Mac that was running other builds, and passed alone afterwards. Each server gives a connection 200 milliseconds to carry its request.
 
 The harness gives every tab a process of its own, so tabs share no state in the suite. RV8 itself keeps a sign-in across tabs of one renderer, as gate 6 shows.

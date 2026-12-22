@@ -30,19 +30,21 @@ test's own output.
 
 ## What the engine still lacks
 
-Twenty-seven of the 29 tests pass today. The runner reads a page with
+Twenty-eight of the 29 tests pass today. The runner reads a page with
 Rover's own page-reading script, which runs in the world of the host and
 finishes on RV8. The engine still lacks:
 
-- a way to set a member of `location`. `location.hash = 'sent'` throws
-  `Maximum call stack size exceeded`, so a page cannot change its address
-  after a form is sent;
 - constructors such as `Event`, which page script needs to dispatch an
-  event;
-- the caret that WebKit leaves after a click in a field. One test counts
-  the keys that empty a field, and RV8 needs one key more.
+  event.
+
+The runner gives a field new text by clicking it, selecting its whole text
+and typing over the selection, so that nothing depends on where a click
+leaves the caret. `a_field_is_emptied_before_it_is_given_new_text` counts
+15 keys on RV8 and expects 28, the delete keys of WebKit. It passes once
+the engine of WebKit selects the whole text too and the test counts 15.
 
 A choice takes a letter typed into it, a handler written in a page runs,
-and a key or a click is answered after the page has handled it.
+page script can set a member of `location`, and a key or a click is
+answered after the page has handled it.
 
 `docs/rover-gates.md` lists what each of the other failures stops at.
