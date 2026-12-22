@@ -117,6 +117,21 @@ SEARCH_PARAMS_MINIMUMS = {
     'url/urlsearchparams-sort.any.html': 17,
     'url/urlsearchparams-stringifier.any.html': 14,
 }
+URL_MINIMUMS = {
+    'url/url-constructor.any.html?include=file': 137,
+    'url/url-constructor.any.html?include=javascript': 13,
+    'url/url-constructor.any.html?include=mailto': 14,
+    'url/url-constructor.any.html?exclude=(file|javascript|mailto)': 732,
+    'url/url-origin.any.html': 403,
+    'url/url-setters.any.html?include=file': 22,
+    'url/url-setters.any.html?include=javascript': 7,
+    'url/url-setters.any.html?include=mailto': 7,
+    'url/url-setters.any.html?exclude=(file|javascript|mailto)': 246,
+    'url/url-setters-stripping.any.html': 260,
+    'url/url-statics-parse.any.html': 8,
+    'url/url-statics-canparse.any.html': 8,
+    'url/url-tojson.any.html': 1,
+}
 IMAGE_DECODE_MINIMUMS = {
     f'html/semantics/embedded-content/the-img-element/decode/{page}.html': count
     for page, count in (
@@ -129,6 +144,7 @@ IMAGE_DECODE_MINIMUMS = {
 PAGE_MINIMUMS = {
     **SMOKE_MINIMUMS,
     **SEARCH_PARAMS_MINIMUMS,
+    **URL_MINIMUMS,
     **IMAGE_DECODE_MINIMUMS,
     **STRUCTURED_CLONE_MINIMUMS,
     **RESPONSE_MINIMUMS,
@@ -214,7 +230,8 @@ def window_page(script):
             meta.append('<meta name=timeout content=long>')
         elif key == 'script':
             dependencies.append(f'<script src="{escape(script_dependency(script, value))}"></script>')
-        elif key == 'variant' and re.fullmatch(r'\?[1-9][0-9]*-(?:[1-9][0-9]*|last)', value):
+        elif key == 'variant' and re.fullmatch(
+                r'\?(?:[1-9][0-9]*-(?:[1-9][0-9]*|last)|include=[a-z]+|exclude=\([a-z]+(?:\|[a-z]+)+\))', value):
             variants.append(value)
         else:
             raise ValueError(f'{script}: unsupported META {key}={value}')
@@ -364,6 +381,8 @@ def main():
                         help='run Fetch Response window tests with static fixtures')
     suites.add_argument('--search-params', action='store_const', dest='selection', const=SEARCH_PARAMS_MINIMUMS,
                         help='run URLSearchParams window tests and URL integration')
+    suites.add_argument('--urls', action='store_const', dest='selection', const=URL_MINIMUMS,
+                        help='run URL parsing, origin, setter and serialization tests')
     suites.add_argument('--image-decode', action='store_const', dest='selection', const=IMAGE_DECODE_MINIMUMS,
                         help='run HTML image decode, source changes, picture and attachment tests')
     parser.add_argument('--timeout', type=int, default=20, help='seconds per page')
@@ -373,7 +392,7 @@ def main():
     if args.pages and (args.selection or args.messaging or args.dom_nodes or args.webidl or args.encoding):
         parser.error('choose a suite or individual pages')
     if args.selection:
-        args.pages = list(args.selection)
+        args.pages = list(dict.fromkeys(page.partition('?')[0] for page in args.selection))
     elif args.messaging:
         for directory in ('webmessaging', 'webmessaging/message-channels'):
             scripts = sorted((WPT / directory).glob('*.any.js'))
@@ -413,6 +432,8 @@ def main():
         if Path(page).is_absolute() or not page.endswith('.html') or not local_file(page):
             parser.error(f'expected a local WPT HTML file or .any.html/.window.html URL: {page}')
         pages.append(page)
+    if args.selection is URL_MINIMUMS and sorted(pages) != sorted(URL_MINIMUMS):
+        parser.error('URL variants differ from the pinned WPT suite')
     totals = Counter()
     subtests = Counter()
     with ExitStack() as stack, WPTServer(('127.0.0.1', 0), Handler) as server:
@@ -427,7 +448,7 @@ def main():
         threading.Thread(target=server.serve_forever, daemon=True).start()
         for page in pages:
             try:
-                url = f'http://127.0.0.1:{server.server_port}/{quote(page, safe="/?")}'
+                url = f'http://127.0.0.1:{server.server_port}/{quote(page, safe="/?=()|")}'
                 if args.reference:
                     result = run_reference(url, args.timeout, browser)
                 else:

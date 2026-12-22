@@ -2500,6 +2500,26 @@ mod tests {
     }
 
     #[test]
+    fn retained_search_params_follow_href_replacement() -> Result<(), String> {
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate("data:text/html,<body></body>")?;
+        let result = renderer.evaluate_script_sync(
+            r#"(() => {
+                const url = new URL('https://a.test/?old=1');
+                const params = url.searchParams;
+                url.href = 'https://b.test/?new=2&new=3';
+                if (params !== url.searchParams) return 'lost identity';
+                params.append('last', 'a b');
+                const updated = url.href;
+                url.href = 'https://c.test/';
+                return updated + ':' + params.size;
+            })()"#,
+        )?;
+        assert_eq!(result, "https://b.test/?new=2&new=3&last=a+b:0");
+        Ok(())
+    }
+
+    #[test]
     fn test_evaluate_script_sync_edge_cases() {
         let mut renderer = ServoRenderer::new(800, 600).expect("servo renderer");
 

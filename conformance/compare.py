@@ -280,6 +280,38 @@ def empty_responses(evaluate, iterations=2000):
     return page_ms, elapsed
 
 
+def urls(evaluate, iterations=2000):
+    script = '''(n => {
+        let calls = 0, checksum = 0;
+        const start = performance.now();
+        for (let i = 0; i < n; ++i) {
+            const path = '/items/' + i + '/detail';
+            const query = '?item=' + i + '&next=' + (i + 1);
+            const fragment = '#section-' + i;
+            const address = 'http://example.com' + path + query + fragment;
+            const url = new URL(address);
+            const href = url.href, pathname = url.pathname;
+            const search = url.search, hash = url.hash;
+            if (href !== address || pathname !== path || search !== query || hash !== fragment)
+                throw new Error('incorrect URL fields at ' + i);
+            checksum += href.length + pathname.length + search.length + hash.length;
+            ++calls;
+        }
+        return JSON.stringify([performance.now() - start, calls, checksum]);
+    })'''
+    start = time.perf_counter()
+    result = evaluate(f'{script}({iterations})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, calls, checksum = json.loads(result)
+    expected = sum(len(field) for i in range(iterations) for field in (
+        f'http://example.com/items/{i}/detail?item={i}&next={i + 1}#section-{i}',
+        f'/items/{i}/detail', f'?item={i}&next={i + 1}', f'#section-{i}'))
+    if (calls != iterations or checksum != expected or not page_ms >= 0
+            or (iterations == 2000 and page_ms == 0)):
+        raise RuntimeError(f'invalid URL batch: {result}')
+    return page_ms, elapsed
+
+
 def images(evaluate, iterations=1000):
     script = '''(n => {
         const seen = new Set();
@@ -346,11 +378,12 @@ def compare(runners, workload, rounds):
         'encoding': ('50,000 TextEncoder.encodeInto calls (offset views, UTF-8 boundaries)', encoding),
         'clone': ('5,000 structuredClone calls (cyclic graph, Date, Map, offset typed array)', structured_clone),
         'response': ('2,000 empty Response constructions and status/body reads', empty_responses),
+        'urls': ('2,000 URL constructions and href/pathname/search/hash reads (no searchParams)', urls),
         'images': ('1,000 detached Image constructions and dimension checks (no src)', images),
         'detached': ('1,000 unrelated style changes and detached image size reads', detached_reads),
     }[workload]
     warmup = {'encoding': '500 encodeInto calls', 'clone': '100 structuredClone calls',
-              'response': '100 empty responses', 'images': '50 detached images',
+              'response': '100 empty responses', 'urls': '100 URLs', 'images': '50 detached images',
               'detached': '50 style changes and size reads'}.get(
         workload, '500 warmup rows')
     print(f'{label}, {warmup}')
@@ -365,6 +398,8 @@ def compare(runners, workload, rounds):
                     structured_clone(evaluate, 100)
                 elif workload == 'response':
                     empty_responses(evaluate, 100)
+                elif workload == 'urls':
+                    urls(evaluate, 100)
                 elif workload in ('images', 'detached'):
                     measure(evaluate, 50)
                 else:
@@ -408,6 +443,8 @@ if __name__ == '__main__':
                            help='measure validated structuredClone with cycles, shared references and copied buffers')
     workloads.add_argument('--response', dest='workload', action='store_const', const='response',
                            help='measure empty Response creation and validate null body and status')
+    workloads.add_argument('--urls', dest='workload', action='store_const', const='urls',
+                           help='measure URL construction and validate string fields without reading searchParams')
     workloads.add_argument('--images', dest='workload', action='store_const', const='images',
                            help='measure detached Image construction and validate dimensions without loading a src')
     workloads.add_argument('--detached', dest='workload', action='store_const', const='detached',

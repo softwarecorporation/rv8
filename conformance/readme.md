@@ -71,6 +71,7 @@ python3 conformance/wpt.py webidl/ecmascript-binding/class-string-interface.any.
 python3 conformance/wpt.py --encoding
 python3 conformance/wpt.py --structured-clone
 python3 conformance/wpt.py --messaging
+python3 conformance/wpt.py --urls
 python3 conformance/wpt.py --search-params
 python3 conformance/wpt.py --image-decode --timeout 60
 python3 conformance/wpt.py --response --timeout 15
@@ -97,7 +98,8 @@ declaration order, after the reporter and before the test script. Paths can be
 relative to the test or start at the WPT root (`/common/sab.js`, for example).
 Missing files, paths outside the WPT checkout, external URLs, query strings,
 fragments, non-JavaScript files and `.sub.` substitutions are rejected, as are
-worker-only tests. Numeric subset variants such as `?1-1000` and `?1001-last`
+worker-only tests. Numeric subsets such as `?1-1000` and `?1001-last` and
+scheme filters such as `?include=file` and `?exclude=(file|javascript|mailto)`
 run at separate URLs. Other variant formats are rejected.
 
 Generated pages also receive static `Cross-Origin-Opener-Policy` and
@@ -131,6 +133,9 @@ for invalid labels and single-byte fatal decoding. `--structured-clone` runs eig
 window pages for `structuredClone`, `MessageChannel`, window messaging and
 transfer errors. The pinned tests register 478 checks on each reference engine.
 The runner rejects incomplete reports, including a missing second port test.
+`--urls` runs 1,858 checks across 13 URLs for construction, origin, setters,
+static parsing and JSON serialization. The runner checks the variant list and
+each subset's minimum count so loading a fixture alone cannot pass a page.
 `--search-params` runs 94 checks on 12 URLSearchParams pages, including the
 constructor page shared with smoke, parameter mutation and URL serialization.
 `--messaging` runs HTTP window `.any.js` pages in `webmessaging` and its
@@ -180,6 +185,11 @@ references, a Map, a Date and independent storage for an offset byte view.
 Use `--response` for 100 warmup and 2,000 timed empty `Response` constructions.
 Each iteration checks the alternating status, `ok`, `bodyUsed` and null body.
 This isolates the cost of an unused stream and excludes network and body reads.
+Use `--urls` for 100 warmup and 2,000 timed `new URL()` constructions with
+distinct HTTP paths, queries and fragments. Each iteration reads and checks
+`href`, `pathname`, `search` and `hash`. Python independently checks the count
+and checksum of the field lengths. The workload never reads `searchParams`,
+so it measures the cost of URLs whose `URLSearchParams` is unused.
 Use `--images` for 50 warmup and 1,000 timed detached `new Image(width, height)`
 constructions. Each iteration checks unique identity, the image prototype,
 detachment, empty `src`, and the dimensions as properties and attributes.
