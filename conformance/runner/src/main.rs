@@ -184,6 +184,7 @@ impl PageEngine for Engine {
     }
 
     fn type_text(&self, tab: TabId, element: &Element, text: &str) -> Result<(), Error> {
+        refuse_control_characters(text)?;
         self.activate(tab, element)?;
         let view = self.tab(tab)?;
         let deadline = Instant::now() + Duration::from_secs(3);
@@ -204,6 +205,7 @@ impl PageEngine for Engine {
     }
 
     fn choose_option(&self, tab: TabId, element: &Element, option: &str) -> Result<(), Error> {
+        refuse_control_characters(option)?;
         let view = self.tab(tab)?;
         if view.script(snapshot::choice_script(element, option))? != "found" {
             return Err(Error::Script(format!("no option {option:?}")));
@@ -227,6 +229,18 @@ impl PageEngine for Engine {
             World::Page => view.script(expression.into()),
             World::Isolated => view.call(Request::EvaluateInHostWorld(expression.into())),
         }
+    }
+}
+
+/// A field cannot be given a control character other than a space, such as
+/// a line break. The text is refused before any key reaches the page.
+fn refuse_control_characters(text: &str) -> Result<(), Error> {
+    match text.chars().find(|character| character.is_control() && *character != ' ') {
+        Some(character) => Err(Error::Script(format!(
+            "a field cannot be given the control character U+{:04X}",
+            character as u32
+        ))),
+        None => Ok(()),
     }
 }
 
