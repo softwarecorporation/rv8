@@ -18,7 +18,9 @@ Many page scripts still fail. The page cannot resolve `HTMLElement` or construct
 
 `navigation_reports_failure_and_frames_arrive_quickly` sets a one-second timeout for a server that never answers. It checks that RV8 reports an error and then renders another page. The first frame no longer waits a fixed 3.5 seconds. It arrived in under a second on this Mac. The test requires less than three seconds.
 
-Servo drops a new navigation while the same webview has a load pending. After a timeout, RV8 creates a new webview for the next load. This discards the page that was on screen.
+A new navigation takes the place of one that is still pending, in the same webview. `a_new_navigation_replaces_a_pending_one` loads a page while a navigation to a server that never answers is pending. The page finds what the page before it kept in the session storage of the webview, and it loads in under a second on this Mac. The history of the view keeps the pages it showed: after a load that times out, another page loads and the history holds two entries.
+
+The fork of Servo used to drop a new navigation while the same webview had a load pending, and RV8 made a new webview for the next load, which discarded the page that was on screen.
 
 ## 4. Deliver real clicks and keystrokes: done
 
