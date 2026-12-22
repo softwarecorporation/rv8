@@ -17,6 +17,18 @@ from urllib.parse import quote, unquote, urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 WPT = (ROOT / 'third_party/servo/tests/wpt/tests').resolve()
 RENDERER = ROOT / 'target/release/rv8-conformance-renderer'
+# Static window coverage only: no workers, substituted hosts, or HTTPS setup.
+# The batteries also exercise platform objects; keep their failures visible.
+STRUCTURED_CLONE_MINIMUMS = {
+    'html/webappapis/structured-clone/structured-clone.any.html': 152,
+    'webmessaging/message-channels/dictionary-transferrable.any.html': 1,
+    'webmessaging/Channel_postMessage_clone_port.any.html': 2,
+    'html/infrastructure/safe-passing-of-structured-data/messagechannel.any.html': 152,
+    'html/infrastructure/safe-passing-of-structured-data/window-postmessage.window.html': 152,
+    'html/infrastructure/safe-passing-of-structured-data/transfer-errors.window.html': 17,
+    'webmessaging/Channel_postMessage_clone_port_error.any.html': 1,
+    'webmessaging/Channel_postMessage_DataCloneErr.any.html': 1,
+}
 # A module that never loads can silently skip registering its tests.
 SMOKE_MINIMUMS = {
     'encoding/api-basics.any.html': 6,
@@ -92,7 +104,7 @@ def script_dependency(script, value):
 
 
 def window_headers(script):
-    """AnyHtmlHandler loads headers from the underlying .any.js, not .html."""
+    """WPT wrappers load headers from the underlying script, not .html."""
     if local_file(script + '.sub.headers'):
         raise ValueError(f'{script}: unsupported substituted headers')
     path = local_file(script + '.headers')
@@ -113,7 +125,7 @@ def window_headers(script):
 
 
 def window_page(script):
-    """Static subset of WPT tools/serve/serve.py's AnyHtmlHandler."""
+    """Static subset of WPT's .any.js and .window.js HTML wrappers."""
     meta = []
     dependencies = []
     variants = []
@@ -235,6 +247,7 @@ def run_reference(url, timeout, browser):
 def report(name, result):
     counts = Counter(status for status, _, _ in result['tests'])
     harness = result['status']
+    minimum = SMOKE_MINIMUMS.get(name, STRUCTURED_CLONE_MINIMUMS.get(name, 1))
     subset = re.search(r'\?(\d+)-(\d+)$', name)
     if harness == 'Timeout' or counts['Timeout']:
         outcome = 'TIMEOUT'
@@ -243,9 +256,9 @@ def report(name, result):
     elif subset and len(result['tests']) != int(subset[2]) - int(subset[1]) + 1:
         print(f'Unexpected subtest count for range: {name}')
         outcome = 'ERROR'
-    elif len(result['tests']) < SMOKE_MINIMUMS.get(name, 1):
+    elif len(result['tests']) < minimum:
         outcome = 'ERROR'
-        print(f"Incomplete report: expected at least {SMOKE_MINIMUMS[name]} subtests for {name}")
+        print(f'Incomplete report: expected at least {minimum} subtests for {name}')
     elif set(counts) != {'Pass'}:
         outcome = 'FAIL'
     else:
@@ -273,13 +286,26 @@ def main():
                         help='run static HTTP WebIDL ECMAScript binding pages and window .any.js tests')
     suites.add_argument('--encoding', action='store_true',
                         help='run top-level encoding window .any.js tests including numeric subsets')
+    suites.add_argument('--structured-clone', action='store_true',
+                        help='run static window structured clone, transfer, and failure-ordering tests')
+    suites.add_argument('--messaging', action='store_true',
+                        help='run webmessaging and message-channels window .any.js tests')
     parser.add_argument('--timeout', type=int, default=20, help='seconds per page')
     args = parser.parse_args()
     if args.timeout <= 0:
         parser.error('timeout must be positive')
-    if args.dom_nodes or args.webidl or args.encoding:
-        if args.pages:
-            parser.error('choose a suite or individual pages')
+    if args.pages and (args.structured_clone or args.messaging or args.dom_nodes or args.webidl or args.encoding):
+        parser.error('choose a suite or individual pages')
+    if args.structured_clone:
+        args.pages = list(STRUCTURED_CLONE_MINIMUMS)
+    elif args.messaging:
+        for directory in ('webmessaging', 'webmessaging/message-channels'):
+            scripts = sorted((WPT / directory).glob('*.any.js'))
+            if not scripts:
+                parser.error(f'no {directory} tests found; check the Servo submodule')
+            args.pages.extend(str(p.relative_to(WPT).with_suffix('.html'))
+                              for p in scripts if '.https.' not in p.name)
+    elif args.dom_nodes or args.webidl or args.encoding:
         directory = 'dom/nodes' if args.dom_nodes else 'webidl/ecmascript-binding'
         if args.encoding:
             directory = 'encoding'
@@ -298,7 +324,7 @@ def main():
     generated_headers = {}
     pages = []
     for page in args.pages:
-        if page.endswith('.any.html') and not local_file(page):
+        if page.endswith(('.any.html', '.window.html')) and not local_file(page):
             script = page.removesuffix('.html') + '.js'
             if not Path(page).is_absolute() and local_file(script):
                 try:
@@ -309,7 +335,7 @@ def main():
                     parser.error(str(error))
                 continue
         if Path(page).is_absolute() or not page.endswith('.html') or not local_file(page):
-            parser.error(f'expected a local WPT HTML file or window .any.html URL: {page}')
+            parser.error(f'expected a local WPT HTML file or .any.html/.window.html URL: {page}')
         pages.append(page)
     totals = Counter()
     subtests = Counter()

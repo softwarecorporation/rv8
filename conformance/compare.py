@@ -210,6 +210,54 @@ def encoding(evaluate, iterations=10000):
     return page_ms, elapsed
 
 
+def structured_clone(evaluate, iterations=5000):
+    script = r'''(n => {
+        const buffer = new ArrayBuffer(16);
+        const bytes = new Uint8Array(buffer);
+        for (let i = 0; i < bytes.length; ++i) bytes[i] = 10 + i;
+        const shared = {value: 'shared'};
+        const source = {first: shared, second: shared, date: new Date(1700000000123),
+                        buffer, view: new Uint8Array(buffer, 4, 4)};
+        source.self = source;
+        source.map = new Map([[shared, source], [source, shared]]);
+        let calls = 0, checksum = 0;
+        const start = performance.now();
+        for (let k = 0; k < n; ++k) {
+            const copy = structuredClone(source);
+            if (copy === source || copy.self !== copy || copy.first === shared ||
+                copy.first !== copy.second || copy.first.value !== 'shared' ||
+                !(copy.date instanceof Date) || copy.date === source.date ||
+                copy.date.getTime() !== 1700000000123 ||
+                !(copy.map instanceof Map) || copy.map === source.map || copy.map.size !== 2 ||
+                copy.map.get(copy.first) !== copy || copy.map.get(copy) !== copy.first ||
+                !(copy.buffer instanceof ArrayBuffer) || copy.buffer === buffer ||
+                copy.buffer.byteLength !== 16 || !(copy.view instanceof Uint8Array) ||
+                copy.view === source.view || copy.view.buffer !== copy.buffer ||
+                copy.view.byteOffset !== 4 || copy.view.length !== 4)
+                throw new Error('incorrect structuredClone graph at ' + k);
+            const copiedBytes = new Uint8Array(copy.buffer);
+            for (let i = 0; i < bytes.length; ++i) {
+                if (copiedBytes[i] !== 10 + i || bytes[i] !== 10 + i)
+                    throw new Error('incorrect structuredClone backing store at ' + k + ':' + i);
+            }
+            checksum += copy.view[0];
+            copy.view[0] = 99;
+            if (copiedBytes[4] !== 99 || source.view[0] !== 14 || buffer.byteLength !== 16)
+                throw new Error('structuredClone backing store is not independent at ' + k);
+            ++calls;
+        }
+        return JSON.stringify([performance.now() - start, calls, checksum]);
+    })'''
+    start = time.perf_counter()
+    result = evaluate(f'{script}({iterations})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, calls, checksum = json.loads(result)
+    if (calls != iterations or checksum != 14 * iterations or not page_ms >= 0
+            or (iterations == 5000 and page_ms == 0)):
+        raise RuntimeError(f'invalid structuredClone: {result}')
+    return page_ms, elapsed
+
+
 def compare(runners, workload, rounds):
     samples = {name: [] for name in runners}
     label, measure = {
@@ -217,8 +265,10 @@ def compare(runners, workload, rounds):
         'indexed': ('1,500,000 NodeList reads', indexed_reads),
         'strings': ('100,000 DOM string reads', string_reads),
         'encoding': ('50,000 TextEncoder.encodeInto calls (offset views, UTF-8 boundaries)', encoding),
+        'clone': ('5,000 structuredClone calls (cyclic graph, Date, Map, offset typed array)', structured_clone),
     }[workload]
-    warmup = '500 encodeInto calls' if workload == 'encoding' else '500 warmup rows'
+    warmup = {'encoding': '500 encodeInto calls', 'clone': '100 structuredClone calls'}.get(
+        workload, '500 warmup rows')
     print(f'{label}, {warmup}')
     for i in range(rounds):
         names = list(samples)
@@ -227,6 +277,8 @@ def compare(runners, workload, rounds):
             with runners[name]() as (pid, evaluate):
                 if workload == 'encoding':
                     encoding(evaluate, 100)
+                elif workload == 'clone':
+                    structured_clone(evaluate, 100)
                 else:
                     batch(evaluate, 500)
                 if workload == 'rows':
@@ -264,6 +316,8 @@ if __name__ == '__main__':
                            help='measure repeated attribute and text reads on the warmup DOM')
     workloads.add_argument('--encoding', dest='workload', action='store_const', const='encoding',
                            help='measure validated TextEncoder.encodeInto with offset views and UTF-8 boundaries')
+    workloads.add_argument('--clone', dest='workload', action='store_const', const='clone',
+                           help='measure validated structuredClone with cycles, shared references and copied buffers')
     parser.set_defaults(workload='rows')
     targets = parser.add_mutually_exclusive_group()
     targets.add_argument('--engines', nargs='+', choices=['chromium', 'webkit', 'firefox'],

@@ -69,6 +69,8 @@ python3 conformance/wpt.py --webidl --reference chromium
 python3 conformance/wpt.py --timeout 30 dom/nodes/Document-getElementById.html
 python3 conformance/wpt.py webidl/ecmascript-binding/class-string-interface.any.html
 python3 conformance/wpt.py --encoding
+python3 conformance/wpt.py --structured-clone
+python3 conformance/wpt.py --messaging
 python3 conformance/wpt.py --reference chromium encoding/encodeInto.any.html
 ```
 
@@ -78,7 +80,7 @@ use `--reference chromium`, `--reference webkit` or `--reference firefox` with
 Python Playwright and its matching browser installed. Each page gets a new
 browser context. Both paths supply the vendor hook `/resources/testharnessreport.js`
 to collect the completion callback from the original `testharness.js`.
-For a window `.any.html` URL it wraps the corresponding `.any.js` file with
+For `.any.html` and `.window.html` URLs it wraps the corresponding script with
 the harness, reporter and WPT `GLOBAL` helpers. It accepts title, long timeout
 and window global metadata. Local static `META: script=` dependencies load in
 declaration order, after the reporter and before the test script. Paths can be
@@ -115,8 +117,14 @@ top-level HTML file in `dom/nodes` containing `testharnessreport.js`.
 `--webidl` selects such HTML files and window `.any.js` tests at the top level
 of `webidl/ecmascript-binding`, excluding `.https.` files. `--encoding` runs
 top-level HTTP `encoding/*.any.js` window pages, including the declared subsets
-for invalid labels and single-byte fatal decoding. Some tests need
-server features the runner lacks. Pages without a report contribute no subtests,
+for invalid labels and single-byte fatal decoding. `--structured-clone` runs eight
+window pages for `structuredClone`, `MessageChannel`, window messaging and
+transfer errors. The pinned tests register 478 checks on each reference engine.
+The runner rejects incomplete reports, including a missing second port test.
+`--messaging` runs HTTP window `.any.js` pages in `webmessaging` and its
+`message-channels` directory. Four also run in `--structured-clone`, so don't
+add the totals. Some tests need server features the runner lacks.
+Pages without a report contribute no subtests,
 so compare page outcomes as well as subtest counts.
 
 ## Compare synchronous page work
@@ -136,7 +144,9 @@ Use `--encoding` for 500 warmup and 50,000 measured `TextEncoder.encodeInto`
 calls instead of rows. Five offset views fit the entire string or truncate it
 at and inside UTF-8 scalar boundaries. Each call checks the UTF-16 units read
 and bytes written. The harness checks the resulting bytes and guards outside
-the write range before and after timing.
+the write range before and after timing. Use `--clone` for 100 warmup and
+5,000 timed `structuredClone` calls. Each iteration checks a cycle, shared
+references, a Map, a Date and independent storage for an offset byte view.
 The page timer excludes setup; the automation round
 trip includes it. Neither measures startup or painting.
 

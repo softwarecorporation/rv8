@@ -1594,6 +1594,22 @@ mod tests {
             ("window.btoa('ab')", "YWI="),
             ("window.btoa('éÿ')", "6f8="),
             (
+                "(() => { const a = new ArrayBuffer(3); const obj = {a, view: new Uint8Array(a, 1), get late() { this.view[0] = 91; return this; }}; const b = structuredClone(obj, {transfer:[a]}); return [a.byteLength, b.late === b, b.a === b.view.buffer, b.view[0]].join(); })()",
+                "0,true,true,91",
+            ),
+            (
+                "(() => { const a = new ArrayBuffer(2); const err = {}; try { structuredClone({get fail() { throw err; }}, {transfer:[a]}); } catch (e) { return e === err && a.byteLength === 2; } })()",
+                "true",
+            ),
+            (
+                "(() => { const img = new ImageData(1, 1); img.data[1] = 300; const copy = structuredClone([img, img]); img.data[1] = 2; return copy[0] === copy[1] && copy[0].data[1] === 255; })()",
+                "true",
+            ),
+            (
+                "(() => { try { structuredClone(Symbol()); } catch (e) { return e.name === 'DataCloneError' && Object.is(structuredClone(-0), -0) && structuredClone(1n << 128n) === (1n << 128n); } })()",
+                "true",
+            ),
+            (
                 "(() => { const r = new TextEncoder().encodeInto('ab', new Uint8Array(0)); return Object.hasOwn(r, 'read') && r.read === 0 && r.written === 0; })()",
                 "true",
             ),
