@@ -13,7 +13,7 @@ mod native {
         kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, CVPixelBuffer, CVPixelBufferKeys,
         CVPixelBufferRef,
     };
-    use crepuscularity_gpui::Refineable;
+    use gpui::Refineable;
     use gpui::{
         size as gpui_size, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId,
         IntoElement, LayoutId, ObjectFit, Pixels, Style, StyleRefinement, Styled, Window,

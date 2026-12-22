@@ -1,6 +1,7 @@
 //! Tab representation and management
 
 use log::{debug, info};
+use rv8_browser_optimizations::memory::decompress;
 use std::sync::Arc;
 
 use super::NavigationController;
@@ -25,6 +26,15 @@ pub enum TabState {
     Error(String),
     /// Tab is crashed
     Crashed,
+}
+
+enum CachedFrame {
+    Ready {
+        frame: Arc<RenderFrame>,
+        compression_attempted: bool,
+    },
+    // Only the pixels are compressed; never expose this variant to the compositor.
+    Packed(RenderFrame),
 }
 
 /// A browser tab containing a single web page
@@ -54,7 +64,7 @@ pub struct Tab {
     network: Arc<NetworkManager>,
 
     /// Latest render frame
-    render_frame: Option<RenderFrame>,
+    render_frame: Option<CachedFrame>,
 
     /// Loading progress (0-100)
     loading_progress: u8,
@@ -166,7 +176,55 @@ impl Tab {
 
     /// Get the latest render frame
     pub async fn get_render_frame(&self) -> Option<RenderFrame> {
-        self.render_frame.clone()
+        match self.render_frame.as_ref()? {
+            CachedFrame::Ready { frame, .. } => Some((**frame).clone()),
+            CachedFrame::Packed(frame) => match decompress(&frame.pixels) {
+                Ok(pixels) => Some(RenderFrame { pixels, ..*frame }),
+                Err(error) => {
+                    log::error!("Failed to restore frame for tab {}: {error}", self.id.0);
+                    None
+                }
+            },
+        }
+    }
+
+    pub(super) async fn frame_for_display(&mut self) -> Option<Arc<RenderFrame>> {
+        if matches!(self.render_frame, Some(CachedFrame::Packed(_))) {
+            let frame = self.get_render_frame().await?;
+            self.set_render_frame(frame);
+        }
+        match self.render_frame.as_ref()? {
+            CachedFrame::Ready { frame, .. } => Some(frame.clone()),
+            CachedFrame::Packed(_) => None,
+        }
+    }
+
+    pub(super) fn compression_candidate(&self) -> Option<Arc<RenderFrame>> {
+        match self.render_frame.as_ref()? {
+            CachedFrame::Ready {
+                frame,
+                compression_attempted: false,
+            } if !frame.pixels.is_empty() => Some(frame.clone()),
+            _ => None,
+        }
+    }
+
+    pub(super) fn install_compressed_pixels(&mut self, source: &Arc<RenderFrame>, pixels: Vec<u8>) {
+        let Some(CachedFrame::Ready {
+            frame,
+            compression_attempted,
+        }) = &mut self.render_frame
+        else {
+            return;
+        };
+        // A newer frame may have arrived during compression, even with the same ID.
+        if Arc::ptr_eq(frame, source) {
+            if pixels.capacity() < frame.pixels.capacity() {
+                self.render_frame = Some(CachedFrame::Packed(RenderFrame { pixels, ..**frame }));
+            } else {
+                *compression_attempted = true;
+            }
+        }
     }
 
     /// Update title from renderer
@@ -190,7 +248,10 @@ impl Tab {
 
     /// Update render frame
     pub fn set_render_frame(&mut self, frame: RenderFrame) {
-        self.render_frame = Some(frame);
+        self.render_frame = Some(CachedFrame::Ready {
+            frame: Arc::new(frame),
+            compression_attempted: false,
+        });
     }
 
     /// Mark tab as crashed

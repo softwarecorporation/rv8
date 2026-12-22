@@ -136,6 +136,8 @@ fn test_viewportd_command_parsing() {
 #[derive(Debug, Default)]
 struct Records {
     frames: usize,
+    last_frame: Option<(u64, u32, u32)>,
+    corner: Option<[u8; 4]>,
     /// The title of the last page the daemon reported.
     title: Option<String>,
     /// The last page read.
@@ -156,8 +158,24 @@ impl Records {
                 // A frame: a `u64` generation, `u32` width, height and byte length, then the pixels.
                 b"RV8F" => match bytes.get(position + 16..position + 20) {
                     Some(length) => {
+                        let size =
+                            u32::from_le_bytes(length.try_into().expect("four bytes")) as usize;
+                        if bytes.len() - position < 20 + size {
+                            break;
+                        }
+                        let header = &bytes[position..position + 16];
+                        let generation = u64::from_le_bytes(header[..8].try_into().unwrap());
+                        let width = u32::from_le_bytes(header[8..12].try_into().unwrap());
+                        let height = u32::from_le_bytes(header[12..].try_into().unwrap());
+                        assert_eq!(size, width as usize * height as usize * 4);
+                        if let Some((previous, ..)) = records.last_frame {
+                            assert!(generation > previous);
+                        }
+                        records.last_frame = Some((generation, width, height));
+                        records.corner =
+                            Some(bytes[position + 20..position + 24].try_into().unwrap());
                         records.frames += 1;
-                        20 + u32::from_le_bytes(length.try_into().expect("four bytes")) as usize
+                        20 + size
                     }
                     None => break,
                 },
@@ -362,6 +380,85 @@ fn hanging_server() -> std::net::SocketAddr {
 
 const GOOD_PAGE: &str =
     "data:text/html,<html><head><title>RV8%20host</title></head><body><h1>Hello%20host</h1></body></html>";
+
+#[test]
+fn document_draws_before_a_blocked_image_and_can_be_replaced() {
+    use std::io::{BufRead, BufReader, Write};
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = server.local_addr().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in server.incoming() {
+            let mut stream = stream.unwrap();
+            let mut lines = BufReader::new(&stream).lines();
+            let Some(Ok(request)) = lines.next() else {
+                continue;
+            };
+            for line in lines {
+                if line.unwrap().is_empty() {
+                    break;
+                }
+            }
+            if request.starts_with("GET /slow.png ") {
+                let _ = tx.send(stream);
+                break;
+            }
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n<title>preview</title><body style='background:black;color:white'>Text<img src='/slow.png'>").unwrap();
+        }
+    });
+    let mut daemon = Daemon::start(&[("RV8_VIEWPORT_WIDTH", "160"), ("RV8_VIEWPORT_HEIGHT", "97")]);
+    daemon.send(&format!("NAV http://{address}/"));
+    let _blocked_image = rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("image requested");
+    let before = daemon
+        .wait_for(Duration::from_secs(5), |r| {
+            (r.title.as_deref() == Some("preview") && r.corner == Some([0, 0, 0, 255]))
+                .then_some(r.frames)
+        })
+        .expect("expected the black document while its image was pending");
+    daemon.send(&format!("NAV {GOOD_PAGE}"));
+    let replaced = daemon.wait_for(Duration::from_secs(10), |r| {
+        (r.frames > before && r.title.as_deref() == Some("RV8 host") && r.corner == Some([255; 4]))
+            .then_some(())
+    });
+    assert_eq!(daemon.quit(), Some(0));
+    assert!(replaced.is_some());
+}
+
+#[test]
+fn page_jobs_wake_an_idle_viewport_in_order() {
+    let mut daemon = Daemon::start(&[("RV8_VIEWPORT_WIDTH", "160"), ("RV8_VIEWPORT_HEIGHT", "97")]);
+    daemon.send(concat!(
+        "NAV data:text/html,<title>start</title><body><script>",
+        "setTimeout(()=>{document.title+='-timer'},300);",
+        "Promise.resolve().then(()=>{document.title+='-promise'});",
+        "document.title='sync'</script>"
+    ));
+    let result = wait_for_title(&mut daemon, "sync-promise-timer");
+    assert_eq!(daemon.quit(), Some(0));
+    result.unwrap();
+}
+
+#[test]
+fn idle_viewport_wakes_for_resize_and_publishes_matching_pixels() {
+    let mut daemon = Daemon::start(&[("RV8_VIEWPORT_WIDTH", "160"), ("RV8_VIEWPORT_HEIGHT", "97")]);
+    daemon.send(&format!("NAV {GOOD_PAGE}"));
+    wait_for_title(&mut daemon, "RV8 host").unwrap();
+    daemon.send("SIZE 213 109");
+    let resized = daemon.wait_for(Duration::from_secs(10), |r| {
+        r.last_frame.filter(|&(_, w, h)| (w, h) == (213, 109))
+    });
+    assert!(resized.is_some(), "{}", daemon.stderr_text());
+    // Let any resize-related layout and font changes finish before checking idle.
+    daemon.wait_for(Duration::from_millis(500), |_| None::<()>);
+    let settled = Records::from_output(&daemon.output).frames;
+    let extra = daemon.wait_for(Duration::from_millis(650), |r| {
+        (r.frames > settled).then_some(())
+    });
+    assert_eq!(daemon.quit(), Some(0));
+    assert!(extra.is_none(), "static content produced more frames");
+}
 
 /// Waits until the daemon has drawn `title`, and returns when it has not.
 fn wait_for_title(daemon: &mut Daemon, title: &str) -> Result<(), String> {

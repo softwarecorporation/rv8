@@ -1,9 +1,9 @@
 //! RV8 viewport daemon: Servo render thread, length-prefixed RGBA + metadata frames on stdout.
 
 use std::io::{self, BufRead, Write};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
 use std::thread;
-use std::time::{Duration, Instant};
 
 use rv8::servo_embed::viewport::ServoViewport;
 
@@ -18,6 +18,7 @@ const READ_MAGIC: &[u8; 4] = b"RV8J";
 const ERROR_MAGIC: &[u8; 4] = b"RV8E";
 
 enum Cmd {
+    Updated,
     Navigate(String),
     Resize {
         width: u32,
@@ -125,7 +126,15 @@ fn main() {
         .and_then(|s| s.parse().ok())
         .unwrap_or(800);
 
-    let viewport = match ServoViewport::open(width, height) {
+    let (cmd_tx, cmd_rx) = mpsc::channel::<Cmd>();
+    let notify = cmd_tx.clone();
+    let queued = Arc::new(AtomicBool::new(false));
+    let pending = queued.clone();
+    let viewport = match ServoViewport::open_with_updates(width, height, move || {
+        if !pending.swap(true, Ordering::AcqRel) {
+            let _ = notify.send(Cmd::Updated);
+        }
+    }) {
         Ok(v) => v,
         Err(e) => {
             eprintln!("viewportd: init failed: {e}");
@@ -133,7 +142,6 @@ fn main() {
         }
     };
 
-    let (cmd_tx, cmd_rx) = mpsc::channel::<Cmd>();
     thread::spawn(move || {
         let stdin = io::stdin();
         for line in stdin.lock().lines().map_while(Result::ok) {
@@ -150,7 +158,6 @@ fn main() {
                 continue;
             }
             if line == "QUIT" {
-                let _ = cmd_tx.send(Cmd::Quit);
                 break;
             }
             if let Some(url) = line.strip_prefix("NAV ") {
@@ -205,120 +212,83 @@ fn main() {
                 }
             }
         }
+        let _ = cmd_tx.send(Cmd::Quit);
     });
 
-    let mut last_gen = 0u64;
     let mut last_title = String::new();
     let mut last_url = String::new();
-    let mut last_favicon_gen = 0u64;
+    let mut last_favicon = None;
     let mut last_find_matches: u32 = u32::MAX;
     let mut last_find_active: u32 = u32::MAX;
     let mut last_link_url = String::new();
 
-    let frame_duration = Duration::from_millis(16);
-    let mut next_frame_time = Instant::now() + frame_duration;
-
-    loop {
-        let now = Instant::now();
-        let timeout = if next_frame_time > now {
-            next_frame_time.duration_since(now)
-        } else {
-            Duration::from_millis(0)
-        };
-
-        // Wait for next command or until it's time for the next frame
-        let first_cmd = match cmd_rx.recv_timeout(timeout) {
-            Ok(cmd) => Some(cmd),
-            Err(mpsc::RecvTimeoutError::Timeout) => None,
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                // If the channel is disconnected, we should sleep to avoid a busy loop,
-                // but since the producer is gone, we'll just exit.
-                return;
-            }
-        };
-
-        if let Some(cmd) = first_cmd {
-            let cmds = std::iter::once(cmd).chain(cmd_rx.try_iter());
-            for cmd in cmds {
-                match cmd {
-                    Cmd::Quit => return,
-                    // A page that crashes a Servo thread ends this process with exit code 1.
-                    Cmd::Crash => std::process::exit(1),
-                    Cmd::Navigate(url) => viewport.navigate(&url),
-                    Cmd::Resize { width, height } => viewport.resize(width, height),
-                    Cmd::Scroll { delta_x, delta_y } => viewport.scroll_by(delta_x, delta_y),
-                    Cmd::FindInPage { query, forward } => viewport.find_in_page(&query, forward),
-                    Cmd::FindStop => viewport.find_stop(),
-                    Cmd::Click { x, y } => viewport.click_at(x, y),
-                    Cmd::Read => match viewport.read_page().and_then(|read| {
-                        serde_json::to_string(&read)
-                            .map_err(|error| format!("cannot encode a page read: {error}"))
-                    }) {
-                        Ok(json) => {
-                            if let Err(error) = write_page_read(&mut io::stdout().lock(), &json) {
-                                eprintln!("[rv8] viewportd: cannot write a page read: {error}");
-                            }
-                        }
-                        Err(error) => eprintln!("[rv8] viewportd: page read failed: {error}"),
-                    },
+    for cmd in cmd_rx {
+        match cmd {
+            Cmd::Quit => return,
+            // A page that crashes a Servo thread ends this process with exit code 1.
+            Cmd::Crash => std::process::exit(1),
+            Cmd::Navigate(url) => viewport.navigate(&url),
+            Cmd::Resize { width, height } => viewport.resize(width, height),
+            Cmd::Scroll { delta_x, delta_y } => viewport.scroll_by(delta_x, delta_y),
+            Cmd::FindInPage { query, forward } => viewport.find_in_page(&query, forward),
+            Cmd::FindStop => viewport.find_stop(),
+            Cmd::Click { x, y } => viewport.click_at(x, y),
+            Cmd::Read => match viewport.read_page().and_then(|read| {
+                serde_json::to_string(&read)
+                    .map_err(|error| format!("cannot encode a page read: {error}"))
+            }) {
+                Ok(json) => {
+                    if let Err(error) = write_page_read(&mut io::stdout().lock(), &json) {
+                        eprintln!("[rv8] viewportd: cannot write a page read: {error}");
+                    }
+                }
+                Err(error) => eprintln!("[rv8] viewportd: page read failed: {error}"),
+            },
+            Cmd::Updated => {
+                queued.store(false, Ordering::Release);
+                let snap = viewport.take_update();
+                if snap.title != last_title || snap.url != last_url {
+                    last_title = snap.title.clone();
+                    last_url = snap.url.clone();
+                    let mut out = io::stdout().lock();
+                    let _ = write_meta(&mut out, snap.frame_generation, &snap.title, &snap.url);
+                }
+                if let Some(ref px) = snap.pixels {
+                    let mut out = io::stdout().lock();
+                    let _ =
+                        write_frame(&mut out, snap.frame_generation, snap.width, snap.height, px);
+                }
+                if snap.favicon != last_favicon {
+                    if let Some(ref favicon_data) = snap.favicon {
+                        let mime = snap.favicon_mime.as_deref().unwrap_or("image/x-icon");
+                        let gen32 = (snap.frame_generation & 0xFFFF_FFFF) as u32;
+                        let mut out = io::stdout().lock();
+                        let _ = write_favicon(&mut out, mime, favicon_data, gen32);
+                    }
+                    last_favicon = snap.favicon;
+                }
+                for event in viewport.take_events() {
+                    let mut out = io::stdout().lock();
+                    let _ = write_error(&mut out, &event);
+                }
+                if snap.find_matches != last_find_matches || snap.find_active != last_find_active {
+                    last_find_matches = snap.find_matches;
+                    last_find_active = snap.find_active;
+                    let mut out = io::stdout().lock();
+                    let _ = write_find(&mut out, snap.find_matches, snap.find_active);
+                }
+                if let Some(ref link_url) = snap.link_hover_url {
+                    if *link_url != last_link_url {
+                        last_link_url = link_url.clone();
+                        let mut out = io::stdout().lock();
+                        let _ = write_link(&mut out, link_url);
+                    }
+                } else if !last_link_url.is_empty() {
+                    last_link_url.clear();
+                    let mut out = io::stdout().lock();
+                    let _ = write_link(&mut out, "");
                 }
             }
-        }
-
-        let now = Instant::now();
-        if now < next_frame_time {
-            continue; // We woke up early for a command, don't render a frame yet
-        }
-
-        // Advance frame time
-        next_frame_time = std::cmp::max(
-            next_frame_time + frame_duration,
-            now + Duration::from_millis(1),
-        );
-
-        let snap = viewport.snapshot();
-        if snap.title != last_title || snap.url != last_url {
-            last_title = snap.title.clone();
-            last_url = snap.url.clone();
-            let mut out = io::stdout().lock();
-            let _ = write_meta(&mut out, snap.frame_generation, &snap.title, &snap.url);
-        }
-        if snap.frame_generation != last_gen {
-            if let Some(ref px) = snap.pixels {
-                last_gen = snap.frame_generation;
-                let mut out = io::stdout().lock();
-                let _ = write_frame(&mut out, snap.frame_generation, snap.width, snap.height, px);
-            }
-        }
-        if let Some(ref favicon_data) = snap.favicon {
-            if snap.frame_generation != last_favicon_gen {
-                last_favicon_gen = snap.frame_generation;
-                let mime = snap.favicon_mime.as_deref().unwrap_or("image/x-icon");
-                let gen32 = (snap.frame_generation & 0xFFFF_FFFF) as u32;
-                let mut out = io::stdout().lock();
-                let _ = write_favicon(&mut out, mime, favicon_data, gen32);
-            }
-        }
-        for event in viewport.take_events() {
-            let mut out = io::stdout().lock();
-            let _ = write_error(&mut out, &event);
-        }
-        if snap.find_matches != last_find_matches || snap.find_active != last_find_active {
-            last_find_matches = snap.find_matches;
-            last_find_active = snap.find_active;
-            let mut out = io::stdout().lock();
-            let _ = write_find(&mut out, snap.find_matches, snap.find_active);
-        }
-        if let Some(ref link_url) = snap.link_hover_url {
-            if *link_url != last_link_url {
-                last_link_url = link_url.clone();
-                let mut out = io::stdout().lock();
-                let _ = write_link(&mut out, link_url);
-            }
-        } else if !last_link_url.is_empty() {
-            last_link_url.clear();
-            let mut out = io::stdout().lock();
-            let _ = write_link(&mut out, "");
         }
     }
 }

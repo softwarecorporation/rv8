@@ -42,7 +42,7 @@ required-features = ["rv8-v8"]
 
 [dependencies]
 # V8 JavaScript Engine
-rusty_v8 = { version = "0.32", optional = true }
+rusty_v8 = { package = "v8", version = "=158.1.0", optional = true }
 
 # Logging
 log = "0.4"
@@ -54,7 +54,6 @@ tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "time", "f
 
 # gpui
 gpui = { version = "=0.2.2", optional = true, default-features = false, features = ["font-kit"] }
-crepuscularity-gpui = { path = "../crepuscularity/crates/crepuscularity-gpui", optional = true }
 
 # Networking
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "cookies", "gzip", "brotli"] }
@@ -138,7 +137,7 @@ servo-render = [
     "dep:rusty_v8",
 ]
 rv8-v8 = ["dep:rusty_v8"]
-chrome = ["dep:gpui", "dep:crepuscularity-gpui"]
+chrome = ["dep:gpui"]
 
 [patch.crates-io]
 serde_fmt = { path = "patches/serde_fmt" }

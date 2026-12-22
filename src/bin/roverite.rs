@@ -2,8 +2,7 @@
 //! Build: cargo run --features chrome,servo-render --bin roverite
 //! Shell: cargo run --features chrome --bin roverite
 
-use crepuscularity_gpui::prelude::*;
-use crepuscularity_gpui::Icon;
+use gpui::prelude::*;
 use rv8::extensions::ExtensionRuntime;
 use std::sync::Arc;
 
@@ -11,15 +10,13 @@ mod chrome_surface;
 #[cfg(all(target_os = "macos", feature = "servo-render"))]
 use chrome_surface::{NativeSurface, SurfaceConverter};
 
-#[cfg(all(target_os = "macos", feature = "servo-render"))]
-use core_foundation::base::TCFType;
-#[cfg(all(not(target_os = "macos"), feature = "servo-render"))]
+#[cfg(feature = "servo-render")]
 use gpui::img;
 use gpui::{
-    actions, point, px, rgb, size, AnyElement, Bounds, FocusHandle, Focusable, KeyBinding,
+    actions, div, point, px, rgb, size, AnyElement, App, Bounds, FocusHandle, Focusable, KeyBinding,
     Render, Window, WindowBounds, WindowOptions,
 };
-#[cfg(all(not(target_os = "macos"), feature = "servo-render"))]
+#[cfg(feature = "servo-render")]
 use image::RgbaImage;
 #[cfg(all(target_os = "macos", feature = "servo-render"))]
 use std::cell::RefCell;
@@ -59,7 +56,7 @@ struct Tab {
     history_pos: usize,
     #[cfg(all(target_os = "macos", feature = "servo-render"))]
     frame_surface: Option<io_surface::IOSurface>,
-    #[cfg(all(not(target_os = "macos"), feature = "servo-render"))]
+    #[cfg(feature = "servo-render")]
     frame_img: Option<Arc<gpui::RenderImage>>,
 }
 
@@ -73,7 +70,7 @@ impl Tab {
             history_pos: 0,
             #[cfg(all(target_os = "macos", feature = "servo-render"))]
             frame_surface: None,
-            #[cfg(all(not(target_os = "macos"), feature = "servo-render"))]
+            #[cfg(feature = "servo-render")]
             frame_img: None,
         }
     }
@@ -96,8 +93,6 @@ struct Chrome {
     url_text: String,
     url_edit: Option<String>,
     focus_handle: FocusHandle,
-    #[cfg(all(target_os = "macos", feature = "servo-render"))]
-    last_surface_update: Option<std::time::Instant>,
     #[cfg(feature = "servo-render")]
     servo_host: Option<ServoHost>,
     #[cfg(all(target_os = "macos", feature = "servo-render"))]
@@ -121,8 +116,6 @@ impl Chrome {
             url_text: url,
             url_edit: None,
             focus_handle: cx.focus_handle(),
-            #[cfg(all(target_os = "macos", feature = "servo-render"))]
-            last_surface_update: None,
             #[cfg(feature = "servo-render")]
             servo_host: None,
             #[cfg(all(target_os = "macos", feature = "servo-render"))]
@@ -132,33 +125,38 @@ impl Chrome {
     }
 
     fn init(&mut self, cx: &mut Context<Self>) {
+        #[cfg(feature = "servo-render")]
+        {
+            let (tx, mut frames) = tokio::sync::mpsc::channel(1);
+            self.servo_host = Some(ServoHost::launch_presenter(1280, 800, tx).expect("ServoHost launch"));
+            cx.spawn(async move |view, cx| {
+                while frames.recv().await.is_some() {
+                    if view.update(cx, Self::present).is_err() {
+                        break;
+                    }
+                }
+            }).detach();
+        }
         let url = self.url_text.clone();
         self.navigate_to(&url, cx);
     }
 
-    #[cfg(all(target_os = "macos", feature = "servo-render"))]
-    #[allow(deprecated)]
-    fn update_surface(&mut self, cx: &mut Context<Self>) {
-        if let Some(ref host) = self.servo_host {
-            match host.current_surface() {
-                Ok(Some(surface)) => {
-                    let (width, height) = unsafe {
-                        (
-                            io_surface::IOSurfaceGetWidth(surface.as_concrete_TypeRef()),
-                            io_surface::IOSurfaceGetHeight(surface.as_concrete_TypeRef()),
-                        )
-                    };
-                    tracing::debug!("update_surface: got surface {}x{}", width, height);
-                    if let Some(tab) = self.tabs.get_mut(self.active) {
-                        tab.frame_surface = Some(surface);
-                    }
-                    self.last_surface_update = Some(std::time::Instant::now());
-                    cx.notify();
-                }
-                Ok(None) => {
-                    tracing::debug!("update_surface: no surface yet");
-                }
-                Err(e) => tracing::error!("ServoHost current_surface: {e}"),
+    #[cfg(feature = "servo-render")]
+    fn present(&mut self, cx: &mut Context<Self>) {
+        let (Some(host), Some(tab)) = (&self.servo_host, self.tabs.get_mut(self.active)) else { return };
+        #[cfg(target_os = "macos")]
+        {
+            tab.frame_surface = host.current_surface().ok().flatten();
+            if tab.frame_surface.is_some() {
+                tab.frame_img = None;
+                cx.notify();
+                return;
+            }
+        }
+        if let Ok(Some(frame)) = host.capture_frame() {
+            if let Some(rgba) = RgbaImage::from_raw(frame.width, frame.height, frame.pixels) {
+                tab.frame_img = Some(Arc::new(gpui::RenderImage::new([image::Frame::new(rgba)])));
+                cx.notify();
             }
         }
     }
@@ -168,8 +166,6 @@ impl Chrome {
         tracing::debug!("navigate_to: raw='{}' normalized='{}'", raw, url);
         self.url_text.clone_from(&url);
         self.url_edit = None;
-        #[cfg(feature = "servo-render")]
-        self.servo_render(&url);
         if let Some(tab) = self.tabs.get_mut(self.active) {
             let id = tab.id;
             tab.url = url.clone();
@@ -177,59 +173,22 @@ impl Chrome {
             self.extension_runtime.update_tab_url(id, &url);
             if tab.history.get(tab.history_pos) != Some(&url) {
                 tab.history.truncate(tab.history_pos + 1);
-                tab.history.push(url);
+                tab.history.push(url.clone());
                 tab.history_pos = tab.history.len() - 1;
             }
         }
+        #[cfg(feature = "servo-render")]
+        self.servo_render(&url);
         cx.notify();
     }
 
     #[cfg(feature = "servo-render")]
     #[allow(deprecated)]
     fn servo_render(&mut self, url: &str) {
-        tracing::debug!("servo_render: navigate to '{}'", url);
-        let host = self
-            .servo_host
-            .get_or_insert_with(|| ServoHost::launch(1280, 800).expect("ServoHost launch"));
+        let Some(host) = &self.servo_host else { return };
         match host.navigate(url) {
-            Ok(result) => {
-                tracing::debug!(
-                    "servo_render: title='{}' has_frame={} has_surface={}",
-                    result.title,
-                    result.frame.is_some(),
-                    cfg!(all(target_os = "macos", feature = "servo-render"))
-                );
-                if let Some(ref mut tab) = self.tabs.get_mut(self.active) {
-                    if !result.title.is_empty() {
-                        tab.title = result.title;
-                    }
-                }
-                #[cfg(all(target_os = "macos", feature = "servo-render"))]
-                if let Ok(Some(surface)) = host.current_surface() {
-                    let (width, height) = unsafe {
-                        (
-                            io_surface::IOSurfaceGetWidth(surface.as_concrete_TypeRef()),
-                            io_surface::IOSurfaceGetHeight(surface.as_concrete_TypeRef()),
-                        )
-                    };
-                    tracing::debug!("servo_render: got surface {}x{}", width, height);
-                    if let Some(tab) = self.tabs.get_mut(self.active) {
-                        tab.frame_surface = Some(surface);
-                    }
-                }
-                #[cfg(all(not(target_os = "macos"), feature = "servo-render"))]
-                if let Some(frame) = result.frame {
-                    let w = frame.width;
-                    let h = frame.height;
-                    tracing::debug!("servo_render: got frame {}x{}", w, h);
-                    if let Some(rgba) = RgbaImage::from_raw(w, h, frame.pixels) {
-                        let img_frame = image::Frame::new(rgba);
-                        if let Some(tab) = self.tabs.get_mut(self.active) {
-                            tab.frame_img = Some(Arc::new(RenderImage::new([img_frame])));
-                        }
-                    }
-                }
-            }
+            Ok(result) if !result.title.is_empty() => self.tabs[self.active].title = result.title,
+            Ok(_) => (),
             Err(e) => log::error!("ServoHost: {e}"),
         }
     }
@@ -269,14 +228,7 @@ impl Chrome {
         #[cfg(feature = "servo-render")]
         {
             let url = self.url_text.clone();
-            #[cfg(all(target_os = "macos", feature = "servo-render"))]
-            if self.tabs[idx].frame_surface.is_none() {
-                self.servo_render(&url);
-            }
-            #[cfg(all(not(target_os = "macos"), feature = "servo-render"))]
-            if self.tabs[idx].frame_img.is_none() {
-                self.servo_render(&url);
-            }
+            self.servo_render(&url);
         }
         cx.notify();
     }
@@ -358,15 +310,15 @@ impl Chrome {
     }
 
     #[cfg(feature = "servo-render")]
-    fn content_to_viewport(&self, x: f32, y: f32, window: &Window) -> (f32, f32) {
-        let size = window.bounds().size;
-        let content_x = x - SIDEBAR_W;
-        let content_y = y - TOPBAR_H - 1.0;
-        let content_w = (f32::from(size.width) - SIDEBAR_W).max(1.0);
-        let content_h = (f32::from(size.height) - TOPBAR_H - 1.0).max(1.0);
-        let vp_x = (content_x / content_w) * 1280.0;
-        let vp_y = (content_y / content_h) * 800.0;
-        (vp_x.clamp(0.0, 1280.0), vp_y.clamp(0.0, 800.0))
+    fn content_to_viewport(position: gpui::Point<gpui::Pixels>, window: &Window) -> Option<(f32, f32)> {
+        let origin = point(px(SIDEBAR_W), px(TOPBAR_H + 1.));
+        let viewport = window.viewport_size();
+        let content = Bounds::new(origin, size(viewport.width - origin.x, viewport.height - origin.y));
+        let frame = gpui::ObjectFit::Contain.get_bounds(content, size(1280.into(), 800.into()));
+        frame.contains(&position).then(|| (
+            (position.x - frame.origin.x) / frame.size.width * 1280.,
+            (position.y - frame.origin.y) / frame.size.height * 800.,
+        ))
     }
 
     #[cfg(feature = "servo-render")]
@@ -388,10 +340,11 @@ impl Chrome {
     }
 
     #[cfg(feature = "servo-render")]
-    fn handle_scroll(&mut self, delta_x: f32, delta_y: f32, cx: &mut Context<Self>) {
-        tracing::debug!("scroll: {} {}", delta_x, delta_y);
+    fn handle_scroll(&mut self, event: &gpui::ScrollWheelEvent, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(ref host) = self.servo_host {
-            host.scroll_by(delta_x, delta_y);
+            let Some((x, y)) = Self::content_to_viewport(event.position, window) else { return };
+            let delta = event.delta.pixel_delta(window.line_height());
+            host.scroll_at(x, y, delta.x.into(), delta.y.into());
             cx.notify();
         }
     }
@@ -451,8 +404,8 @@ fn normalize_url(input: &str) -> String {
     }
 }
 
-fn make_icon(name: &'static str, color: u32) -> Icon {
-    Icon::new(name).size(px(16.)).text_color(color)
+fn make_icon(glyph: &'static str, color: u32) -> gpui::Div {
+    div().flex().items_center().justify_center().size(px(16.)).text_size(px(16.)).text_color(rgb(color)).child(glyph)
 }
 
 impl Render for Chrome {
@@ -488,7 +441,7 @@ impl Render for Chrome {
                             },
                         ),
                     )
-                    .child(make_icon("globe", TEXT_MUTED))
+                    .child(make_icon("◎", TEXT_MUTED))
                     .child(
                         div()
                             .flex_1()
@@ -543,44 +496,37 @@ impl Render for Chrome {
                             },
                         ),
                     )
-                    .child(make_icon("plus.circle", TEXT_MUTED))
+                    .child(make_icon("⊕", TEXT_MUTED))
                     .child(div().text_sm().text_color(rgb(TEXT_MUTED)).child("New Tab")),
             );
 
         // ── Content ──
-        #[cfg(all(not(target_os = "macos"), feature = "servo-render"))]
-        let frame_img = self.tabs.get(self.active).and_then(|t| t.frame_img.clone());
-        #[cfg(all(target_os = "macos", feature = "servo-render"))]
-        let frame_surface = self
-            .tabs
-            .get(self.active)
-            .and_then(|t| t.frame_surface.clone());
-
-        #[cfg(all(target_os = "macos", feature = "servo-render"))]
-        let content: AnyElement = if let Some(ref surface) = frame_surface {
-            let converter = self.surface_converter.clone();
+        #[cfg(feature = "servo-render")]
+        let frame = self.tabs.get(self.active).and_then(|tab| {
+            #[cfg(target_os = "macos")]
+            if let Some(surface) = &tab.frame_surface {
+                return Some(NativeSurface::new(surface.clone(), self.surface_converter.clone())
+                    .w_full().h_full().object_fit(gpui::ObjectFit::Contain).into_any_element());
+            }
+            tab.frame_img.as_ref().map(|image| img(image.clone())
+                .w_full().h_full().object_fit(gpui::ObjectFit::Contain).into_any_element())
+        });
+        #[cfg(feature = "servo-render")]
+        let content: AnyElement = if let Some(frame) = frame {
             div()
                 .flex_1()
                 .w_full()
                 .overflow_hidden()
                 .bg(rgb(BG))
-                .child(
-                    NativeSurface::new(surface.clone(), converter)
-                        .w_full()
-                        .h_full()
-                        .object_fit(ObjectFit::Contain),
-                )
+                .child(frame)
                 .on_mouse_move(cx.listener(
                     |this: &mut Chrome,
                      event: &gpui::MouseMoveEvent,
                      window: &mut Window,
                      cx: &mut Context<Chrome>| {
-                        let (x, y) = this.content_to_viewport(
-                            event.position.x.into(),
-                            event.position.y.into(),
-                            window,
-                        );
-                        this.handle_mouse_move(x, y, cx);
+                        if let Some((x, y)) = Self::content_to_viewport(event.position, window) {
+                            this.handle_mouse_move(x, y, cx);
+                        }
                     },
                 ))
                 .on_mouse_down(
@@ -591,87 +537,13 @@ impl Render for Chrome {
                          window: &mut Window,
                          cx: &mut Context<Chrome>| {
                             this.cancel_url_edit(cx);
-                            let (x, y) = this.content_to_viewport(
-                                event.position.x.into(),
-                                event.position.y.into(),
-                                window,
-                            );
-                            this.handle_mouse_click(x, y, cx);
+                            if let Some((x, y)) = Self::content_to_viewport(event.position, window) {
+                                this.handle_mouse_click(x, y, cx);
+                            }
                         },
                     ),
                 )
-                .on_scroll_wheel(cx.listener(
-                    |this: &mut Chrome,
-                     event: &gpui::ScrollWheelEvent,
-                     _: &mut Window,
-                     cx: &mut Context<Chrome>| {
-                        let (dx, dy) = match event.delta {
-                            gpui::ScrollDelta::Pixels(p) => (p.x.into(), p.y.into()),
-                            gpui::ScrollDelta::Lines(p) => (p.x, p.y),
-                        };
-                        this.handle_scroll(dx, dy, cx);
-                    },
-                ))
-                .into_any_element()
-        } else {
-            div().flex_1().w_full().bg(rgb(BG)).into_any_element()
-        };
-
-        #[cfg(all(not(target_os = "macos"), feature = "servo-render"))]
-        let content: AnyElement = if let Some(ref render_image) = frame_img {
-            div()
-                .flex_1()
-                .w_full()
-                .overflow_hidden()
-                .bg(rgb(BG))
-                .child(
-                    img(render_image.clone())
-                        .w_full()
-                        .h_full()
-                        .object_fit(gpui::ObjectFit::Contain),
-                )
-                .on_mouse_move(cx.listener(
-                    |this: &mut Chrome,
-                     event: &gpui::MouseMoveEvent,
-                     window: &mut Window,
-                     cx: &mut Context<Chrome>| {
-                        let (x, y) = this.content_to_viewport(
-                            event.position.x.into(),
-                            event.position.y.into(),
-                            window,
-                        );
-                        this.handle_mouse_move(x, y, cx);
-                    },
-                ))
-                .on_mouse_down(
-                    gpui::MouseButton::Left,
-                    cx.listener(
-                        |this: &mut Chrome,
-                         event: &gpui::MouseDownEvent,
-                         window: &mut Window,
-                         cx: &mut Context<Chrome>| {
-                            this.cancel_url_edit(cx);
-                            let (x, y) = this.content_to_viewport(
-                                event.position.x.into(),
-                                event.position.y.into(),
-                                window,
-                            );
-                            this.handle_mouse_click(x, y, cx);
-                        },
-                    ),
-                )
-                .on_scroll_wheel(cx.listener(
-                    |this: &mut Chrome,
-                     event: &gpui::ScrollWheelEvent,
-                     _: &mut Window,
-                     cx: &mut Context<Chrome>| {
-                        let (dx, dy) = match event.delta {
-                            gpui::ScrollDelta::Pixels(p) => (p.x.into(), p.y.into()),
-                            gpui::ScrollDelta::Lines(p) => (p.x, p.y),
-                        };
-                        this.handle_scroll(dx, dy, cx);
-                    },
-                ))
+                .on_scroll_wheel(cx.listener(Self::handle_scroll))
                 .into_any_element()
         } else {
             div().flex_1().w_full().bg(rgb(BG)).into_any_element()
@@ -693,17 +565,17 @@ impl Render for Chrome {
             .bg(rgb(TOOLBAR_BG))
             .child(btn_with_action(
                 cx,
-                "chevron.backward",
+                "‹",
                 |this, window, cx| this.do_nav(&GoBack, window, cx),
             ))
             .child(btn_with_action(
                 cx,
-                "chevron.forward",
+                "›",
                 |this, window, cx| this.do_fwd(&GoForward, window, cx),
             ))
             .child(btn_with_action(
                 cx,
-                "arrow.clockwise",
+                "↻",
                 |this, window, cx| this.do_reload(&Reload, window, cx),
             ))
             .child(
@@ -724,9 +596,9 @@ impl Render for Chrome {
                         BORDER
                     }))
                     .child(if secure {
-                        make_icon("lock.fill", 0x34d399)
+                        make_icon("🔒", 0x34d399)
                     } else {
-                        make_icon("globe", TEXT_MUTED)
+                        make_icon("◎", TEXT_MUTED)
                     })
                     .child(
                         div()
@@ -757,17 +629,6 @@ impl Render for Chrome {
             }));
 
         // ── Root layout ──
-        #[cfg(all(target_os = "macos", feature = "servo-render"))]
-        {
-            if self
-                .last_surface_update
-                .map_or(true, |t| t.elapsed().as_millis() >= 16)
-            {
-                self.update_surface(cx);
-            }
-            cx.notify();
-        }
-
         div()
             .id("root")
             .size_full()

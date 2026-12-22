@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex as StdMutex};
 use tokio::sync::{Mutex, RwLock};
+use tokio::task::JoinSet;
 
 use super::{BrowserConfig, ProcessManager, Tab, TabId};
 use crate::compositor::Compositor;
@@ -113,7 +114,7 @@ pub struct Browser {
     tabs: RwLock<HashMap<TabId, Arc<Mutex<Tab>>>>,
 
     /// Currently focused tab
-    active_tab: RwLock<Option<TabId>>,
+    active_tab: Arc<RwLock<Option<TabId>>>,
 
     /// Next tab ID counter
     next_tab_id: Arc<std::sync::atomic::AtomicU64>,
@@ -213,7 +214,7 @@ impl Browser {
         Ok(Browser {
             config,
             tabs: RwLock::new(HashMap::new()),
-            active_tab: RwLock::new(None),
+            active_tab: Arc::new(RwLock::new(None)),
             next_tab_id,
             process_manager,
             compositor,
@@ -424,6 +425,7 @@ impl Browser {
         drop(tabs);
 
         if was_active {
+            self.compositor.clear_latest_frame().await;
             self.compositor.request_frame().await;
         }
 
@@ -529,6 +531,9 @@ impl Browser {
         drop(tabs);
 
         let mut active = self.active_tab.write().await;
+        if *active != Some(tab_id) {
+            self.compositor.clear_latest_frame().await;
+        }
         *active = Some(tab_id);
         drop(active);
 
@@ -544,11 +549,52 @@ impl Browser {
         self.tabs.read().await.len()
     }
 
+    async fn reclaim_background_frames(&self, workers: &mut JoinSet<()>) {
+        if !self.memory_optimizer.monitor().is_under_pressure() || !workers.is_empty() {
+            return;
+        }
+        let active = self.active_tab.clone();
+        let tabs: Vec<_> = self
+            .tabs
+            .read()
+            .await
+            .values()
+            .map(Arc::downgrade)
+            .collect();
+        // One frame at a time bounds scratch memory. Don't hold any locks over zstd.
+        workers.spawn_blocking(move || {
+            for tab in tabs {
+                let Some(tab) = tab.upgrade() else { continue };
+                let (id, frame) = {
+                    let tab = tab.blocking_lock();
+                    if *active.blocking_read() == Some(tab.id()) {
+                        continue;
+                    }
+                    let Some(frame) = tab.compression_candidate() else {
+                        continue;
+                    };
+                    (tab.id(), frame)
+                };
+                if let Ok(mut pixels) = rv8_browser_optimizations::memory::compress(&frame.pixels) {
+                    pixels.shrink_to_fit();
+                    let mut tab = tab.blocking_lock();
+                    let active = active.blocking_read();
+                    if *active != Some(id) {
+                        tab.install_compressed_pixels(&frame, pixels);
+                    }
+                }
+            }
+        });
+    }
+
     /// Run the browser event loop
     pub async fn run(&mut self) {
         info!("Starting browser event loop");
 
         let mut shutdown_rx = self.shutdown.subscribe();
+        let mut pressure_tick = tokio::time::interval(std::time::Duration::from_secs(5));
+        pressure_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut workers = JoinSet::new();
 
         // Main event loop
         loop {
@@ -560,6 +606,18 @@ impl Browser {
 
                 Some(msg) = self.browser_events.recv() => {
                     self.handle_renderer_message(msg).await;
+                }
+
+                _ = pressure_tick.tick() => {
+                    if self.memory_optimizer.is_under_pressure() {
+                        self.reclaim_background_frames(&mut workers).await;
+                    }
+                }
+
+                Some(result) = workers.join_next(), if !workers.is_empty() => {
+                    if let Err(error) = result {
+                        log::warn!("Frame reclamation worker failed: {error}");
+                    }
                 }
 
                 // Compositor frame
@@ -587,9 +645,9 @@ impl Browser {
         // Get tab's render frame
         let tabs = self.tabs.read().await;
         if let Some(tab) = tabs.get(&active_id) {
-            let tab = tab.lock().await;
-            if let Some(frame) = tab.get_render_frame().await {
-                self.compositor.submit_frame(frame).await;
+            let frame = tab.lock().await.frame_for_display().await;
+            if let Some(frame) = frame {
+                self.compositor.submit_shared_frame(frame).await;
             }
         }
     }
@@ -654,6 +712,62 @@ mod tests {
 
         let browser = Browser::new(config).await.unwrap();
         (browser, dir)
+    }
+
+    #[cfg(not(feature = "servo-render"))]
+    #[tokio::test]
+    async fn pressure_releases_only_background_pixels_and_restores_on_activation() {
+        let (mut browser, _dir) = create_test_browser().await;
+        let first = browser.new_tab("about:blank").await.unwrap();
+        let second = browser.new_tab("about:blank").await.unwrap();
+        let mut frame = crate::renderer::RenderFrame::new(320, 240);
+        frame.id = 17;
+        frame.scroll_y = 123.5;
+        frame.pixels[1234] = 42;
+        let tabs = browser.tabs.read().await;
+        let first_tab = tabs[&first].clone();
+        let second_tab = tabs[&second].clone();
+        drop(tabs);
+        let original = {
+            let mut tab = first_tab.lock().await;
+            tab.set_title("Original".into());
+            tab.toggle_mute();
+            tab.set_render_frame(frame.clone());
+            Arc::downgrade(&tab.compression_candidate().unwrap())
+        };
+        second_tab
+            .lock()
+            .await
+            .set_render_frame(crate::renderer::RenderFrame::new(128, 128));
+        browser.render_frame().await;
+        browser.set_active_tab(second).await.unwrap();
+        browser.render_frame().await;
+
+        let mut workers = JoinSet::new();
+        let monitor = browser.memory_optimizer().monitor();
+        monitor.update_usage(0);
+        browser.reclaim_background_frames(&mut workers).await;
+        assert!(workers.is_empty());
+        assert!(original.upgrade().is_some());
+
+        monitor.update_usage(usize::MAX);
+        browser.reclaim_background_frames(&mut workers).await;
+        workers.join_next().await.unwrap().unwrap();
+        assert!(original.upgrade().is_none());
+        assert!(second_tab.lock().await.compression_candidate().is_some());
+        assert_eq!(browser.active_tab().await, Some(second));
+
+        browser.set_active_tab(first).await.unwrap();
+        assert!(browser.compositor.stats().await.pending_frame);
+        browser.render_frame().await;
+        let restored = browser.compositor.latest_frame().await.unwrap();
+        assert_eq!(restored.pixels, frame.pixels);
+        assert_eq!(restored.id, frame.id);
+        assert_eq!(restored.scroll_y, frame.scroll_y);
+        let tab = first_tab.lock().await;
+        assert_eq!(tab.title(), "Original");
+        assert!(tab.is_muted());
+        assert!(tab.compression_candidate().is_some());
     }
 
     #[tokio::test]

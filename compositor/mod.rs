@@ -1,6 +1,7 @@
 //! GPU compositor module
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::core::BrowserConfig;
@@ -58,7 +59,7 @@ struct CompositorState {
     last_present: Option<Instant>,
     damage_history: VecDeque<DamageRegion>,
     present_queue: VecDeque<RenderPass>,
-    latest_frame: Option<RenderFrame>,
+    latest_frame: Option<Arc<RenderFrame>>,
 }
 
 impl CompositorState {
@@ -139,17 +140,10 @@ impl Compositor {
     /// Wait until a frame is requested, then pace to the target refresh interval.
     pub async fn wait_for_frame(&self) {
         loop {
-            let should_render = {
-                let mut state = self.state.lock().await;
-                let should_render = state.pending_frame;
-                if should_render {
-                    state.pending_frame = false;
-                }
-                should_render
-            };
-
-            if should_render {
+            if self.state.lock().await.pending_frame {
+                // A competing browser event can cancel the wait during pacing.
                 tokio::time::sleep(FRAME_INTERVAL).await;
+                self.state.lock().await.pending_frame = false;
                 return;
             }
 
@@ -158,6 +152,10 @@ impl Compositor {
     }
 
     pub async fn submit_frame(&self, frame: RenderFrame) {
+        self.submit_shared_frame(Arc::new(frame)).await;
+    }
+
+    pub(crate) async fn submit_shared_frame(&self, frame: Arc<RenderFrame>) {
         let mut state = self.state.lock().await;
         let damage = DamageRegion::full_frame(frame.width, frame.height);
         let frame_id = frame.id;
@@ -174,7 +172,11 @@ impl Compositor {
     }
 
     pub async fn latest_frame(&self) -> Option<RenderFrame> {
-        self.state.lock().await.latest_frame.clone()
+        self.state.lock().await.latest_frame.as_deref().cloned()
+    }
+
+    pub(crate) async fn clear_latest_frame(&self) {
+        self.state.lock().await.latest_frame = None;
     }
 
     pub async fn drain_present_queue(&self) -> Vec<RenderPass> {
@@ -212,6 +214,18 @@ impl GpuProcess {
 mod tests {
     use super::*;
     use crate::core::BrowserConfig;
+
+    #[tokio::test]
+    async fn cancelling_frame_wait_keeps_activation_pending() {
+        let compositor = Compositor::new(&BrowserConfig::default()).await.unwrap();
+        compositor.request_frame().await;
+        tokio::select! {
+            biased;
+            _ = compositor.wait_for_frame() => panic!("frame was not paced"),
+            _ = std::future::ready(()) => {}
+        }
+        assert!(compositor.stats().await.pending_frame);
+    }
 
     #[tokio::test]
     async fn damage_should_request_one_frame() {

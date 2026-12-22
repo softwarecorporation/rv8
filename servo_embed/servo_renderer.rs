@@ -7,9 +7,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use std::cell::RefCell;
-#[cfg(all(target_os = "macos", feature = "servo-render"))]
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 #[cfg(all(target_os = "macos", feature = "servo-render"))]
 use core_foundation::base::TCFType;
@@ -46,18 +44,18 @@ use url::Url;
 
 use embedder_traits::JSValue;
 
-use super::embedder_polyfills;
 use crate::js::soliloquy::ensure_soliloquy_v8_selected;
 use crate::js::JsValue;
 use crate::renderer::RenderFrame;
 
 /// What a web view's delegate reports about its page.
-#[derive(Clone)]
 struct TabFlags {
     frame_ready: Arc<AtomicBool>,
     load_complete: Arc<AtomicBool>,
     head_parsed: Arc<AtomicBool>,
     handled: HandledEvents,
+    hidden: Cell<bool>,
+    playing: Cell<bool>,
 }
 
 impl TabFlags {
@@ -67,23 +65,20 @@ impl TabFlags {
             load_complete: Arc::new(AtomicBool::new(false)),
             head_parsed: Arc::new(AtomicBool::new(false)),
             handled,
+            hidden: Cell::new(false),
+            playing: Cell::new(false),
         }
     }
 
-    fn delegate(&self) -> Rc<EmbedderDelegate> {
-        Rc::new(EmbedderDelegate {
-            frame_ready: self.frame_ready.clone(),
-            load_complete: self.load_complete.clone(),
-            head_parsed: self.head_parsed.clone(),
-            handled: self.handled.clone(),
-        })
+    fn update_throttle(&self, webview: &WebView) {
+        webview.set_throttled(self.hidden.get() && self.load_complete.load(Ordering::Relaxed) && !self.playing.get());
     }
 }
 
 /// A tab beyond the first. The first tab is the renderer's own web view.
 struct ExtraTab {
     webview: WebView,
-    flags: TabFlags,
+    flags: Rc<TabFlags>,
     /// Set when a navigation did not finish. A script on such a tab is
     /// refused at once until the tab navigates again.
     last_load_failed: bool,
@@ -92,25 +87,39 @@ struct ExtraTab {
 /// The input events the pages of a renderer have handled, by their ids.
 type HandledEvents = Rc<RefCell<HashSet<InputEventId>>>;
 
-struct EmbedderDelegate {
-    frame_ready: Arc<AtomicBool>,
-    load_complete: Arc<AtomicBool>,
-    head_parsed: Arc<AtomicBool>,
-    handled: HandledEvents,
-}
-
-impl WebViewDelegate for EmbedderDelegate {
+impl WebViewDelegate for TabFlags {
     fn notify_new_frame_ready(&self, webview: WebView) {
-        self.frame_ready.store(true, Ordering::Relaxed);
-        webview.paint();
+        if !self.hidden.get() {
+            webview.paint();
+            self.frame_ready.store(webview.has_document_frame(), Ordering::Relaxed);
+        }
     }
 
-    fn notify_load_status_changed(&self, _webview: WebView, status: LoadStatus) {
+    fn notify_media_session_event(&self, webview: WebView, event: embedder_traits::MediaSessionEvent) {
+        if let embedder_traits::MediaSessionEvent::PlaybackStateChange(state) = event {
+            self.playing.set(matches!(state, embedder_traits::MediaSessionPlaybackState::Playing));
+            if self.hidden.get() {
+                self.update_throttle(&webview);
+            }
+        }
+    }
+
+    fn notify_load_status_changed(&self, webview: WebView, status: LoadStatus) {
+        if status == LoadStatus::Started {
+            self.load_complete.store(false, Ordering::Relaxed);
+            self.head_parsed.store(false, Ordering::Relaxed);
+            self.playing.set(false);
+        }
         if status == LoadStatus::HeadParsed {
+            // A surface initialization or the previous document can signal first.
+            self.frame_ready.store(false, Ordering::Relaxed);
             self.head_parsed.store(true, Ordering::Relaxed);
         }
         if status == LoadStatus::Complete {
             self.load_complete.store(true, Ordering::Relaxed);
+        }
+        if self.hidden.get() {
+            self.update_throttle(&webview);
         }
     }
 
@@ -136,7 +145,7 @@ fn load_timeout_secs() -> u64 {
         .unwrap_or(if cfg!(test) { 15 } else { 60 })
 }
 
-struct EventLoopWakerImpl(Arc<AtomicBool>);
+struct EventLoopWakerImpl(Arc<dyn Fn() + Send + Sync>);
 
 impl EventLoopWaker for EventLoopWakerImpl {
     fn clone_box(&self) -> Box<dyn EventLoopWaker> {
@@ -144,7 +153,7 @@ impl EventLoopWaker for EventLoopWakerImpl {
     }
 
     fn wake(&self) {
-        self.0.store(true, Ordering::Relaxed);
+        (self.0)();
     }
 }
 
@@ -283,13 +292,10 @@ impl RenderingContext for NativeSurfaceRenderingContext {
             log::warn!("GL error code 0x{gl_error:x} set after read_pixels");
         }
         let source_rectangle = source_rectangle.to_usize();
-        let orig_pixels = pixels.clone();
         let stride = source_rectangle.width() * 4;
-        for y in 0..source_rectangle.height() {
-            let dst_start = y * stride;
-            let src_start = (source_rectangle.height() - y - 1) * stride;
-            let src_slice = &orig_pixels[src_start..src_start + stride];
-            pixels[dst_start..dst_start + stride].copy_from_slice(src_slice);
+        let (top, bottom) = pixels.split_at_mut(source_rectangle.height() / 2 * stride);
+        for (a, b) in top.chunks_exact_mut(stride).zip(bottom.rchunks_exact_mut(stride)) {
+            a.swap_with_slice(b);
         }
         image::RgbaImage::from_raw(
             source_rectangle.width() as u32,
@@ -348,11 +354,10 @@ pub struct ServoRenderer {
     /// When the navigation being polled started, and when its load finished.
     navigation_started: Option<Instant>,
     loaded_at: Option<Instant>,
-    /// Whether the embedder's polyfills were installed for the current page.
-    polyfills_installed: bool,
+    presented_during_load: bool,
     /// Tabs after the first, in the order they were opened.
     extra_tabs: Vec<ExtraTab>,
-    delegate: Rc<EmbedderDelegate>,
+    delegate: Rc<TabFlags>,
     width: u32,
     height: u32,
     frame_ready: Arc<AtomicBool>,
@@ -364,6 +369,14 @@ pub struct ServoRenderer {
 
 impl ServoRenderer {
     pub fn new(width: u32, height: u32) -> Result<Self, String> {
+        Self::with_waker(width, height, || {})
+    }
+
+    pub(super) fn with_waker(
+        width: u32,
+        height: u32,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Result<Self, String> {
         ensure_soliloquy_v8_selected();
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
@@ -394,7 +407,6 @@ impl ServoRenderer {
             .make_current()
             .map_err(|e| format!("make_current: {e:?}"))?;
 
-        let woken = Arc::new(AtomicBool::new(false));
         let mut preferences = servo::Preferences::default();
         preferences.network_http_proxy_uri.clear();
         preferences.network_https_proxy_uri.clear();
@@ -402,19 +414,14 @@ impl ServoRenderer {
 
         let servo = ServoBuilder::default()
             .preferences(preferences)
-            .event_loop_waker(Box::new(EventLoopWakerImpl(woken)))
+            .event_loop_waker(Box::new(EventLoopWakerImpl(Arc::new(wake))))
             .build();
 
-        let frame_ready = Arc::new(AtomicBool::new(false));
-        let load_complete = Arc::new(AtomicBool::new(false));
-        let head_parsed = Arc::new(AtomicBool::new(false));
         let handled: HandledEvents = Default::default();
-        let delegate = Rc::new(EmbedderDelegate {
-            frame_ready: frame_ready.clone(),
-            load_complete: load_complete.clone(),
-            head_parsed: head_parsed.clone(),
-            handled: handled.clone(),
-        });
+        let delegate = Rc::new(TabFlags::new(handled.clone()));
+        let frame_ready = delegate.frame_ready.clone();
+        let load_complete = delegate.load_complete.clone();
+        let head_parsed = delegate.head_parsed.clone();
 
         let renderer = ServoRenderer {
             servo,
@@ -425,7 +432,7 @@ impl ServoRenderer {
             last_load_failed: false,
             navigation_started: None,
             loaded_at: None,
-            polyfills_installed: false,
+            presented_during_load: false,
             extra_tabs: Vec::new(),
             delegate,
             width,
@@ -463,7 +470,8 @@ impl ServoRenderer {
         self.load_complete.store(false, Ordering::Relaxed);
         self.head_parsed.store(false, Ordering::Relaxed);
         self.frame_ready.store(false, Ordering::Relaxed);
-        self.polyfills_installed = false;
+        self.loaded_at = None;
+        self.presented_during_load = false;
         self.last_load_failed = false;
         if let Some(webview) = &self.webview {
             webview.load(parsed);
@@ -501,7 +509,7 @@ impl ServoRenderer {
     pub fn poll_navigation(&mut self) -> Option<Result<(), String>> {
         let started = self.navigation_started?;
         self.tick();
-        if !self.polyfills_installed {
+        if self.loaded_at.is_none() {
             if !self.load_complete.load(Ordering::Relaxed) {
                 let load_timeout_secs = load_timeout_secs();
                 if started.elapsed() < Duration::from_secs(load_timeout_secs) {
@@ -517,12 +525,11 @@ impl ServoRenderer {
                 self.navigation_started = None;
                 return Some(Err("the renderer has no web view".to_string()));
             };
-            self.install_polyfills(&webview);
             webview.paint();
-            self.polyfills_installed = true;
+            self.frame_ready.store(webview.has_document_frame(), Ordering::Relaxed);
             self.loaded_at = Some(Instant::now());
         }
-        if self.frame_ready.load(Ordering::Relaxed) {
+        if self.presented_during_load || self.frame_ready.load(Ordering::Relaxed) {
             self.navigation_started = None;
             return Some(Ok(()));
         }
@@ -552,7 +559,6 @@ impl ServoRenderer {
             Duration::from_secs(load_timeout_secs),
         )
         .map_err(|_| format!("load did not finish within {load_timeout_secs} seconds"))?;
-        self.install_polyfills(webview);
         webview.paint();
         let frame_timeout_secs = if cfg!(test) { 10 } else { 45 };
         self.pump_until(
@@ -572,20 +578,23 @@ impl ServoRenderer {
     /// the engine's cookies and storage.
     pub fn open_tab(&mut self, url: &str) -> Result<usize, String> {
         let parsed = Url::parse(url).map_err(|e| format!("invalid URL: {e}"))?;
-        let flags = TabFlags::new(self.handled.clone());
+        let flags = Rc::new(TabFlags::new(self.handled.clone()));
         let webview = WebViewBuilder::new(&self.servo, self.rendering_context.clone())
-            .delegate(flags.delegate())
+            .delegate(flags.clone())
             .url(parsed)
             .build();
         webview.show();
-        let loaded = self.wait_for_load_and_frame(&webview, &flags);
+        self.wait_for_load_and_frame(&webview, &flags)?;
+        flags.hidden.set(true);
+        webview.hide();
+        flags.update_throttle(&webview);
         let number = self.tab_count();
         self.extra_tabs.push(ExtraTab {
             webview,
             flags,
             last_load_failed: false,
         });
-        loaded.map(|()| number)
+        Ok(number)
     }
 
     /// Loads `url` in the tab with the number `tab`, and waits as `navigate`
@@ -602,9 +611,14 @@ impl ServoRenderer {
         let flags = extra.flags.clone();
         extra.last_load_failed = false;
         let webview = extra.webview.clone();
+        flags.hidden.set(false);
+        webview.set_throttled(false);
         webview.load(parsed);
         webview.show();
         let loaded = self.wait_for_load_and_frame(&webview, &flags);
+        flags.hidden.set(true);
+        webview.hide();
+        flags.update_throttle(&webview);
         if loaded
             .as_ref()
             .err()
@@ -664,13 +678,24 @@ impl ServoRenderer {
     }
 
     pub fn tick(&self) {
-        for _ in 0..8 {
-            self.servo.spin_event_loop();
-        }
+        self.servo.spin_event_loop();
     }
 
     pub fn has_pending_frame(&self) -> bool {
         self.frame_ready.load(Ordering::Relaxed)
+    }
+
+    pub(super) fn animating(&self) -> bool {
+        self.webview.as_ref().is_some_and(WebView::animating)
+    }
+
+    pub(super) fn document_ready(&self) -> bool {
+        !self.last_load_failed
+            && (self.navigation_started.is_none() || self.head_parsed.load(Ordering::Relaxed))
+    }
+
+    pub(super) fn can_present(&self) -> bool {
+        self.document_ready() && self.has_pending_frame()
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
@@ -685,14 +710,17 @@ impl ServoRenderer {
 
     /// Forward wheel/trackpad scroll into Servo (device pixels; positive `delta_y` scrolls down).
     pub fn scroll_by(&mut self, delta_x: f32, delta_y: f32) {
-        let vector = WebViewVector::Device(DeviceVector2D::new(delta_x, delta_y));
-        let center = DevicePoint::new(
+        self.scroll_at(
             (self.width as f32 * 0.5).round(),
             (self.height as f32 * 0.5).round(),
+            delta_x, delta_y,
         );
+    }
+
+    pub fn scroll_at(&mut self, x: f32, y: f32, delta_x: f32, delta_y: f32) {
+        let vector = WebViewVector::Device(DeviceVector2D::new(delta_x, delta_y));
         if let Some(webview) = &self.webview {
-            webview.notify_scroll_event(Scroll::Delta(vector), WebViewPoint::Device(center));
-            self.frame_ready.store(true, Ordering::Relaxed);
+            webview.notify_scroll_event(Scroll::Delta(vector), WebViewPoint::Device(DevicePoint::new(x, y)));
             self.tick();
         }
     }
@@ -844,28 +872,12 @@ impl ServoRenderer {
 
     /// Evaluates `script` in the page and returns what it answered, as text.
     pub fn evaluate_script_sync(&mut self, script: &str) -> Result<String, String> {
-        if let Some(reason) = self.page_unavailable() {
-            return Err(reason);
-        }
-        self.evaluate_raw(script)
-    }
-
-    /// Evaluates `script` in the page behind a wrapper that names the page's
-    /// objects once, as the older paths that read them expect.
-    pub fn evaluate_in_page_scope(&mut self, script: &str) -> Result<String, String> {
-        // ponytail: keep legacy wrapper for constellation/mozjs fall-through paths.
-        let wrapped = format!(
-            "(function(){{var w=globalThis,d=w.document,l=w.location,n=w.navigator,f=w.fetch;return eval({});}}).call(globalThis)",
-            serde_json::to_string(script).unwrap_or_else(|_| format!("{:?}", script))
-        );
-        match self.evaluate_raw(&wrapped) {
-            Ok(v) if v != "undefined" => Ok(v),
-            Ok(_) | Err(_) => self.evaluate_raw(script),
-        }
-    }
-
-    fn evaluate_raw(&mut self, script: &str) -> Result<String, String> {
         self.evaluate_in(script, false)
+    }
+
+    /// Run once in the actual page realm, including when the result is undefined.
+    pub fn evaluate_in_page_scope(&mut self, script: &str) -> Result<String, String> {
+        self.evaluate_script_sync(script)
     }
 
     /// Evaluates `script` in the world of the host of the page and returns
@@ -878,6 +890,9 @@ impl ServoRenderer {
     fn evaluate_in(&mut self, script: &str, host_world: bool) -> Result<String, String> {
         use std::sync::mpsc;
 
+        if let Some(reason) = self.page_unavailable() {
+            return Err(reason);
+        }
         let (tx, rx) = mpsc::channel();
         let Some(webview) = &self.webview else {
             return Err("JavaScript evaluation requested before navigation".to_string());
@@ -963,43 +978,30 @@ impl ServoRenderer {
         if !self.frame_ready.load(Ordering::Relaxed) {
             webview.paint();
         }
+        self.read_pixels(generation)
+    }
+
+    fn read_pixels(&mut self, generation: u64) -> Option<RenderFrame> {
         let rect = DeviceIntRect::from_origin_and_size(
             DeviceIntPoint::zero(),
             DeviceIntSize::new(self.width as i32, self.height as i32),
         );
-        self.frame_ready.store(false, Ordering::Relaxed);
-        self.last_capture = Instant::now();
         let image = self.rendering_context.read_to_image(rect)?;
 
-        let mut frame = RenderFrame::new(self.width, self.height);
-        frame.id = generation;
-        let img_w = image.width();
-        let img_h = image.height();
-        let rgba = image.into_raw();
-        if img_w == self.width && img_h == self.height && rgba.len() == frame.pixels.len() {
-            frame.pixels = rgba;
-        } else {
-            let copy_len = frame.pixels.len().min(rgba.len());
-            frame.pixels[..copy_len].copy_from_slice(&rgba[..copy_len]);
+        if image.dimensions() != (self.width, self.height) {
+            return None;
         }
-        Some(frame)
-    }
-
-    fn install_polyfills(&mut self, webview: &WebView) {
-        let done = Arc::new(AtomicBool::new(false));
-        let done_cb = done.clone();
-        webview.evaluate_javascript(embedder_polyfills::SCRIPT, move |result| {
-            if let Err(err) = result {
-                eprintln!("[rv8] embedder polyfill injection failed: {err:?}");
-            }
-            done_cb.store(true, Ordering::Relaxed);
-        });
-        let polyfill_timeout_secs = if cfg!(test) { 3 } else { 8 };
-        let _ = self.pump_until(
-            || done.load(Ordering::Relaxed),
-            Duration::from_secs(polyfill_timeout_secs),
-        );
-        self.pump_for(Duration::from_millis(if cfg!(test) { 50 } else { 200 }));
+        self.frame_ready.store(false, Ordering::Relaxed);
+        self.last_capture = Instant::now();
+        self.presented_during_load = self.navigation_started.is_some();
+        Some(RenderFrame {
+            id: generation,
+            width: self.width,
+            height: self.height,
+            pixels: image.into_raw(),
+            scroll_x: 0.0,
+            scroll_y: 0.0,
+        })
     }
 
     fn pump_until(&self, done: impl Fn() -> bool, timeout: Duration) -> Result<(), String> {
@@ -1072,22 +1074,41 @@ mod tests {
     #[test]
     fn test_servo_host_navigate() {
         let exe = std::env::current_exe().expect("current exe");
-        if std::env::var_os("RV8_CHILD_TEST").is_some() {
-            let host = ServoHost::launch(800, 600).expect("launch servo host");
+        if let Ok(mode) = std::env::var("RV8_CHILD_TEST") {
+            let (tx, mut updates) = tokio::sync::mpsc::channel(1);
+            let host = if mode == "presenter" {
+                ServoHost::launch_presenter(800, 600, tx)
+            } else {
+                ServoHost::launch(800, 600)
+            }.expect("launch servo host");
             let result = host
                 .navigate("data:text/html,<html><head><title>RV8%20IPC</title></head><body><h1>Hello%20IPC</h1></body></html>")
                 .expect("navigate");
             assert_eq!(result.title, "RV8 IPC");
-            assert!(result.frame.is_some());
+            if mode == "presenter" {
+                assert!(result.frame.is_none());
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while updates.try_recv().is_err() {
+                    assert!(Instant::now() < deadline, "missing frame notification");
+                    thread::sleep(Duration::from_millis(10));
+                }
+                #[cfg(target_os = "macos")]
+                assert!(host.current_surface().unwrap().is_some());
+                let frame = host.capture_frame().unwrap().expect("software readback");
+                assert_eq!(frame.pixels.len(), 800 * 600 * 4);
+            } else {
+                assert!(result.frame.is_some());
+            }
             // The process exits here, before the harness prints its summary, so
             // report that the check above ran.
             println!("servo host navigate check passed");
             std::process::exit(0);
-        } else {
+        }
+        for mode in ["snapshot", "presenter"] {
             let output = std::process::Command::new(exe.clone())
                 .arg(harness_test_name("test_servo_host_navigate"))
                 .args(["--exact", "--nocapture"])
-                .env("RV8_CHILD_TEST", "1")
+                .env("RV8_CHILD_TEST", mode)
                 .output()
                 .expect("spawn child test");
             let stdout = String::from_utf8_lossy(&output.stdout);
@@ -1098,7 +1119,6 @@ mod tests {
                 output.status,
                 String::from_utf8_lossy(&output.stderr)
             );
-            return;
         }
     }
 
@@ -2237,7 +2257,14 @@ mod tests {
                 .expect("page-scope title"),
             "RV8 Link"
         );
-        // ── extended: V8 realm + polyfill coverage ──
+        renderer.evaluate_in_page_scope("globalThis.runs=(globalThis.runs||0)+1;void 0").unwrap();
+        assert_eq!(renderer.evaluate_script_sync("runs").unwrap(), "1");
+        assert_eq!(
+            renderer.evaluate_in_page_scope(
+                "var n=0; addEventListener('x', function(){ n=1; }); dispatchEvent(new Event('x')); String(n)"
+            ).expect("native EventTarget"),
+            "1"
+        );
         assert_eq!(
             renderer
                 .evaluate_script_sync("typeof Promise")
@@ -2476,6 +2503,7 @@ pub struct ServoHostResult {
 }
 
 enum ServoCmd {
+    Wake,
     Navigate {
         url: String,
         tx: mpsc::Sender<Result<ServoHostResult, String>>,
@@ -2493,6 +2521,7 @@ enum ServoCmd {
         y: f32,
     },
     Scroll {
+        position: Option<(f32, f32)>,
         delta_x: f32,
         delta_y: f32,
     },
@@ -2513,34 +2542,83 @@ enum ServoCmd {
 /// Clone to upgrade to multiple command producers.
 #[derive(Clone)]
 pub struct ServoHost {
-    tx: mpsc::Sender<ServoCmd>,
+    tx: Arc<mpsc::Sender<ServoCmd>>,
 }
 
 impl ServoHost {
     /// Launch a Servo renderer thread and return a handle.
     pub fn launch(width: u32, height: u32) -> Result<Self, String> {
+        Self::start(width, height, None)
+    }
+
+    /// Present through current_surface or capture_frame when notified. A slow
+    /// presenter only needs one notification for the latest painted frame.
+    pub fn launch_presenter(
+        width: u32,
+        height: u32,
+        updates: tokio::sync::mpsc::Sender<()>,
+    ) -> Result<Self, String> {
+        Self::start(width, height, Some(updates))
+    }
+
+    fn start(width: u32, height: u32, updates: Option<tokio::sync::mpsc::Sender<()>>) -> Result<Self, String> {
         let (tx, rx) = mpsc::channel::<ServoCmd>();
-        let handle = Self { tx };
-        let rx_handle = rx;
+        let handle = Self { tx: Arc::new(tx) };
+        let wake = Arc::downgrade(&handle.tx);
         // ponytail: spawn a dedicated thread; Servo's Rc types live here.
         thread::Builder::new()
             .name("servo-renderer".into())
             .spawn(move || {
-                let mut renderer = match ServoRenderer::new(width, height) {
+                let queued = Arc::new(AtomicBool::new(false));
+                let pending = queued.clone();
+                let mut renderer = match ServoRenderer::with_waker(width, height, move || {
+                    if !pending.swap(true, Ordering::AcqRel) {
+                        if let Some(tx) = wake.upgrade() {
+                            let _ = tx.send(ServoCmd::Wake);
+                        }
+                    }
+                }) {
                     Ok(r) => r,
                     Err(e) => {
                         log::error!("ServoHost: init failed: {e}");
                         return;
                     }
                 };
-                while let Ok(cmd) = rx_handle.recv() {
+                let mut next_frame = Instant::now();
+                loop {
+                    let interval = Duration::from_millis(16);
+                    let mut wait = renderer.animating().then_some(interval);
+                    if let Some(updates) = updates.as_ref().filter(|_| renderer.can_present()) {
+                        if Instant::now() >= next_frame {
+                            let _ = updates.try_send(());
+                            renderer.frame_ready.store(false, Ordering::Relaxed);
+                            next_frame = Instant::now() + interval;
+                        } else {
+                            wait = Some(next_frame.saturating_duration_since(Instant::now()));
+                        }
+                    }
+                    let cmd = if let Some(wait) = wait {
+                        match rx.recv_timeout(wait) {
+                            Ok(cmd) => cmd,
+                            Err(mpsc::RecvTimeoutError::Timeout) => { renderer.tick(); continue; }
+                            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                        }
+                    } else if let Ok(cmd) = rx.recv() {
+                        cmd
+                    } else {
+                        break;
+                    };
                     match cmd {
+                        ServoCmd::Wake => {
+                            queued.store(false, Ordering::Release);
+                            renderer.tick();
+                        }
                         ServoCmd::Shutdown => break,
                         ServoCmd::Navigate { url, tx } => {
                             let result = (|| -> Result<ServoHostResult, String> {
                                 renderer.navigate(&url)?;
                                 let title = renderer.title();
-                                let frame = renderer.capture_frame(1);
+                                let frame = if updates.is_none() { renderer.capture_frame(1) } else { None };
                                 Ok(ServoHostResult { title, frame })
                             })();
                             let _ = tx.send(result);
@@ -2554,14 +2632,20 @@ impl ServoHost {
                         ServoCmd::MouseClick { x, y } => {
                             renderer.handle_mouse_click_at(x, y);
                         }
-                        ServoCmd::Scroll { delta_x, delta_y } => {
-                            renderer.scroll_by(delta_x, delta_y);
-                        }
+                        ServoCmd::Scroll { position, delta_x, delta_y } => match position {
+                            Some((x, y)) => renderer.scroll_at(x, y, delta_x, delta_y),
+                            None => renderer.scroll_by(delta_x, delta_y),
+                        },
                         ServoCmd::KeyEvent { event } => {
                             renderer.handle_key_event(event);
                         }
                         ServoCmd::CaptureFrame { tx } => {
-                            let _ = tx.send(renderer.capture_frame(0));
+                            let frame = if updates.is_some() {
+                                renderer.read_pixels(0)
+                            } else {
+                                renderer.capture_frame(0)
+                            };
+                            let _ = tx.send(frame);
                         }
                         #[cfg(target_os = "macos")]
                         ServoCmd::CurrentSurface { tx } => {
@@ -2608,7 +2692,11 @@ impl ServoHost {
     }
 
     pub fn scroll_by(&self, delta_x: f32, delta_y: f32) {
-        let _ = self.tx.send(ServoCmd::Scroll { delta_x, delta_y });
+        let _ = self.tx.send(ServoCmd::Scroll { position: None, delta_x, delta_y });
+    }
+
+    pub fn scroll_at(&self, x: f32, y: f32, delta_x: f32, delta_y: f32) {
+        let _ = self.tx.send(ServoCmd::Scroll { position: Some((x, y)), delta_x, delta_y });
     }
 
     pub fn handle_key_event(&self, event: keyboard_types::KeyboardEvent) {

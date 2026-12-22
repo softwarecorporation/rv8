@@ -45,7 +45,7 @@ What works today, checked on macOS:
 The eight completion gates for Rover's use of RV8, with which ones pass and what each still needs, are in [docs/rover-gates.md](docs/rover-gates.md).
 
 - Servo parses, lays out and paints static pages through the `servo-render` feature. `viewportd` returns frames and page metadata for local and remote pages.
-- V8 runs page scripts. `cargo test --features servo-render servo_v8_linking_smoke` passes.
+- V8 compiles classic scripts once in the page realm. Generated DOM bindings still use the fork's JSAPI calling convention. ES module loading is incomplete. Run `cargo test --features servo-render servo_v8_linking_smoke` to check page execution and native event dispatch.
 - A page script can create an element and attach it to the document, and the element appears in the rendered frame. `page_script_created_element_renders` checks it.
 - The host can read live state from a page. An element's size and text come from the page's own script context and follow its current layout. `embedder_reads_live_dom` checks that a size read from the host matches the frame before and after the host changes the page's style.
 - `navigate` returns an error when a page load never finishes, and the first frame follows the load without a fixed wait. A page can be loaded after a failed navigation. `navigation_reports_failure_and_frames_arrive_quickly` checks all three.
@@ -90,13 +90,15 @@ RV8_VIEWPORT_WIDTH=1280 RV8_VIEWPORT_HEIGHT=800 ./target/debug/viewportd
 | End as a crashed page does | `CRASH` (exit code 1) |
 | Quit | `QUIT` |
 
-**Stdout:** `RV8M` metadata frames (title/url), then `RV8F` frames. A frame has a 24-byte header, `RV8F`, a `u64` generation, `u32` width, `u32` height and `u32` byte length, all little-endian, followed by the pixels. Pixel bytes are in BGRA order on macOS: a page colour of `#0b5fff` comes back as `(255, 95, 11, 255)`. A failure, such as a load that did not finish within its limit, is `RV8E`, a `u32` byte length and UTF-8 text. A load has 60 seconds to finish unless `RV8_LOAD_TIMEOUT_SECS` says otherwise. A page read, which answers `READ`, is `RV8J`, a `u32` byte length and UTF-8 JSON: the title, the viewport and a list of the controls and headings drawn in it, each with a `role`, a `name`, a `tag`, a rectangle `x`, `y`, `width` and `height` in CSS pixels, and a `path` from the body to the element. The first frame follows the load: about 1.1 seconds after `NAV` for a local page. Keep reading stdout, because the daemon blocks when its output is not drained. See `src/bin/viewportd.rs` and `servo_embed/viewport.rs`.
+**Stdout:** `RV8M` metadata (title/url) and `RV8F` frames arrive independently. A frame has a 24-byte header, `RV8F`, a `u64` generation, `u32` width, `u32` height and `u32` byte length, all little-endian, followed by the pixels. Pixel bytes are in BGRA order on macOS: a page colour of `#0b5fff` comes back as `(255, 95, 11, 255)`. A failure, such as a load that did not finish within its limit, is `RV8E`, a `u32` byte length and UTF-8 text. A load has 60 seconds to finish unless `RV8_LOAD_TIMEOUT_SECS` says otherwise. A page read, which answers `READ`, is `RV8J`, a `u32` byte length and UTF-8 JSON: the title, the viewport and a list of the controls and headings drawn in it, each with a `role`, a `name`, a `tag`, a rectangle `x`, `y`, `width` and `height` in CSS pixels, and a `path` from the body to the element.
+
+The daemon can publish the first document frame while images are still loading. Static pages do not send periodic frames. Keep reading stdout, because the daemon blocks when its output is not drained. See `src/bin/viewportd.rs` and `servo_embed/viewport.rs`.
 
 Product-side clients should stay thin (`roverite`); engine behavior, extensions, and polyfills belong here in `rv8`.
 
 ## Quick Start
 
-The Servo submodule and the crepuscularity checkout must be present. On a developer machine, point the `SOLILOQUY_*` data directories at a writable folder first. Both are described in [AGENTS.md](AGENTS.md).
+Initialize the Servo submodule with `git submodule update --init --recursive`. On a developer machine, point the `SOLILOQUY_*` data directories at writable folders as described in [AGENTS.md](AGENTS.md).
 
 ```bash
 # Build

@@ -1,7 +1,8 @@
 //! Host viewport: dedicated OS thread running Servo (no Tokio on the GL thread).
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -25,6 +26,7 @@ pub struct ViewportSnapshot {
 }
 
 enum ViewportCmd {
+    Wake,
     Navigate(String),
     Resize { width: u32, height: u32 },
     Scroll { delta_x: f32, delta_y: f32 },
@@ -36,7 +38,7 @@ enum ViewportCmd {
 
 pub struct ServoViewport {
     snap: Arc<Mutex<ViewportSnapshot>>,
-    tx: Sender<ViewportCmd>,
+    tx: Arc<Sender<ViewportCmd>>,
     /// What went wrong in the viewport thread, such as a load that did not
     /// finish, in the order it happened.
     events: Mutex<Receiver<String>>,
@@ -44,17 +46,28 @@ pub struct ServoViewport {
 
 impl ServoViewport {
     pub fn open(width: u32, height: u32) -> Result<Self, String> {
+        Self::open_with_updates(width, height, || {})
+    }
+
+    /// The callback runs on the render thread and must not block on the reader.
+    pub fn open_with_updates(
+        width: u32,
+        height: u32,
+        updated: impl Fn() + Send + 'static,
+    ) -> Result<Self, String> {
         let snap = Arc::new(Mutex::new(ViewportSnapshot {
             width,
             height,
             ..Default::default()
         }));
         let (tx, rx) = mpsc::channel();
+        let tx = Arc::new(tx);
+        let wake = Arc::downgrade(&tx);
         let snap_bg = snap.clone();
         let (event_tx, event_rx) = mpsc::channel();
         thread::Builder::new()
             .name("rv8-servo-viewport".into())
-            .spawn(move || viewport_thread(snap_bg, rx, event_tx, width, height))
+            .spawn(move || viewport_thread(snap_bg, rx, event_tx, width, height, wake, updated))
             .map_err(|e| format!("spawn viewport thread: {e}"))?;
         Ok(ServoViewport {
             snap,
@@ -65,7 +78,7 @@ impl ServoViewport {
 
     /// Takes the failures the viewport thread reported since the last call.
     pub fn take_events(&self) -> Vec<String> {
-        let mut events = self.events.lock().expect("viewport events");
+        let events = self.events.lock().expect("viewport events");
         let mut taken = Vec::new();
         while let Ok(event) = events.try_recv() {
             taken.push(event);
@@ -75,6 +88,16 @@ impl ServoViewport {
 
     pub fn snapshot(&self) -> ViewportSnapshot {
         self.snap.lock().expect("viewport snap").clone()
+    }
+
+    /// Single-consumer delivery: move the newest frame, retaining the metadata.
+    pub fn take_update(&self) -> ViewportSnapshot {
+        let mut snapshot = self.snap.lock().expect("viewport snap");
+        let pixels = snapshot.pixels.take();
+        ViewportSnapshot {
+            pixels,
+            ..snapshot.clone()
+        }
     }
 
     pub fn navigate(&self, url: impl Into<String>) {
@@ -120,38 +143,65 @@ fn viewport_thread(
     snap: Arc<Mutex<ViewportSnapshot>>,
     rx: Receiver<ViewportCmd>,
     errors: Sender<String>,
-    mut width: u32,
-    mut height: u32,
+    width: u32,
+    height: u32,
+    wake: Weak<Sender<ViewportCmd>>,
+    updated: impl Fn(),
 ) {
-    let mut renderer = match ServoRenderer::new(width, height) {
+    let queued = Arc::new(AtomicBool::new(false));
+    let pending_wake = queued.clone();
+    let mut renderer = match ServoRenderer::with_waker(width, height, move || {
+        if !pending_wake.swap(true, Ordering::AcqRel) {
+            if let Some(tx) = wake.upgrade() {
+                let _ = tx.send(ViewportCmd::Wake);
+            }
+        }
+    }) {
         Ok(r) => r,
         Err(e) => {
-            eprintln!("[rv8] Servo viewport init failed: {e}");
+            report(&errors, format!("Servo viewport init failed: {e}"));
+            updated();
             return;
         }
     };
 
     let mut generation: u64 = 0;
-    let mut last_frame_push = Instant::now();
-    let idle_tick = Duration::from_millis(32);
+    let mut next_frame = Instant::now();
+    let interval = Duration::from_millis(16);
 
     // The address of the navigation being waited for, if any.
     let mut pending: Option<String> = None;
 
     loop {
-        match rx.recv_timeout(idle_tick) {
-            Ok(ViewportCmd::Navigate(url)) => {
-                {
-                    let mut s = snap.lock().expect("snap");
-                    s.url = url.clone();
-                    s.loading = true;
+        let active = renderer.animating() || renderer.can_present() || pending.is_some();
+        let cmd = if active {
+            rx.recv_timeout(next_frame.saturating_duration_since(Instant::now()))
+        } else {
+            rx.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected)
+        };
+        let mut changed = true;
+        match cmd {
+            Ok(ViewportCmd::Wake) => {
+                queued.store(false, Ordering::Release);
+                changed = false;
+                if pending.is_none() {
+                    renderer.tick();
                 }
+            }
+            Ok(ViewportCmd::Navigate(url)) => {
                 // The load is polled between commands, so a load that never
                 // finishes does not stop this thread from answering them.
                 match renderer.start_navigation(&url) {
-                    Ok(()) => pending = Some(url),
+                    Ok(()) => {
+                        let mut s = snap.lock().expect("snap");
+                        s.url = url.clone();
+                        s.title.clear();
+                        s.pixels = None;
+                        s.loading = true;
+                        pending = Some(url);
+                    }
                     Err(error) => {
-                        report(&errors, &snap, format!("navigate {url}: {error}"));
+                        report(&errors, format!("navigate {url}: {error}"));
                     }
                 }
             }
@@ -159,33 +209,16 @@ fn viewport_thread(
                 width: w,
                 height: h,
             }) => {
-                width = w.max(1);
-                height = h.max(1);
-                renderer.resize(width, height);
-                generation = generation.saturating_add(1);
-                let mut s = snap.lock().expect("snap");
-                s.width = width;
-                s.height = height;
-                s.frame_generation = generation;
+                renderer.resize(w, h);
             }
             Ok(ViewportCmd::Scroll { delta_x, delta_y }) => {
                 renderer.scroll_by(delta_x, delta_y);
-                generation = generation.saturating_add(1);
-                let mut s = snap.lock().expect("snap");
-                s.frame_generation = generation;
-                if let Some(frame) = renderer.capture_frame(generation) {
-                    s.width = frame.width;
-                    s.height = frame.height;
-                    s.pixels = Some(frame.pixels);
-                    last_frame_push = Instant::now();
-                }
             }
             Ok(ViewportCmd::FindInPage { query, forward }) => {
                 let result = perform_find_in_page(&mut renderer, &query, forward);
                 let mut s = snap.lock().expect("snap");
                 s.find_matches = result.matches;
                 s.find_active = result.active;
-                s.frame_generation = generation;
             }
             Ok(ViewportCmd::FindStop) => {
                 let _ = renderer.evaluate_script_sync("window.getSelection().removeAllRanges();");
@@ -202,121 +235,93 @@ fn viewport_thread(
                             let Some(url) = pending.take() else {
                                 break;
                             };
-                            finish_navigation(
-                                &mut renderer,
-                                &errors,
-                                &snap,
-                                url,
-                                result,
-                                &mut generation,
-                                &mut last_frame_push,
-                            );
+                            finish_navigation(&mut renderer, &errors, &snap, url, result);
                         }
                         None => std::thread::sleep(Duration::from_millis(1)),
                     }
                 }
                 let result = renderer.read_page();
                 if let Err(error) = &result {
-                    report(&errors, &snap, format!("page read: {error}"));
+                    report(&errors, format!("page read: {error}"));
                 }
                 let _ = reply.send(result);
             }
             Ok(ViewportCmd::Click { x, y }) => {
                 renderer.handle_mouse_click_at(x, y);
-                generation = generation.saturating_add(1);
-                let mut s = snap.lock().expect("snap");
-                s.frame_generation = generation;
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                renderer.tick();
+                changed = false;
+                if pending.is_none() {
+                    renderer.tick();
+                }
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
 
         if let Some(result) = pending.as_ref().and_then(|_| renderer.poll_navigation()) {
             if let Some(url) = pending.take() {
-                finish_navigation(
-                    &mut renderer,
-                    &errors,
-                    &snap,
-                    url,
-                    result,
-                    &mut generation,
-                    &mut last_frame_push,
-                );
+                finish_navigation(&mut renderer, &errors, &snap, url, result);
+                changed = true;
             }
         }
 
-        {
+        if renderer.document_ready() {
             let title = renderer.title();
-            if !title.is_empty() {
-                let mut s = snap.lock().expect("snap");
-                if s.title != title {
-                    s.title = title;
-                }
+            let mut s = snap.lock().expect("snap");
+            if s.title != title {
+                s.title = title;
+                changed = true;
             }
         }
 
-        let should_capture =
-            renderer.has_pending_frame() || last_frame_push.elapsed() > Duration::from_millis(250);
-        if should_capture {
-            if let Some(frame) = renderer.capture_frame(generation) {
-                let mut s = snap.lock().expect("snap");
-                if s.frame_generation == generation || s.pixels.is_none() {
+        if Instant::now() >= next_frame {
+            next_frame = Instant::now() + interval;
+            if renderer.can_present() {
+                if let Some(frame) = renderer.capture_frame(generation + 1) {
+                    let mut s = snap.lock().expect("snap");
+                    generation = frame.id;
+                    s.frame_generation = generation;
                     s.width = frame.width;
                     s.height = frame.height;
                     s.pixels = Some(frame.pixels);
-                    last_frame_push = Instant::now();
+                    changed = true;
                 }
             }
+        }
+        if changed {
+            updated();
         }
     }
 }
 
 /// Ends the navigation to `url` that came out as `result`: reports a
-/// failure, or records the page and draws a frame of it.
-#[allow(clippy::too_many_arguments)]
+/// failure, or records the page. Frame delivery follows the same path as animation.
 fn finish_navigation(
     renderer: &mut ServoRenderer,
     errors: &Sender<String>,
     snap: &Arc<Mutex<ViewportSnapshot>>,
     url: String,
     result: Result<(), String>,
-    generation: &mut u64,
-    last_frame_push: &mut Instant,
 ) {
-    *generation = generation.saturating_add(1);
     match result {
         Ok(()) => {
-            {
-                let mut s = snap.lock().expect("snap");
-                s.title = renderer.title();
-                s.find_matches = 0;
-                s.find_active = 0;
-                if let Ok(fav) = extract_favicon(renderer) {
-                    s.favicon = Some(fav.0);
-                    s.favicon_mime = Some(fav.1);
-                }
-            }
-            if let Some(frame) = renderer.capture_frame(*generation) {
-                let mut s = snap.lock().expect("snap");
-                s.width = frame.width;
-                s.height = frame.height;
-                s.pixels = Some(frame.pixels);
-                *last_frame_push = Instant::now();
-            }
+            let favicon = extract_favicon(renderer).ok();
+            let mut s = snap.lock().expect("snap");
+            s.title = renderer.title();
+            s.find_matches = 0;
+            s.find_active = 0;
+            (s.favicon, s.favicon_mime) = favicon.unzip();
         }
         Err(error) => {
-            report(errors, snap, format!("navigate {url}: {error}"));
+            report(errors, format!("navigate {url}: {error}"));
         }
     }
     let mut s = snap.lock().expect("snap");
     s.loading = false;
-    s.frame_generation = *generation;
 }
 
 /// Reports a failure of the viewport thread to the host.
-fn report(errors: &Sender<String>, snap: &Arc<Mutex<ViewportSnapshot>>, text: String) {
+fn report(errors: &Sender<String>, text: String) {
     eprintln!("[rv8] {text}");
     let _ = errors.send(text);
 }
