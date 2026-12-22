@@ -1,6 +1,6 @@
 """macOS: python3 conformance/compare.py target/release/rv8-conformance-renderer
 
-Requires Python Playwright and its cached Chromium headless shell. Each sample
+Reference engines need Python Playwright. Use --baseline for RV8 alone. Each sample
 starts a fresh process, opens one 800x600 page, warms it up and measures one
 batch. Neither timer includes launch or navigation. The page timer measures
 synchronous DOM work, not paint; the round trip includes the automation API.
@@ -15,9 +15,6 @@ import subprocess
 import time
 from contextlib import contextmanager
 from statistics import median
-
-from playwright.sync_api import sync_playwright
-
 
 URL = 'data:text/html,<!doctype html><main></main>'
 ROWS = 5000
@@ -138,23 +135,48 @@ def indexed_reads(evaluate):
     return page_ms, elapsed
 
 
-def compare(binary, playwright, engines, indexed):
-    samples = {name: [] for name in ['RV8', *engines]}
-    workload = '1,500,000 NodeList reads' if indexed else f'{ROWS} rows'
-    print(f'{workload}, 500 warmup rows; {binary}')
-    for i in range(5):
+def string_reads(evaluate):
+    start = time.perf_counter()
+    result = evaluate('''(() => {
+        const rows = Array.from(document.querySelectorAll('main div'));
+        const expected = rows.map((_, i) => [String(i), 'row ' + i]);
+        let matches = 0;
+        const start = performance.now();
+        for (let k = 0; k < 100; ++k) {
+            for (let i = 0; i < rows.length; ++i) {
+                matches += rows[i].getAttribute('data-index') === expected[i][0];
+                matches += rows[i].textContent === expected[i][1];
+            }
+        }
+        return JSON.stringify([performance.now() - start, rows.length, matches]);
+    })()''')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, count, matches = json.loads(result)
+    if count != 500 or matches != 100000 or not page_ms > 0:
+        raise RuntimeError(f'invalid DOM string reads: {result}')
+    return page_ms, elapsed
+
+
+def compare(runners, workload, rounds):
+    samples = {name: [] for name in runners}
+    label, measure = {
+        'rows': (f'{ROWS} rows', lambda evaluate: batch(evaluate, ROWS)),
+        'indexed': ('1,500,000 NodeList reads', indexed_reads),
+        'strings': ('100,000 DOM string reads', string_reads),
+    }[workload]
+    print(f'{label}, 500 warmup rows')
+    for i in range(rounds):
         names = list(samples)
         offset = i % len(names)
         for name in names[offset:] + names[:offset]:
-            runner = rv8(binary) if name == 'RV8' else reference(getattr(playwright, name))
-            with runner as (pid, evaluate):
+            with runners[name]() as (pid, evaluate):
                 batch(evaluate, 500)
-                if not indexed:
+                if workload == 'rows':
                     evaluate("document.querySelector('main').textContent = ''")
                 time.sleep(0.5)
                 if pid is not None:
                     before, _ = tree_rss(pid)
-                page, trip = indexed_reads(evaluate) if indexed else batch(evaluate, ROWS)
+                page, trip = measure(evaluate)
                 time.sleep(0.5)
                 sample = (page, trip)
                 line = f'{name} {i+1}: page {page:.2f} ms, round trip {trip:.2f} ms'
@@ -177,9 +199,27 @@ def compare(binary, playwright, engines, indexed):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('binary')
-    parser.add_argument('--indexed', action='store_true', help='measure NodeList reads on the warmup DOM')
-    parser.add_argument('--engines', nargs='+', choices=['chromium', 'webkit', 'firefox'],
-                        default=['chromium'])
+    workloads = parser.add_mutually_exclusive_group()
+    workloads.add_argument('--indexed', dest='workload', action='store_const', const='indexed',
+                           help='measure NodeList reads on the warmup DOM')
+    workloads.add_argument('--strings', dest='workload', action='store_const', const='strings',
+                           help='measure repeated attribute and text reads on the warmup DOM')
+    parser.set_defaults(workload='rows')
+    targets = parser.add_mutually_exclusive_group()
+    targets.add_argument('--engines', nargs='+', choices=['chromium', 'webkit', 'firefox'],
+                         default=['chromium'])
+    targets.add_argument('--baseline', help='compare with another RV8 binary in ten alternating pairs')
     args = parser.parse_args()
-    with sync_playwright() as driver:
-        compare(args.binary, driver, args.engines, args.indexed)
+    print('RV8:', args.binary)
+    runners = {'RV8': lambda: rv8(args.binary)}
+    if args.baseline:
+        print('Baseline:', args.baseline)
+        runners['Baseline'] = lambda: rv8(args.baseline)
+        compare(runners, args.workload, 10)
+    else:
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as driver:
+            for name in args.engines:
+                runners[name] = lambda engine=getattr(driver, name): reference(engine)
+            compare(runners, args.workload, 5)

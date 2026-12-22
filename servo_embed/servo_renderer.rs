@@ -1588,8 +1588,15 @@ mod tests {
             ("document.getElementById('last').style.color", "red"),
             ("document.getElementById('two').style.color", "blue"),
             ("location.protocol", "data:"),
+            ("String(location) === location.href", "true"),
+            ("Object.prototype.toString.call(document.body)", "[object HTMLBodyElement]"),
             ("typeof window", "object"),
             ("window.btoa('ab')", "YWI="),
+            ("window.btoa('éÿ')", "6f8="),
+            (
+                "(() => { const r = new TextEncoder().encodeInto('ab', new Uint8Array(0)); return Object.hasOwn(r, 'read') && r.read === 0 && r.written === 0; })()",
+                "true",
+            ),
             (
                 "window.getComputedStyle(document.getElementById('one')).display",
                 "inline-block",
