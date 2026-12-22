@@ -1,4 +1,4 @@
-RV8 has passed 7 of 8 gates on this Mac. The eighth gate is not met: 23 of Rover’s 29 acceptance tests pass on RV8, and six fail.
+RV8 has passed 7 of 8 gates on this Mac. The eighth gate is not met: 27 of Rover’s 29 acceptance tests pass on RV8, and two fail.
 
 ## 1. Build and render with Servo: done
 
@@ -52,12 +52,24 @@ A load has 60 seconds to finish by default. The host can set `RV8_LOAD_TIMEOUT_S
 
 ## 8. Pass Rover’s WebKit acceptance suite: not passed
 
-Twenty-three of the 29 shared tests pass on RV8 today, and the other six fail. The page reading of the suite runs in the world of the host.
+Twenty-seven of the 29 shared tests pass on RV8 today, and the other two fail. The page reading of the suite runs in the world of the host.
 
 The suite runs on RV8 with `conformance/runner`, a crate of its own in the RV8 repository that drives `rv8-conformance-renderer`, a binary of RV8. `conformance/readme.md` says how to run it.
 
 Rover’s page-reading script runs on RV8 since page script can read an item of a collection by its number. Five defects kept pages from being read, and each has a check in the tests above or in the page: a DOM proxy did not answer page script, the members of `location` were lost, a method called with fewer arguments than it has optional parameters read past its arguments, the embedder answered some scripts away from the page, and the shim gave a new interface object its `name` and `length` with an assignment, which called a setter on a prototype of the page, so the first use of an interface such as the options of a select failed.
 
-The host has a script world of its own on a page now, which seven tests need, and a page that holds an iframe is read as itself. One test times out while it reads a page of 260 controls, and one reads a page before its late controls are listed. Two fail while a field or a choice is given text: the text arrives with line breaks, or a choice keeps its first option. Two stop at a dialog about cookies that the page shows, which RV8 does not report to the host.
+Five defects stopped tests that pass now.
+
+- The style threads of Servo read the slots of one DOM from several threads at once, and a slot that was borrowed failed on one load in eight. The style threads stopped and the load never finished. A slot is read in place now, and 40 loads in a row finished in about 0.65 seconds each.
+- A choice had no keyboard. A letter typed into a focused choice now chooses the first option after the chosen one whose label starts with the letters typed within a second, and an arrow key, Home or End chooses an enabled option beside the chosen one.
+- An event handler written in a page, such as the `onclick` of a button, was never compiled, and a page that removed a dialog about cookies with one stayed covered. The handler runs now, with the document, the form and the element in scope of its body.
+- A key or a click was answered before the page handled it. The page was read before the key arrived, a second key was sent for the same purpose, and the count of keys changed from one run to the next. The renderer now answers an input event only after Servo reports that the page handled it, and asks for a frame first, so a key takes about 10 milliseconds.
+- Page script that added a listener to the window reached a stand-in that kept the listeners in a list no event read. The listener is the real one now and the `load` and `click` events reach it.
+
+A page read of 260 controls took over 30 seconds and timed out. It takes about 2 seconds now: the shim keeps an index from each object of the engine to its handle, where each native call walked a list.
+
+Two tests still fail. `a_form_is_filled_in_with_real_keys_and_sent_after_the_user_approves` fills the form and sends it, and the page then sets the `hash` of its location. On RV8 that throws `Maximum call stack size exceeded`: setting a member of `location` leads back to the same setter until the stack is full. `a_field_is_emptied_before_it_is_given_new_text` counts the keys that empty a field. The count follows where a click leaves the caret, and the test expects the caret one character before the end of the text, as WebKit leaves it. On RV8 the click leaves it one character earlier, so it takes 29 keys where the test expects 28.
+
+Two tests load a page from a small server of the suite. Each failed once in six runs of the suite on a Mac that was running other builds, with `Error loading page`, and passed alone afterwards.
 
 The harness gives every tab a process of its own, so tabs share no state in the suite. RV8 itself keeps a sign-in across tabs of one renderer, as gate 6 shows.

@@ -51,10 +51,12 @@ A page script can create and attach an element today. Most scripts on real pages
 
 ## Rover's acceptance tests (`conformance/`)
 
-- [x] Run Rover's browser-automation tests on RV8. `conformance/runner` drives `rv8-conformance-renderer`, a binary of RV8, and prints one line per test. Twenty-three of the 29 tests pass today, and the page reading runs in the world of the host.
+- [x] Run Rover's browser-automation tests on RV8. `conformance/runner` drives `rv8-conformance-renderer`, a binary of RV8, and prints one line per test. Twenty-seven of the 29 tests pass today, and the page reading runs in the world of the host.
 - [x] Let page script read an item of a collection by its number, as in `nodes[0]` from `querySelectorAll`. Rover's page-reading script walks a page this way and now finishes.
 - [ ] Share state between tabs of the suite's engine. The harness gives each tab its own process, while tabs of one `ServoRenderer` share cookies. Moving the harness to one process per engine is the next step once the page read works.
-- [ ] Trace the six tests that still fail. One times out while it reads a page of 260 controls. One reads a page before timers list its late controls. Two fail while a field or a choice is given text: the text arrives with line breaks, or a choice keeps its first option. Two stop at a dialog about cookies, which RV8 does not report to the host.
+- [x] Trace the tests that failed. Each of four defects is fixed in the fork of Servo: a slot of the DOM that the style threads read from several threads at once failed on one load in eight, a choice had no keyboard, an event handler written in a page was never compiled, and a page read of 260 controls timed out. The renderer also answers a key or a click only after the page has handled it, where it answered before and the page was read before the key arrived.
+- [ ] Let page script set a member of `location`. `location.hash = 'sent'` throws `Maximum call stack size exceeded`, and the form test stops there.
+- [ ] Make the count of keys in `a_field_is_emptied_before_it_is_given_new_text` match, or have the test accept where another engine leaves the caret. A click in RV8 leaves the caret one character before the place WebKit leaves it, so the field takes 29 keys where the test expects 28.
 
 ## Host protocol (`viewportd`)
 
