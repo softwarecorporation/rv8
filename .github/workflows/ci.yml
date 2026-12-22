@@ -46,7 +46,9 @@ jobs:
           LIBGL_ALWAYS_SOFTWARE: "1"
           EGL_PLATFORM: "surfaceless"
           GALLIUM_DRIVER: "llvmpipe"
-        run: cargo test --features servo-render servo_v8_linking_smoke
+        run: |
+          cargo test --features servo-render servo_v8_linking_smoke
+          python3 conformance/wpt.py --renderer target/debug/rv8-conformance-renderer
       - name: Release build (default)
         run: cargo build --release
       - name: Release build (servo-render)

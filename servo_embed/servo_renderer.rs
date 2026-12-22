@@ -2221,9 +2221,15 @@ mod tests {
         let mut renderer = ServoRenderer::new(800, 600).expect("servo renderer");
         renderer
             .navigate(
-                "data:text/html,<html><head><title>RV8%20Link</title></head><body><h1>Hello%20RV8</h1><p>Visible%20content</p></body></html>",
+                "data:text/html,<html><head><title>RV8%20Link</title><script type=module>window.moduleResult=await Promise.resolve(42)</script></head><body><h1>Hello%20RV8</h1><p>Visible%20content</p></body></html>",
             )
             .expect("navigate data page");
+        assert_eq!(
+            renderer
+                .evaluate_script_sync("window === globalThis && moduleResult")
+                .expect("module writes a page global"),
+            "42"
+        );
         let frame = renderer.capture_frame(1).expect("frame");
         assert_eq!(frame.width, 800);
         assert_eq!(frame.height, 600);
@@ -2286,6 +2292,20 @@ mod tests {
                 "var n=0; addEventListener('x', function(){ n=1; }); dispatchEvent(new Event('x')); String(n)"
             ).expect("native EventTarget"),
             "1"
+        );
+        assert_eq!(
+            renderer.evaluate_in_page_scope(r#"(() => {
+                let reads = 0;
+                const options = Object.create({get bubbles() { ++reads; return true; }});
+                const event = new Event('test', options);
+                const sentinel = new Error('getter');
+                try { new Event('test', {get cancelable() { throw sentinel; }}); }
+                catch (error) {
+                    return event.bubbles && !event.cancelable && reads === 1 && error === sentinel;
+                }
+                return false;
+            })()"#).expect("WebIDL dictionary getters"),
+            "true"
         );
         assert_eq!(
             renderer

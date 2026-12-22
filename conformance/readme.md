@@ -52,3 +52,45 @@ and a field whose click moves the focus.
 A choice takes a letter typed into it, a handler written in a page runs,
 page script can set a member of `location`, and a key or a click is
 answered after the page has handled it.
+
+## Run static Web Platform Tests
+
+`conformance/wpt.py` needs Python 3.9 or newer, the Servo submodule and an
+existing `target/release/rv8-conformance-renderer` (override with `--renderer`). It does
+not need Rover. Run the DOM, HTML and static module smoke pages or name individual
+files relative to `third_party/servo/tests/wpt/tests/`:
+
+```bash
+cargo build --locked --release --features servo-render --bin rv8-conformance-renderer
+python3 conformance/wpt.py
+python3 conformance/wpt.py --dom-nodes
+python3 conformance/wpt.py --timeout 30 dom/nodes/Document-getElementById.html
+```
+
+The runner serves the vendored files on `127.0.0.1` and starts a fresh
+renderer per page. It supplies the vendor hook `/resources/testharnessreport.js`
+to collect the completion callback from the original `testharness.js`.
+It does not rewrite tests or supply missing browser APIs. Choose trusted,
+self-contained HTTP pages that load both scripts. This static server does
+not implement WPT substitutions, custom headers, HTTPS, multiple origins,
+server scripts or testdriver. It does not sandbox requests made by page code.
+
+`PASS` requires an OK harness and at least one subtest, all passing. `FAIL`
+lists non-passing subtests. `ERROR` includes harness errors, missing results
+and renderer failures. `TIMEOUT` means WPT reported a timeout or the renderer
+ran out of time (20 seconds per page by default, including navigation).
+The exit status is zero only if every page passes. `--dom-nodes` selects every
+top-level HTML file in `dom/nodes` containing `testharnessreport.js`. Some need
+server features the runner lacks. Pages without a report contribute no subtests,
+so compare page outcomes as well as subtest counts.
+
+## Compare synchronous DOM work
+
+On macOS with Python Playwright and its Chromium headless shell installed, run
+`python3 conformance/compare.py target/release/rv8-conformance-renderer`.
+Add `--engines chromium webkit firefox` to time all three Playwright browsers
+after installing them. Only Chromium exposes the browser PID through CDP.
+Each engine creates and reads back 5,000 rows after a 500-row warmup, in five
+fresh processes. The script verifies each row and reports page and automation
+times separately. Neither measures startup or painting. Summed resident memory
+can count shared pages twice and compares a renderer with a whole browser.
