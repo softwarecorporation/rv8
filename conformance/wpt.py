@@ -29,6 +29,30 @@ STRUCTURED_CLONE_MINIMUMS = {
     'webmessaging/Channel_postMessage_clone_port_error.any.html': 1,
     'webmessaging/Channel_postMessage_DataCloneErr.any.html': 1,
 }
+# Includes local HTTP and data URL fetches, without dynamic server scripts.
+RESPONSE_MINIMUMS = {
+    'fetch/api/response/json.any.html': 2,
+    'fetch/api/response/response-body-read-task-handling.html': 2,
+    'fetch/api/response/response-consume.html': 40,
+    'fetch/api/response/response-consume-empty.any.html': 14,
+    'fetch/api/response/response-consume-stream.any.html': 15,
+    'fetch/api/response/response-error-from-stream.any.html': 14,
+    'fetch/api/response/response-error.any.html': 10,
+    'fetch/api/response/response-form-data.html': 14,
+    'fetch/api/response/response-from-stream.any.html': 3,
+    'fetch/api/response/response-headers-guard.any.html': 1,
+    'fetch/api/response/response-init-001.any.html': 9,
+    'fetch/api/response/response-init-002.any.html': 8,
+    'fetch/api/response/response-init-contenttype.any.html': 18,
+    'fetch/api/response/response-static-error.any.html': 2,
+    'fetch/api/response/response-static-json.any.html': 16,
+    'fetch/api/response/response-static-redirect.any.html': 11,
+    'fetch/api/response/response-stream-bad-chunk.any.html': 6,
+    **{f'fetch/api/response/response-stream-disturbed-{i}.any.html': 12 for i in range(1, 6)},
+    'fetch/api/response/response-stream-disturbed-6.any.html': 5,
+    'fetch/api/response/response-stream-disturbed-by-pipe.any.html': 2,
+    'fetch/api/response/response-stream-with-broken-then.any.html': 6,
+}
 # A module that never loads can silently skip registering its tests.
 SMOKE_MINIMUMS = {
     'encoding/api-basics.any.html': 6,
@@ -64,6 +88,12 @@ SMOKE_MINIMUMS = {
     'webidl/ecmascript-binding/default-iterator-object.html': 3,
     'webidl/ecmascript-binding/iterator-invalidation-foreach.html': 3,
     'webidl/ecmascript-binding/iterator-prototype-object.html': 4,
+}
+PAGE_MINIMUMS = {
+    **SMOKE_MINIMUMS,
+    **STRUCTURED_CLONE_MINIMUMS,
+    **RESPONSE_MINIMUMS,
+    'encoding/idlharness.any.html': 57,
 }
 
 # WPT reserves testharnessreport.js for the browser vendor's reporter.
@@ -247,7 +277,7 @@ def run_reference(url, timeout, browser):
 def report(name, result):
     counts = Counter(status for status, _, _ in result['tests'])
     harness = result['status']
-    minimum = SMOKE_MINIMUMS.get(name, STRUCTURED_CLONE_MINIMUMS.get(name, 1))
+    minimum = PAGE_MINIMUMS.get(name, 1)
     subset = re.search(r'\?(\d+)-(\d+)$', name)
     if harness == 'Timeout' or counts['Timeout']:
         outcome = 'TIMEOUT'
@@ -290,14 +320,19 @@ def main():
                         help='run static window structured clone, transfer, and failure-ordering tests')
     suites.add_argument('--messaging', action='store_true',
                         help='run webmessaging and message-channels window .any.js tests')
+    suites.add_argument('--response', action='store_true',
+                        help='run Fetch Response window tests with static fixtures')
     parser.add_argument('--timeout', type=int, default=20, help='seconds per page')
     args = parser.parse_args()
     if args.timeout <= 0:
         parser.error('timeout must be positive')
-    if args.pages and (args.structured_clone or args.messaging or args.dom_nodes or args.webidl or args.encoding):
+    if args.pages and (args.structured_clone or args.messaging or args.response
+                       or args.dom_nodes or args.webidl or args.encoding):
         parser.error('choose a suite or individual pages')
     if args.structured_clone:
         args.pages = list(STRUCTURED_CLONE_MINIMUMS)
+    elif args.response:
+        args.pages = list(RESPONSE_MINIMUMS)
     elif args.messaging:
         for directory in ('webmessaging', 'webmessaging/message-channels'):
             scripts = sorted((WPT / directory).glob('*.any.js'))

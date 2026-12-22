@@ -71,6 +71,10 @@ python3 conformance/wpt.py webidl/ecmascript-binding/class-string-interface.any.
 python3 conformance/wpt.py --encoding
 python3 conformance/wpt.py --structured-clone
 python3 conformance/wpt.py --messaging
+python3 conformance/wpt.py --response --timeout 15
+for engine in chromium webkit firefox; do
+    python3 conformance/wpt.py --response --timeout 15 --reference "$engine"
+done
 python3 conformance/wpt.py --reference chromium encoding/encodeInto.any.html
 ```
 
@@ -127,6 +131,24 @@ add the totals. Some tests need server features the runner lacks.
 Pages without a report contribute no subtests,
 so compare page outcomes as well as subtest counts.
 
+### Fetch Response
+
+`--response` runs 25 unmodified window pages under `fetch/api/response` over
+static HTTP. `RESPONSE_MINIMUMS` lists each page and its minimum report size
+(258 subtests in the pinned checkout). Sixteen pages construct responses in
+memory and nine exercise `fetch()` with local fixtures. They cover initialization,
+content types, static methods, body consumption, multipart parsing and streams.
+For example, `response-consume-empty` checks that reading a null body as text
+resolves to `""` while parsing it as JSON rejects. `response-error-from-stream`
+checks whether body readers reject with the original stream error.
+
+The suite excludes whole pages rather than filtering individual subtests:
+
+- `response-cancel-stream` and `response-clone` need WPT's dynamic `trickle.py` endpoint.
+- The realm tests, `response-clone-iframe` and `multi-globals/` require other
+  windows or frames. Worker variants are outside this window suite.
+- `many-empty-chunks-crash.html` has no testharness report.
+
 ## Compare synchronous page work
 
 On macOS with Python Playwright and its Chromium headless shell installed, run
@@ -147,6 +169,9 @@ and bytes written. The harness checks the resulting bytes and guards outside
 the write range before and after timing. Use `--clone` for 100 warmup and
 5,000 timed `structuredClone` calls. Each iteration checks a cycle, shared
 references, a Map, a Date and independent storage for an offset byte view.
+Use `--response` for 100 warmup and 2,000 timed empty `Response` constructions.
+Each iteration checks the alternating status, `ok`, `bodyUsed` and null body.
+This isolates the cost of an unused stream and excludes network and body reads.
 The page timer excludes setup; the automation round
 trip includes it. Neither measures startup or painting.
 

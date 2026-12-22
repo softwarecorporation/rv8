@@ -258,6 +258,28 @@ def structured_clone(evaluate, iterations=5000):
     return page_ms, elapsed
 
 
+def empty_responses(evaluate, iterations=2000):
+    script = '''(n => {
+        let checksum = 0;
+        const start = performance.now();
+        for (let i = 0; i < n; ++i) {
+            const response = new Response(null, {status: 200 + (i % 2)});
+            if (response.body !== null || response.bodyUsed || !response.ok ||
+                response.status !== 200 + (i % 2))
+                throw new Error('incorrect empty response at ' + i);
+            checksum += response.status;
+        }
+        return JSON.stringify([performance.now() - start, checksum]);
+    })'''
+    start = time.perf_counter()
+    result = evaluate(f'{script}({iterations})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, checksum = json.loads(result)
+    if checksum != 200 * iterations + iterations // 2 or not page_ms >= 0:
+        raise RuntimeError(f'invalid Response batch: {result}')
+    return page_ms, elapsed
+
+
 def compare(runners, workload, rounds):
     samples = {name: [] for name in runners}
     label, measure = {
@@ -266,8 +288,10 @@ def compare(runners, workload, rounds):
         'strings': ('100,000 DOM string reads', string_reads),
         'encoding': ('50,000 TextEncoder.encodeInto calls (offset views, UTF-8 boundaries)', encoding),
         'clone': ('5,000 structuredClone calls (cyclic graph, Date, Map, offset typed array)', structured_clone),
+        'response': ('2,000 empty Response constructions and status/body reads', empty_responses),
     }[workload]
-    warmup = {'encoding': '500 encodeInto calls', 'clone': '100 structuredClone calls'}.get(
+    warmup = {'encoding': '500 encodeInto calls', 'clone': '100 structuredClone calls',
+              'response': '100 empty responses'}.get(
         workload, '500 warmup rows')
     print(f'{label}, {warmup}')
     for i in range(rounds):
@@ -279,6 +303,8 @@ def compare(runners, workload, rounds):
                     encoding(evaluate, 100)
                 elif workload == 'clone':
                     structured_clone(evaluate, 100)
+                elif workload == 'response':
+                    empty_responses(evaluate, 100)
                 else:
                     batch(evaluate, 500)
                 if workload == 'rows':
@@ -318,6 +344,8 @@ if __name__ == '__main__':
                            help='measure validated TextEncoder.encodeInto with offset views and UTF-8 boundaries')
     workloads.add_argument('--clone', dest='workload', action='store_const', const='clone',
                            help='measure validated structuredClone with cycles, shared references and copied buffers')
+    workloads.add_argument('--response', dest='workload', action='store_const', const='response',
+                           help='measure empty Response creation and validate null body and status')
     parser.set_defaults(workload='rows')
     targets = parser.add_mutually_exclusive_group()
     targets.add_argument('--engines', nargs='+', choices=['chromium', 'webkit', 'firefox'],
