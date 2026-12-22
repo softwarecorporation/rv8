@@ -2068,6 +2068,28 @@ mod tests {
         );
     }
 
+    #[test]
+    fn hidden_webview_suspends_and_resumes_animation() {
+        let mut renderer = ServoRenderer::new(320, 180).unwrap();
+        renderer.navigate(concat!(
+            "data:text/html,<title>start</title><body>Animation<script>",
+            "let n=0;function tick(){document.title=String(++n);",
+            "document.body.style.background=n%252?'red':'blue';",
+            "requestAnimationFrame(tick)}requestAnimationFrame(tick)</script>"
+        )).unwrap();
+        let view = renderer.webview.clone().unwrap();
+        renderer.pump_until(|| view.animating() && renderer.title() != "start", Duration::from_secs(3)).unwrap();
+        view.hide();
+        assert!(!view.animating());
+        renderer.pump_for(Duration::from_millis(150));
+        let paused = renderer.title();
+        renderer.pump_for(Duration::from_millis(150));
+        assert_eq!(renderer.title(), paused);
+        view.show();
+        assert!(view.animating());
+        renderer.pump_until(|| renderer.title() != paused, Duration::from_secs(3)).unwrap();
+    }
+
     /// A page like the sign-up form of Rover's suite sets the hash of its
     /// location when its form is sent, and reads it back.
     fn location_hash_is_set() -> Result<(), String> {

@@ -179,16 +179,16 @@ fn viewport_thread(
         } else {
             rx.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected)
         };
-        let mut changed = true;
+        let mut changed = false;
         match cmd {
             Ok(ViewportCmd::Wake) => {
                 queued.store(false, Ordering::Release);
-                changed = false;
                 if pending.is_none() {
                     renderer.tick();
                 }
             }
             Ok(ViewportCmd::Navigate(url)) => {
+                changed = true;
                 // The load is polled between commands, so a load that never
                 // finishes does not stop this thread from answering them.
                 match renderer.start_navigation(&url) {
@@ -217,12 +217,14 @@ fn viewport_thread(
             Ok(ViewportCmd::FindInPage { query, forward }) => {
                 let result = perform_find_in_page(&mut renderer, &query, forward);
                 let mut s = snap.lock().expect("snap");
+                changed = (s.find_matches, s.find_active) != (result.matches, result.active);
                 s.find_matches = result.matches;
                 s.find_active = result.active;
             }
             Ok(ViewportCmd::FindStop) => {
                 let _ = renderer.evaluate_script_sync("window.getSelection().removeAllRanges();");
                 let mut s = snap.lock().expect("snap");
+                changed = (s.find_matches, s.find_active) != (0, 0);
                 s.find_matches = 0;
                 s.find_active = 0;
             }
@@ -236,6 +238,7 @@ fn viewport_thread(
                                 break;
                             };
                             finish_navigation(&mut renderer, &errors, &snap, url, result);
+                            changed = true;
                         }
                         None => std::thread::sleep(Duration::from_millis(1)),
                     }
@@ -243,6 +246,7 @@ fn viewport_thread(
                 let result = renderer.read_page();
                 if let Err(error) = &result {
                     report(&errors, format!("page read: {error}"));
+                    changed = true;
                 }
                 let _ = reply.send(result);
             }
@@ -250,7 +254,6 @@ fn viewport_thread(
                 renderer.handle_mouse_click_at(x, y);
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                changed = false;
                 if pending.is_none() {
                     renderer.tick();
                 }
@@ -415,6 +418,28 @@ fn base64_decode(input: &str) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settled_reads_do_not_wake_the_presenter() {
+        let (tx, rx) = mpsc::channel();
+        let viewport = ServoViewport::open_with_updates(160, 100, move || {
+            let _ = tx.send(());
+        }).unwrap();
+        viewport.navigate("data:text/html,<title>Still</title><body>Hello");
+        assert_eq!(viewport.read_page().unwrap().title, "Still");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while rx.recv_timeout(Duration::from_millis(250)).is_ok() {
+            assert!(Instant::now() < deadline, "static page did not settle");
+        }
+        assert!(viewport.take_update().pixels.is_some());
+        for _ in 0..5 {
+            assert_eq!(viewport.read_page().unwrap().title, "Still");
+        }
+        assert_eq!(rx.recv_timeout(Duration::from_millis(250)), Err(mpsc::RecvTimeoutError::Timeout));
+        viewport.navigate("not a URL");
+        rx.recv_timeout(Duration::from_secs(2)).expect("failed navigation must wake host");
+        assert!(viewport.take_events().iter().any(|event| event.contains("invalid URL")));
+    }
 
     #[test]
     fn test_base64_decode() {
