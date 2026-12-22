@@ -84,9 +84,9 @@ impl TabFlags {
 struct ExtraTab {
     webview: WebView,
     flags: TabFlags,
-    /// Set when a navigation did not finish. The web view is replaced
-    /// before the tab's next navigation.
-    replace_webview: bool,
+    /// Set when a navigation did not finish. A script on such a tab is
+    /// refused at once until the tab navigates again.
+    last_load_failed: bool,
 }
 
 /// The input events the pages of a renderer have handled, by their ids.
@@ -342,9 +342,9 @@ pub struct ServoRenderer {
     #[cfg(all(target_os = "macos", feature = "servo-render"))]
     native_surface: Option<Rc<NativeSurfaceRenderingContext>>,
     webview: Option<WebView>,
-    /// Set when a navigation did not finish. The webview is replaced before
-    /// the next navigation.
-    replace_webview: bool,
+    /// Set when a navigation did not finish. A script on such a page is
+    /// refused at once until the page navigates again.
+    last_load_failed: bool,
     /// When the navigation being polled started, and when its load finished.
     navigation_started: Option<Instant>,
     loaded_at: Option<Instant>,
@@ -422,7 +422,7 @@ impl ServoRenderer {
             #[cfg(all(target_os = "macos", feature = "servo-render"))]
             native_surface,
             webview: None,
-            replace_webview: false,
+            last_load_failed: false,
             navigation_started: None,
             loaded_at: None,
             polyfills_installed: false,
@@ -444,8 +444,8 @@ impl ServoRenderer {
     ///
     /// A load that does not finish within `RV8_LOAD_TIMEOUT_SECS` seconds, 60
     /// by default, or a frame that does not arrive within 45 seconds, is an
-    /// error. After a load that does not finish, the next navigation gets a
-    /// new web view.
+    /// error. The next navigation takes the place of a load that did not
+    /// finish, in the same web view.
     pub fn navigate(&mut self, url: &str) -> Result<(), String> {
         self.start_navigation(url)?;
         loop {
@@ -460,17 +460,11 @@ impl ServoRenderer {
     /// until it returns a result.
     pub fn start_navigation(&mut self, url: &str) -> Result<(), String> {
         let parsed = Url::parse(url).map_err(|e| format!("invalid URL: {e}"))?;
-        if self.replace_webview {
-            // Servo keeps a navigation that never finished pending and drops
-            // every later navigation of the same webview. A new webview is the
-            // only way to load another address after that.
-            self.webview = None;
-            self.replace_webview = false;
-        }
         self.load_complete.store(false, Ordering::Relaxed);
         self.head_parsed.store(false, Ordering::Relaxed);
         self.frame_ready.store(false, Ordering::Relaxed);
         self.polyfills_installed = false;
+        self.last_load_failed = false;
         if let Some(webview) = &self.webview {
             webview.load(parsed);
         } else {
@@ -495,7 +489,7 @@ impl ServoRenderer {
         if self.navigation_started.is_some() {
             return Some("a load is pending".to_string());
         }
-        if self.replace_webview {
+        if self.last_load_failed {
             return Some("the last load did not finish".to_string());
         }
         None
@@ -514,7 +508,7 @@ impl ServoRenderer {
                     return None;
                 }
                 self.navigation_started = None;
-                self.replace_webview = true;
+                self.last_load_failed = true;
                 return Some(Err(format!(
                     "load did not finish within {load_timeout_secs} seconds"
                 )));
@@ -589,7 +583,7 @@ impl ServoRenderer {
         self.extra_tabs.push(ExtraTab {
             webview,
             flags,
-            replace_webview: false,
+            last_load_failed: false,
         });
         loaded.map(|()| number)
     }
@@ -606,12 +600,7 @@ impl ServoRenderer {
             return Err(format!("there is no tab {tab}"));
         };
         let flags = extra.flags.clone();
-        if extra.replace_webview {
-            extra.webview = WebViewBuilder::new(&self.servo, self.rendering_context.clone())
-                .delegate(flags.delegate())
-                .build();
-            extra.replace_webview = false;
-        }
+        extra.last_load_failed = false;
         let webview = extra.webview.clone();
         webview.load(parsed);
         webview.show();
@@ -622,7 +611,7 @@ impl ServoRenderer {
             .is_some_and(|error| error.starts_with("load did not finish"))
         {
             if let Some(extra) = self.extra_tabs.get_mut(number) {
-                extra.replace_webview = true;
+                extra.last_load_failed = true;
             }
         }
         loaded
@@ -644,7 +633,7 @@ impl ServoRenderer {
         let Some(extra) = self.extra_tabs.get(tab - 1) else {
             return Err(format!("there is no tab {tab}"));
         };
-        if extra.replace_webview {
+        if extra.last_load_failed {
             return Err("the last load did not finish".to_string());
         }
         let webview = extra.webview.clone();
@@ -1908,15 +1897,93 @@ mod tests {
         if elapsed > std::time::Duration::from_secs(10) {
             return Err(format!("the failed navigation took {elapsed:?}"));
         }
-        // The renderer must still load a page after a failed navigation. Servo
-        // keeps the unfinished navigation pending, so this load needs the new
-        // webview that navigate makes for it.
+        // The renderer must still load a page after a failed navigation. The
+        // new navigation takes the place of the one that did not finish, in the
+        // same web view: the history of the view still holds the first page.
         let next = "<html><head><style>html,body{margin:0;background:white}body>div{width:240px;height:160px;background:rgb(215,38,61);color:white}</style></head><body><div>recovered</div></body></html>";
         renderer.navigate(&format!("data:text/html,{next}"))?;
         let pixels = wait_for_box_pixels(&mut renderer, |pixels| pixels > 20_000)?;
         if pixels == 0 {
             return Err("no frame of the page loaded after the failed navigation".to_string());
         }
+        expect_page_value(
+            renderer.evaluate_script_sync("history.length")?,
+            "2",
+            "the history of the web view after a failed navigation",
+        )?;
+        Ok(elapsed)
+    }
+
+    /// A server whose first page leaves a note in the session storage of its
+    /// web view, and whose second page says in its title whether it finds it.
+    fn start_session_server() -> (std::net::SocketAddr, std::thread::JoinHandle<()>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind the session server");
+        let address = listener.local_addr().expect("local address");
+        let handle = std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else {
+                    break;
+                };
+                let mut request = Vec::new();
+                let mut buffer = [0u8; 4096];
+                while !request.windows(4).any(|bytes| bytes == b"\r\n\r\n") {
+                    let Ok(read) = stream.read(&mut buffer) else {
+                        break;
+                    };
+                    if read == 0 {
+                        break;
+                    }
+                    request.extend_from_slice(&buffer[..read]);
+                }
+                let request = String::from_utf8_lossy(&request).to_ascii_lowercase();
+                let path = request.split_whitespace().nth(1).unwrap_or("/").to_string();
+                let body = match path.as_str() {
+                    "/first" => "<html><head><title>First page</title></head><body><script>sessionStorage.setItem('note', 'kept');</script></body></html>",
+                    _ => "<html><head><title>Second page</title></head><body><script>document.title = sessionStorage.getItem('note') === 'kept' ? 'Second page kept the note' : 'Second page lost the note';</script></body></html>",
+                };
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        (address, handle)
+    }
+
+    /// Loads a page, starts a navigation to a server that never answers, and
+    /// loads another page before that navigation reaches its limit. The second
+    /// page loads in the same web view and finds the note the first page left.
+    /// Returns how long the second page took.
+    fn pending_navigation_is_replaced() -> Result<std::time::Duration, String> {
+        let (address, server) = start_session_server();
+        let (hanging, hanging_server) = start_hanging_server();
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate(&format!("http://{address}/first"))?;
+        expect_page_value(
+            renderer.evaluate_script_sync("document.title")?,
+            "First page",
+            "the first page",
+        )?;
+        // The navigation that never answers is started, and the host keeps
+        // drawing while it is pending.
+        renderer.start_navigation(&format!("http://{hanging}/"))?;
+        renderer.pump_for(Duration::from_millis(300));
+        let started = std::time::Instant::now();
+        let loaded = renderer.navigate(&format!("http://{address}/second"));
+        let elapsed = started.elapsed();
+        drop(hanging_server);
+        drop(server);
+        loaded?;
+        if elapsed > std::time::Duration::from_secs(5) {
+            return Err(format!("the page loaded over a pending navigation took {elapsed:?}"));
+        }
+        expect_page_value(
+            renderer.evaluate_script_sync("document.title")?,
+            "Second page kept the note",
+            "the page loaded over a pending navigation",
+        )?;
         Ok(elapsed)
     }
 
@@ -1936,6 +2003,49 @@ mod tests {
             return Err(format!("the first frame took {elapsed:?}"));
         }
         Ok(elapsed)
+    }
+
+    /// A new navigation takes the place of one that is still pending, in the
+    /// same web view.
+    #[test]
+    fn a_new_navigation_replaces_a_pending_one() {
+        let exe = std::env::current_exe().expect("current exe");
+        let marker = "RV8_CHILD_TEST_NAV_REPLACE";
+        if std::env::var_os(marker).is_some() {
+            let code = match pending_navigation_is_replaced() {
+                Ok(elapsed) => {
+                    println!("navigation check {marker} passed in {elapsed:?}");
+                    0
+                },
+                Err(error) => {
+                    eprintln!("navigation check {marker} failed: {error}");
+                    1
+                },
+            };
+            std::process::exit(code);
+        }
+
+        // Servo initialises once per process, so the check runs in a child. The
+        // child must report that it ran its check, because a child that
+        // matches no test exits successfully without checking anything.
+        let output = std::process::Command::new(exe.clone())
+            .arg(harness_test_name("a_new_navigation_replaces_a_pending_one"))
+            .args(["--exact", "--nocapture"])
+            .env(marker, "1")
+            .output()
+            .expect("spawn child test");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stdout.contains(&format!("navigation check {marker} passed")),
+            "child ran no check: {:?}\nstdout: {stdout}\nstderr: {stderr}",
+            output.status
+        );
+        assert!(
+            output.status.success(),
+            "child check failed: {:?}\nstdout: {stdout}\nstderr: {stderr}",
+            output.status
+        );
     }
 
     /// Navigation reports a load that never finishes, and the first frame of a
