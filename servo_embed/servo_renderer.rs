@@ -2048,6 +2048,80 @@ mod tests {
         );
     }
 
+    /// A page like the sign-up form of Rover's suite sets the hash of its
+    /// location when its form is sent, and reads it back.
+    fn location_hash_is_set() -> Result<(), String> {
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        let page = "<html><head><title>Sign up</title></head><body><form id=\"signup\"><input id=\"name\"><button id=\"send\" type=\"submit\">Send</button></form><script>document.getElementById('signup').addEventListener('submit', function (event) { event.preventDefault(); location.hash = 'sent'; document.title = location.hash; });</script></body></html>";
+        renderer.navigate(&format!("data:text/html,{page}"))?;
+        let point = renderer.evaluate_script_sync(
+            "JSON.stringify(document.getElementById('send').getBoundingClientRect())",
+        )?;
+        let rect: serde_json::Value = serde_json::from_str(&point)
+            .map_err(|error| format!("the rectangle of Send is not JSON: {error}"))?;
+        let x = rect["x"].as_f64().unwrap_or(0.0) + rect["width"].as_f64().unwrap_or(0.0) / 2.0;
+        let y = rect["y"].as_f64().unwrap_or(0.0) + rect["height"].as_f64().unwrap_or(0.0) / 2.0;
+        renderer.handle_mouse_click_at(x as f32, y as f32);
+        expect_page_value(
+            renderer.evaluate_script_sync("document.title")?,
+            "#sent",
+            "the title after the form was sent",
+        )?;
+        expect_page_value(
+            renderer.evaluate_script_sync("location.href.slice(-5)")?,
+            "#sent",
+            "the address of the page after the form was sent",
+        )?;
+        expect_page_value(
+            renderer.evaluate_script_sync("location.hash = 'other'; location.hash")?,
+            "#other",
+            "the hash the host set and read back",
+        )?;
+        Ok(())
+    }
+
+    /// Page script sets the hash of the location of its page and reads it back.
+    #[test]
+    fn page_script_sets_the_hash_of_its_location() {
+        let exe = std::env::current_exe().expect("current exe");
+        let marker = "RV8_CHILD_TEST_LOCATION_HASH";
+        if std::env::var_os(marker).is_some() {
+            let code = match location_hash_is_set() {
+                Ok(()) => {
+                    println!("location check {marker} passed");
+                    0
+                },
+                Err(error) => {
+                    eprintln!("location check {marker} failed: {error}");
+                    1
+                },
+            };
+            std::process::exit(code);
+        }
+
+        // Servo initialises once per process, so the check runs in a child. The
+        // child must report that it ran its check, because a child that
+        // matches no test exits successfully without checking anything.
+        let output = std::process::Command::new(exe.clone())
+            .arg(harness_test_name("page_script_sets_the_hash_of_its_location"))
+            .args(["--exact", "--nocapture"])
+            .env(marker, "1")
+            .output()
+            .expect("spawn child test");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stdout.contains(&format!("location check {marker} passed")),
+            "child ran no check: {:?}\nstdout: {stdout}\nstderr: {stderr}",
+            output.status
+        );
+        assert!(
+            output.status.success(),
+            "child check failed: {:?}\nstdout: {stdout}\nstderr: {stderr}",
+            output.status
+        );
+    }
+
     /// Navigation reports a load that never finishes, and the first frame of a
     /// page arrives without a fixed wait.
     #[test]
