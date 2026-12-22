@@ -1,13 +1,15 @@
 //! In-process Servo WebView + software GL readback for host embedders.
 
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use std::cell::RefCell;
 #[cfg(all(target_os = "macos", feature = "servo-render"))]
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 
 #[cfg(all(target_os = "macos", feature = "servo-render"))]
 use core_foundation::base::TCFType;
@@ -34,7 +36,7 @@ use surfman::{
 };
 
 use dpi::PhysicalSize;
-use embedder_traits::{Scroll, WebViewPoint, WebViewVector};
+use embedder_traits::{InputEventId, InputEventResult, Scroll, WebViewPoint, WebViewVector};
 use servo::{
     DeviceIntPoint, DeviceIntRect, DeviceIntSize, DevicePoint, DeviceVector2D, EventLoopWaker,
     LoadStatus, RenderingContext, Servo, ServoBuilder, SoftwareRenderingContext, WebView,
@@ -55,14 +57,16 @@ struct TabFlags {
     frame_ready: Arc<AtomicBool>,
     load_complete: Arc<AtomicBool>,
     head_parsed: Arc<AtomicBool>,
+    handled: HandledEvents,
 }
 
 impl TabFlags {
-    fn new() -> Self {
+    fn new(handled: HandledEvents) -> Self {
         Self {
             frame_ready: Arc::new(AtomicBool::new(false)),
             load_complete: Arc::new(AtomicBool::new(false)),
             head_parsed: Arc::new(AtomicBool::new(false)),
+            handled,
         }
     }
 
@@ -71,6 +75,7 @@ impl TabFlags {
             frame_ready: self.frame_ready.clone(),
             load_complete: self.load_complete.clone(),
             head_parsed: self.head_parsed.clone(),
+            handled: self.handled.clone(),
         })
     }
 }
@@ -84,10 +89,14 @@ struct ExtraTab {
     replace_webview: bool,
 }
 
+/// The input events the pages of a renderer have handled, by their ids.
+type HandledEvents = Rc<RefCell<HashSet<InputEventId>>>;
+
 struct EmbedderDelegate {
     frame_ready: Arc<AtomicBool>,
     load_complete: Arc<AtomicBool>,
     head_parsed: Arc<AtomicBool>,
+    handled: HandledEvents,
 }
 
 impl WebViewDelegate for EmbedderDelegate {
@@ -106,6 +115,15 @@ impl WebViewDelegate for EmbedderDelegate {
     }
 
     fn notify_page_title_changed(&self, _webview: WebView, _title: Option<String>) {}
+
+    fn notify_input_event_handled(
+        &self,
+        _webview: WebView,
+        event_id: InputEventId,
+        _result: InputEventResult,
+    ) {
+        self.handled.borrow_mut().insert(event_id);
+    }
 }
 
 /// How many seconds a load may take before it is reported as failed. A
@@ -340,6 +358,7 @@ pub struct ServoRenderer {
     frame_ready: Arc<AtomicBool>,
     load_complete: Arc<AtomicBool>,
     head_parsed: Arc<AtomicBool>,
+    handled: HandledEvents,
     last_capture: Instant,
 }
 
@@ -389,10 +408,12 @@ impl ServoRenderer {
         let frame_ready = Arc::new(AtomicBool::new(false));
         let load_complete = Arc::new(AtomicBool::new(false));
         let head_parsed = Arc::new(AtomicBool::new(false));
+        let handled: HandledEvents = Default::default();
         let delegate = Rc::new(EmbedderDelegate {
             frame_ready: frame_ready.clone(),
             load_complete: load_complete.clone(),
             head_parsed: head_parsed.clone(),
+            handled: handled.clone(),
         });
 
         let renderer = ServoRenderer {
@@ -412,6 +433,7 @@ impl ServoRenderer {
             frame_ready,
             load_complete,
             head_parsed,
+            handled,
             last_capture: Instant::now(),
         };
         Ok(renderer)
@@ -556,7 +578,7 @@ impl ServoRenderer {
     /// the engine's cookies and storage.
     pub fn open_tab(&mut self, url: &str) -> Result<usize, String> {
         let parsed = Url::parse(url).map_err(|e| format!("invalid URL: {e}"))?;
-        let flags = TabFlags::new();
+        let flags = TabFlags::new(self.handled.clone());
         let webview = WebViewBuilder::new(&self.servo, self.rendering_context.clone())
             .delegate(flags.delegate())
             .url(parsed)
@@ -737,16 +759,32 @@ impl ServoRenderer {
         let point = WebViewPoint::Device(DevicePoint::new(x, y));
         if let Some(webview) = &self.webview {
             webview.notify_input_event(InputEvent::MouseMove(MouseMoveEvent::new(point)));
+            let mut pressed = None;
             for action in [MouseButtonAction::Down, MouseButtonAction::Up] {
-                webview.notify_input_event(InputEvent::MouseButton(MouseButtonEvent::new(
-                    action,
-                    MouseButton::Left,
-                    point,
+                pressed = Some(webview.notify_input_event(InputEvent::MouseButton(
+                    MouseButtonEvent::new(action, MouseButton::Left, point),
                 )));
             }
             self.frame_ready.store(true, Ordering::Relaxed);
             self.tick();
+            if let Some(pressed) = pressed {
+                self.wait_for_input(pressed);
+            }
         }
+    }
+
+    /// Waits until the page has handled the input event `id`. The page keeps
+    /// an input event until its next frame, so a key or a click that was
+    /// passed to it is not answered at once: what the page shows was read
+    /// before the key arrived, and a second key was sent for the same purpose.
+    /// A page that does not handle the event in time is left be.
+    fn wait_for_input(&self, id: InputEventId) {
+        if let Some(webview) = &self.webview {
+            webview.paint();
+        }
+        let handled = || self.handled.borrow().contains(&id);
+        let _ = self.pump_until(handled, Duration::from_secs(3));
+        self.handled.borrow_mut().remove(&id);
     }
 
     /// Reads what the page draws now: each control and heading with its role,
@@ -795,9 +833,10 @@ impl ServoRenderer {
     pub fn handle_key_event(&mut self, event: keyboard_types::KeyboardEvent) {
         use embedder_traits::{InputEvent, KeyboardEvent};
         if let Some(webview) = &self.webview {
-            webview.notify_input_event(InputEvent::Keyboard(KeyboardEvent::new(event)));
+            let pressed = webview.notify_input_event(InputEvent::Keyboard(KeyboardEvent::new(event)));
             self.frame_ready.store(true, Ordering::Relaxed);
             self.tick();
+            self.wait_for_input(pressed);
         }
     }
 
