@@ -78,6 +78,10 @@ SMOKE_MINIMUMS = {
     'dom/nodes/MutationObserver-attributes.html': 42,
     'html/dom/documents/resource-metadata-management/document-compatmode-03.html': 1,
     'html/semantics/document-metadata/the-title-element/title.text-01.html': 1,
+    'html/semantics/embedded-content/the-img-element/Image-constructor.html': 5,
+    'html/semantics/embedded-content/the-img-element/not-rendered-dimension-getter.html': 1,
+    'html/semantics/embedded-content/the-audio-element/audio_constructor.html': 11,
+    'html/semantics/forms/the-option-element/option-element-constructor.html': 11,
     'html/semantics/scripting-1/the-script-element/module/imports.html': 5,
     'html/semantics/scripting-1/the-script-element/module/duplicated-imports-1.html': 1,
     'html/semantics/scripting-1/the-script-element/module/compilation-error-1.html': 1,
@@ -86,11 +90,25 @@ SMOKE_MINIMUMS = {
     'webidl/ecmascript-binding/builtin-function-properties.any.html': 3,
     'webidl/ecmascript-binding/class-string-iterator-prototype-object.any.html': 5,
     'webidl/ecmascript-binding/default-iterator-object.html': 3,
+    'webidl/ecmascript-binding/interface-object.html': 4,
     'webidl/ecmascript-binding/iterator-invalidation-foreach.html': 3,
     'webidl/ecmascript-binding/iterator-prototype-object.html': 4,
+    'webidl/ecmascript-binding/allow-resizable.html': 2,
+    'webidl/ecmascript-binding/legacy-callback-interface-object.html': 8,
+    'webmessaging/Channel_postMessage_ports_readonly_array.any.html': 1,
+}
+IMAGE_DECODE_MINIMUMS = {
+    f'html/semantics/embedded-content/the-img-element/decode/{page}.html': count
+    for page, count in (
+        ('image-decode', 15),
+        ('image-decode-path-changes', 8),
+        ('image-decode-picture', 8),
+        ('image-decode-with-quick-attach', 9),
+    )
 }
 PAGE_MINIMUMS = {
     **SMOKE_MINIMUMS,
+    **IMAGE_DECODE_MINIMUMS,
     **STRUCTURED_CLONE_MINIMUMS,
     **RESPONSE_MINIMUMS,
     'encoding/idlharness.any.html': 57,
@@ -322,15 +340,19 @@ def main():
                         help='run webmessaging and message-channels window .any.js tests')
     suites.add_argument('--response', action='store_true',
                         help='run Fetch Response window tests with static fixtures')
+    suites.add_argument('--image-decode', action='store_true',
+                        help='run HTML image decode, source changes, picture and attachment tests')
     parser.add_argument('--timeout', type=int, default=20, help='seconds per page')
     args = parser.parse_args()
     if args.timeout <= 0:
         parser.error('timeout must be positive')
     if args.pages and (args.structured_clone or args.messaging or args.response
-                       or args.dom_nodes or args.webidl or args.encoding):
+                       or args.dom_nodes or args.webidl or args.encoding or args.image_decode):
         parser.error('choose a suite or individual pages')
     if args.structured_clone:
         args.pages = list(STRUCTURED_CLONE_MINIMUMS)
+    elif args.image_decode:
+        args.pages = list(IMAGE_DECODE_MINIMUMS)
     elif args.response:
         args.pages = list(RESPONSE_MINIMUMS)
     elif args.messaging:

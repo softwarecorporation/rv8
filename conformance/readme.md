@@ -71,12 +71,17 @@ python3 conformance/wpt.py webidl/ecmascript-binding/class-string-interface.any.
 python3 conformance/wpt.py --encoding
 python3 conformance/wpt.py --structured-clone
 python3 conformance/wpt.py --messaging
+python3 conformance/wpt.py --image-decode --timeout 60
 python3 conformance/wpt.py --response --timeout 15
 for engine in chromium webkit firefox; do
     python3 conformance/wpt.py --response --timeout 15 --reference "$engine"
 done
 python3 conformance/wpt.py --reference chromium encoding/encodeInto.any.html
 ```
+
+`--image-decode` runs 40 checks on four pages. They cover `img.decode()`
+promises, source changes, `<picture>` selection and attachment before decoding
+finishes. They do not measure how much decoding happens without a request.
 
 The runner serves the vendored files on `127.0.0.1` and starts a fresh RV8
 renderer per page. To distinguish engine differences from server limitations,
@@ -172,6 +177,14 @@ references, a Map, a Date and independent storage for an offset byte view.
 Use `--response` for 100 warmup and 2,000 timed empty `Response` constructions.
 Each iteration checks the alternating status, `ok`, `bodyUsed` and null body.
 This isolates the cost of an unused stream and excludes network and body reads.
+Use `--images` for 50 warmup and 1,000 timed detached `new Image(width, height)`
+constructions. Each iteration checks unique identity, the image prototype,
+detachment, empty `src`, and the dimensions as properties and attributes.
+The images remain detached and never receive a `src`, so no image requests run.
+Use `--detached` for 50 warmup and 1,000 timed changes to a connected element's
+width. Each change is followed by both size reads on a detached, sourceless
+image created with `createElement`, so older builds without `new Image()` can
+run the same workload. The final connected width is checked outside page timing.
 The page timer excludes setup; the automation round
 trip includes it. Neither measures startup or painting.
 

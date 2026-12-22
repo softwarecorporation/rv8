@@ -1587,6 +1587,20 @@ mod tests {
             ),
             ("document.getElementById('last').style.color", "red"),
             ("document.getElementById('two').style.color", "blue"),
+            (
+                "(() => {
+                    const image = new Image(73, 31);
+                    image.style.width = '91px';
+                    image.style.height = '47px';
+                    const sizes = [image.width, image.height];
+                    document.body.append(image);
+                    sizes.push(image.width, image.height);
+                    image.remove();
+                    image.width = 29;
+                    return [...sizes, image.width, image.height].join();
+                })()",
+                "73,31,91,47,29,31",
+            ),
             ("location.protocol", "data:"),
             ("String(location) === location.href", "true"),
             ("Object.prototype.toString.call(document.body)", "[object HTMLBodyElement]"),
@@ -1635,7 +1649,20 @@ mod tests {
                 return Err(format!("{script} answered {found:?}, not {expected:?}"));
             }
         }
-        Ok(())
+        renderer.evaluate_script_sync(
+            "window.decodeResult = 'pending';
+             const cached = new Image();
+             cached.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
+             cached.decode().then(() => {
+                 const image = new Image();
+                 image.src = cached.src;
+                 const complete = image.complete;
+                 const decoded = image.decode();
+                 document.body.appendChild(document.createElement('picture')).appendChild(image);
+                 return decoded.then(() => { window.decodeResult = [complete, image.naturalWidth].join(); });
+             }).catch(error => { window.decodeResult = error.name; }); 'started'",
+        )?;
+        wait_for_page_value(&mut renderer, "window.decodeResult", "true,1", "cached picture attachment")
     }
 
     #[test]

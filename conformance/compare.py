@@ -280,6 +280,63 @@ def empty_responses(evaluate, iterations=2000):
     return page_ms, elapsed
 
 
+def images(evaluate, iterations=1000):
+    script = '''(n => {
+        const seen = new Set();
+        let calls = 0, checksum = 0;
+        const start = performance.now();
+        for (let i = 0; i < n; ++i) {
+            const width = i + 1, height = i % 256 + 1;
+            const image = new Image(width, height);
+            if (seen.has(image) || !(image instanceof Image) ||
+                !(image instanceof HTMLImageElement) ||
+                Object.getPrototypeOf(image) !== HTMLImageElement.prototype ||
+                image.tagName !== 'IMG' || image.parentNode !== null || image.isConnected ||
+                image.src !== '' || image.hasAttribute('src') ||
+                image.width !== width || image.height !== height ||
+                image.getAttribute('width') !== String(width) ||
+                image.getAttribute('height') !== String(height))
+                throw new Error('incorrect detached Image at ' + i);
+            seen.add(image);
+            checksum += image.width + image.height;
+            ++calls;
+        }
+        return JSON.stringify([performance.now() - start, calls, seen.size, checksum]);
+    })'''
+    start = time.perf_counter()
+    result = evaluate(f'{script}({iterations})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, calls, unique, checksum = json.loads(result)
+    expected = iterations * (iterations + 1) // 2 + sum(i % 256 + 1 for i in range(iterations))
+    if calls != iterations or unique != iterations or checksum != expected or not page_ms >= 0:
+        raise RuntimeError(f'invalid Image batch: {result}')
+    return page_ms, elapsed
+
+
+def detached_reads(evaluate, iterations=1000):
+    script = '''(n => {
+        const root = document.querySelector('main');
+        const image = document.createElement('img');
+        let checked = 0;
+        const start = performance.now();
+        for (let i = 0; i < n; ++i) {
+            root.style.width = (101 + i % 2) + 'px';
+            if (image.width !== 0 || image.height !== 0)
+                throw new Error('unexpected intrinsic dimensions at ' + i);
+            ++checked;
+        }
+        const elapsed = performance.now() - start;
+        return JSON.stringify([elapsed, checked, root.offsetWidth]);
+    })'''
+    start = time.perf_counter()
+    result = evaluate(f'{script}({iterations})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, checked, width = json.loads(result)
+    if checked != iterations or width != 101 + (iterations - 1) % 2 or not page_ms >= 0:
+        raise RuntimeError(f'invalid detached reads: {result}')
+    return page_ms, elapsed
+
+
 def compare(runners, workload, rounds):
     samples = {name: [] for name in runners}
     label, measure = {
@@ -289,9 +346,12 @@ def compare(runners, workload, rounds):
         'encoding': ('50,000 TextEncoder.encodeInto calls (offset views, UTF-8 boundaries)', encoding),
         'clone': ('5,000 structuredClone calls (cyclic graph, Date, Map, offset typed array)', structured_clone),
         'response': ('2,000 empty Response constructions and status/body reads', empty_responses),
+        'images': ('1,000 detached Image constructions and dimension checks (no src)', images),
+        'detached': ('1,000 unrelated style changes and detached image size reads', detached_reads),
     }[workload]
     warmup = {'encoding': '500 encodeInto calls', 'clone': '100 structuredClone calls',
-              'response': '100 empty responses'}.get(
+              'response': '100 empty responses', 'images': '50 detached images',
+              'detached': '50 style changes and size reads'}.get(
         workload, '500 warmup rows')
     print(f'{label}, {warmup}')
     for i in range(rounds):
@@ -305,6 +365,8 @@ def compare(runners, workload, rounds):
                     structured_clone(evaluate, 100)
                 elif workload == 'response':
                     empty_responses(evaluate, 100)
+                elif workload in ('images', 'detached'):
+                    measure(evaluate, 50)
                 else:
                     batch(evaluate, 500)
                 if workload == 'rows':
@@ -346,6 +408,10 @@ if __name__ == '__main__':
                            help='measure validated structuredClone with cycles, shared references and copied buffers')
     workloads.add_argument('--response', dest='workload', action='store_const', const='response',
                            help='measure empty Response creation and validate null body and status')
+    workloads.add_argument('--images', dest='workload', action='store_const', const='images',
+                           help='measure detached Image construction and validate dimensions without loading a src')
+    workloads.add_argument('--detached', dest='workload', action='store_const', const='detached',
+                           help='read a detached image size after unrelated layout changes')
     parser.set_defaults(workload='rows')
     targets = parser.add_mutually_exclusive_group()
     targets.add_argument('--engines', nargs='+', choices=['chromium', 'webkit', 'firefox'],
