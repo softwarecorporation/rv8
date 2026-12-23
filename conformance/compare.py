@@ -137,6 +137,25 @@ def indexed_reads(evaluate):
     return page_ms, elapsed
 
 
+def list_properties(evaluate):
+    start = time.perf_counter()
+    result = evaluate('''(() => {
+        const rows = document.querySelectorAll('main div');
+        let matches = 0;
+        const start = performance.now();
+        for (let i = 0; i < 50000; ++i) {
+            matches += rows['probe' + i] === undefined;
+            matches += rows.length === 500;
+        }
+        return JSON.stringify([performance.now() - start, matches]);
+    })()''')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, matches = json.loads(result)
+    if matches != 100000 or not page_ms > 0:
+        raise RuntimeError(f'invalid NodeList property reads: {result}')
+    return page_ms, elapsed
+
+
 def live_lengths(evaluate):
     start = time.perf_counter()
     result = evaluate('''(() => {
@@ -842,6 +861,55 @@ def events(evaluate, iterations=20000):
     return page_ms, elapsed
 
 
+def listeners(evaluate, iterations=20000):
+    # Construct and register once, outside both timers; retain them for loaded RSS.
+    result = evaluate('''(() => {
+        const target = new EventTarget();
+        const event = new Event('compare-listener');
+        let functionCalls = 0, objectCalls = 0, invalid = 0;
+        function listener(received) {
+            if (this !== target || received !== event || received.currentTarget !== target)
+                ++invalid;
+            ++functionCalls;
+        }
+        const object = {
+            handleEvent(received) {
+                if (this !== object || received !== event || received.currentTarget !== target)
+                    ++invalid;
+                ++objectCalls;
+            }
+        };
+        target.addEventListener(event.type, listener);
+        target.addEventListener(event.type, object);
+        window.compareListeners = n => {
+            functionCalls = 0;
+            objectCalls = 0;
+            invalid = 0;
+            const start = performance.now();
+            for (let i = 0; i < n; ++i) {
+                const dispatched = target.dispatchEvent(event);
+                // Listener exceptions are reported, not rethrown by dispatchEvent.
+                if (dispatched !== true || invalid !== 0 ||
+                    functionCalls !== i + 1 || objectCalls !== i + 1 ||
+                    event.currentTarget !== null)
+                    throw new Error('incorrect listener receiver, event, currentTarget or counts at ' + i);
+            }
+            return JSON.stringify([performance.now() - start, functionCalls, objectCalls, invalid]);
+        };
+        return 'ready';
+    })()''')
+    if result != 'ready':
+        raise RuntimeError(f'listener setup failed: {result}')
+    start = time.perf_counter()
+    result = evaluate(f'window.compareListeners({iterations})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, function_calls, object_calls, invalid = json.loads(result)
+    if (function_calls != iterations or object_calls != iterations or invalid != 0
+            or not page_ms >= 0):
+        raise RuntimeError(f'invalid listener batch: {result}')
+    return page_ms, elapsed
+
+
 def create_events(evaluate, iterations=5000, *, interface):
     script = '''((n, name) => {
         const events = [];
@@ -1099,6 +1167,7 @@ def compare(runners, workload, rounds):
     label, measure = {
         'rows': (f'{ROWS} rows', lambda evaluate: batch(evaluate, ROWS)),
         'indexed': ('1,500,000 NodeList reads', indexed_reads),
+        'list-properties': ('50,000 distinct missing NodeList names and 50,000 length reads', list_properties),
         'live-length': ('250,000 live children.length reads with 500 mutations', live_lengths),
         'strings': ('100,000 DOM string reads', string_reads),
         'encoding': ('50,000 TextEncoder.encodeInto calls (offset views, UTF-8 boundaries)', encoding),
@@ -1113,6 +1182,7 @@ def compare(runners, workload, rounds):
         'text-writes': ('15,000 data writes on distinct preallocated detached text nodes without ranges', text_writes),
         'collections': ('20,000 distinct NodeLists with alternating selectors and indexed reads', collections),
         'events': ('20,000 Event constructions, own isTrusted descriptors and value checks', events),
+        'listeners': ('20,000 dispatches of one Event on one EventTarget, 40,000 listener calls', listeners),
         'touch-lists': ('5,000 retained TouchEvents, lists checked after page timing', partial(create_events, interface='TouchEvent')),
         'drag-events': ('5,000 retained DragEvents, defaults checked after page timing', partial(create_events, interface='DragEvent')),
         'handlers': ('5,000 detached buttons with onclick attributes, 1,000 direct handler calls', handlers),
@@ -1133,6 +1203,7 @@ def compare(runners, workload, rounds):
               'observer': '100 changes, then disconnect and release warmup observer and trees',
               'text-writes': '100 text writes, then release warmup detached nodes and closure',
               'events': '50 Events',
+              'listeners': '100 dispatches, then release warmup target, event and listeners',
               'touch-lists': '50 TouchEvents, then release warmup events',
               'drag-events': '50 DragEvents, then release warmup events',
               'handlers': '50 detached buttons and 10 direct handler calls',
@@ -1178,6 +1249,9 @@ def compare(runners, workload, rounds):
                 elif workload == 'text-writes':
                     text_writes(evaluate, 100)
                     evaluate('delete window.compareTextWrites')
+                elif workload == 'listeners':
+                    listeners(evaluate, 100)
+                    evaluate('delete window.compareListeners')
                 elif workload == 'frames':
                     frames(evaluate, 3)
                 elif workload == 'frame-count':
@@ -1232,6 +1306,8 @@ if __name__ == '__main__':
     workloads = parser.add_mutually_exclusive_group()
     workloads.add_argument('--indexed', dest='workload', action='store_const', const='indexed',
                            help='measure NodeList reads on the warmup DOM')
+    workloads.add_argument('--list-properties', dest='workload', action='store_const', const='list-properties',
+                           help='alternate unique missing names and length on a static NodeList')
     workloads.add_argument('--live-length', dest='workload', action='store_const', const='live-length',
                            help='read one live collection across alternating appends and removals')
     workloads.add_argument('--strings', dest='workload', action='store_const', const='strings',
@@ -1260,6 +1336,8 @@ if __name__ == '__main__':
                            help='repeat four complex selectors on a tiny detached DOM and validate querySelector/matches/closest after mutations')
     workloads.add_argument('--events', dest='workload', action='store_const', const='events',
                            help='measure real Event construction and validate identity, values and own isTrusted descriptors')
+    workloads.add_argument('--listeners', dest='workload', action='store_const', const='listeners',
+                           help='dispatch one reusable Event 20,000 times to function and object listeners and validate every call')
     workloads.add_argument('--drag-events', dest='workload', action='store_const', const='drag-events',
                            help='measure 5,000 retained createEvent DragEvents and validate their defaults')
     workloads.add_argument('--touch-lists', dest='workload', action='store_const', const='touch-lists',

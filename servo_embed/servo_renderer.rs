@@ -1683,6 +1683,20 @@ mod tests {
             ("document.body.children[1] === document.querySelectorAll('button')[1]", "true"),
             (
                 "(() => {
+                    const list = document.querySelectorAll('button');
+                    const calls = [];
+                    Object.setPrototypeOf(list, new Proxy({}, {
+                        has() { calls.push('has'); return false; },
+                        get(_, key, receiver) { calls.push(key); return receiver; }
+                    }));
+                    const other = {};
+                    return [list.missing === list, Reflect.get(list, 'foo', other) === other,
+                            ...calls].join();
+                })()",
+                "true,true,missing,foo",
+            ),
+            (
+                "(() => {
                     const root = document.createElement('div');
                     const child = document.createElementNS('urn:test', 'p:node');
                     root.appendChild(child);
@@ -2303,6 +2317,25 @@ mod tests {
             }
         });
         (address, handle)
+    }
+
+    #[test]
+    fn listeners_call_warmed_dom_methods_with_the_event_target() -> Result<(), String> {
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate("data:text/html,<!doctype html><main></main>")?;
+        expect_page_value(
+            renderer.evaluate_script_sync(r#"(() => {
+                const parent = document.querySelector('main');
+                const child = parent.appendChild(document.createElement('span'));
+                const remove = child.remove;
+                remove.call(document.createElement('div'));
+                child.addEventListener('test', remove);
+                child.dispatchEvent(new Event('test'));
+                return child.parentNode === null && parent.childNodes.length === 0;
+            })()"#)?,
+            "true",
+            "an already invoked WebIDL function remains callable as a listener",
+        )
     }
 
     #[test]

@@ -243,6 +243,9 @@ fresh processes. Add `--indexed` to instead read the warmup rows from a static
 NodeList 3,000 times. Each read must match the corresponding element from
 the parent's children. Use `--strings` to read the attribute and text of each
 warmup row 100 times, checking all 100,000 results against expected strings.
+Use `--list-properties` to stress property misses on a static NodeList. Page
+time includes building 50,000 distinct property names and checking that each
+read returns `undefined` and each subsequent `length` read returns 500.
 Use `--live-length` to append and remove one child 250 times. After each
 mutation, 500 reads of the same `children` collection must return 501 or 500
 as appropriate. Page time includes all 500 mutations and 250,000 reads.
@@ -338,6 +341,22 @@ The same script runs on every engine. It retains all measured events for the
 loaded RSS sample and releases warmup events before the warm RSS sample.
 No events are dispatched, so this measures construction and validation, not handlers.
 For example, run `python3 conformance/compare.py target/release/rv8-conformance-renderer --events --engines chromium webkit firefox`.
+
+Use `--listeners` for 100 warmup and 20,000 timed dispatches of one reusable
+`Event` on one `EventTarget`. The target has one function listener and one object
+with a `handleEvent` method, for 40,000 measured listener calls. Every call checks
+the exact event identity and `currentTarget`. The function's `this` must be the
+target, while the method's `this` must be the listener object. After each dispatch,
+both call counts must increase by exactly one, dispatch must return true, and
+`currentTarget` must be null again. Validation failures are checked outside the
+callbacks because `dispatchEvent` does not rethrow listener exceptions.
+Both timers exclude event construction, target construction and registration.
+They include dispatch and validation. Warmup uses a separate target and event,
+then releases its closure before warm RSS without forcing garbage collection.
+Loaded RSS retains the measured target, event and both listeners through their
+closure. Short page times may report zero. This workload uses the same rotating
+engine order and `--baseline` comparisons as the other workloads.
+For example, run `python3 conformance/compare.py target/release/rv8-conformance-renderer --listeners --engines chromium webkit firefox`.
 
 Use `--touch-lists --baseline .amp/in/renderer67` for 50 warmup and 5,000 timed
 `document.createEvent('TouchEvent')` calls. The timed loop retains each event

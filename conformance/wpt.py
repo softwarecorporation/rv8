@@ -68,6 +68,7 @@ SMOKE_MINIMUMS = {
     'dom/events/Event-dispatch-throwing.html': 2,
     'dom/events/Event-isTrusted.any.html': 1,
     'dom/events/Event-subclasses-constructors.html': 49,
+    'dom/events/EventListener-handleEvent-cross-realm.html': 5,
     'dom/events/EventListener-handleEvent.html': 6,
     'dom/events/EventListener-invoke-legacy.html': 6,
     'dom/events/EventTarget-dispatchEvent.html': 25,
