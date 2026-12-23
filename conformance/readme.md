@@ -272,6 +272,23 @@ forcing garbage collection. Loaded RSS retains the measured root, removed
 subtree and original live results. Short page times may report zero.
 For example, run `python3 conformance/compare.py target/release/rv8-conformance-renderer --live-tags --engines chromium webkit firefox`.
 
+Use `--observer` for 100 warmup and 10,000 timed text-node `data` changes
+under a chain of 100 detached descendant elements. A live `MutationObserver`
+watches character data, including old values, in a separate detached tree.
+Each iteration alternates two strings and checks the value read back; Python
+checks the change count and string-length checksum. After timing, the observer
+must have zero unrelated records. Changing its own text node must then yield
+exactly one `characterData` record with the original target and correct
+`oldValue`. The observed text and both trees' detachment are also checked.
+Both timers exclude tree construction, string setup and observer registration.
+Page time excludes record checks and the positive observed mutation; host time
+includes them. Records are drained synchronously with `takeRecords()`, so this
+does not measure callback delivery. Warmup uses separate trees and disconnects
+and releases its observer and closures before warm RSS, without forcing garbage
+collection. Loaded RSS retains both measured trees and their live observer.
+Short page times may report zero.
+For example, run `python3 conformance/compare.py target/release/rv8-conformance-renderer --observer --engines chromium webkit firefox`.
+
 Use `--selectors` for 200 warmup and 16,000 timed selector calls on six
 detached elements. Four valid selector strings alternate over 4,000 iterations.
 They combine child and descendant combinators, classes, attribute operators,

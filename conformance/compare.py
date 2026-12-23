@@ -622,6 +622,75 @@ def live_tags(evaluate, iterations=20000):
     return page_ms, elapsed
 
 
+def observer(evaluate, iterations=10000):
+    # Build both detached trees, strings and observer outside both timers.
+    result = evaluate('''(() => {
+        const observed = document.createElement('div');
+        const watched = document.createTextNode('observed before');
+        observed.appendChild(watched);
+        const unrelated = document.createElement('div');
+        let leaf = unrelated;
+        for (let i = 0; i < 100; ++i) {
+            const child = document.createElement('div');
+            leaf.appendChild(child);
+            leaf = child;
+        }
+        const text = document.createTextNode('unrelated before');
+        leaf.appendChild(text);
+        if (observed.parentNode !== null || unrelated.parentNode !== null ||
+            observed.isConnected || unrelated.isConnected || text.isConnected)
+            throw new Error('observer trees are not detached');
+        const values = ['unrelated even', 'unrelated odd'];
+        let delivered = 0;
+        const observer = new MutationObserver(records => { delivered += records.length; });
+        observer.observe(observed, {subtree: true, characterData: true, characterDataOldValue: true});
+        window.compareObserver = n => {
+            let calls = 0, checksum = 0;
+            const start = performance.now();
+            for (let i = 0; i < n; ++i) {
+                const value = values[i % 2];
+                text.data = value;
+                if (text.data !== value)
+                    throw new Error('incorrect unrelated text data at ' + i);
+                checksum += text.data.length;
+                ++calls;
+            }
+            const elapsed = performance.now() - start;
+            const unrelatedRecords = observer.takeRecords().length;
+            if (unrelatedRecords !== 0 || delivered !== 0 ||
+                text.data !== values[(n - 1) % 2] || watched.data !== 'observed before' ||
+                text.isConnected || watched.isConnected || unrelated.parentNode !== null ||
+                observed.parentNode !== null)
+                throw new Error('unrelated mutations affected observed tree or records');
+            watched.data = 'observed after';
+            const records = observer.takeRecords();
+            if (records.length !== 1 || records[0].type !== 'characterData' ||
+                records[0].target !== watched || records[0].oldValue !== 'observed before' ||
+                watched.data !== 'observed after' || observer.takeRecords().length !== 0 ||
+                delivered !== 0)
+                throw new Error('incorrect positive observer record or oldValue');
+            return JSON.stringify([elapsed, calls, checksum, unrelatedRecords, records.length]);
+        };
+        window.compareObserverCleanup = () => {
+            observer.disconnect();
+            delete window.compareObserver;
+            delete window.compareObserverCleanup;
+        };
+        return 'ready';
+    })()''')
+    if result != 'ready':
+        raise RuntimeError(f'observer setup failed: {result}')
+    start = time.perf_counter()
+    result = evaluate(f'window.compareObserver({iterations})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, calls, checksum, unrelated, positive = json.loads(result)
+    expected = (iterations + 1) // 2 * len('unrelated even') + iterations // 2 * len('unrelated odd')
+    if (calls != iterations or checksum != expected or unrelated != 0 or positive != 1
+            or not page_ms >= 0):
+        raise RuntimeError(f'invalid observer batch: {result}')
+    return page_ms, elapsed
+
+
 def collections(evaluate, iterations=20000):
     script = '''(n => {
         const root = document.querySelector('main');
@@ -915,6 +984,7 @@ def compare(runners, workload, rounds):
         'fragment-ids': ('10,000 detached DocumentFragment.getElementById reads over 1,000 unique div IDs', fragment_ids),
         'selectors': ('16,000 querySelector/matches/closest calls alternating four complex selectors on six detached elements', selectors),
         'live-tags': ('20,000 alternating getElementsByTagName calls on one detached root with live mutation checks', live_tags),
+        'observer': ('10,000 unrelated text data changes at depth 100 with a live detached MutationObserver', observer),
         'collections': ('20,000 distinct NodeLists with alternating selectors and indexed reads', collections),
         'events': ('20,000 Event constructions, own isTrusted descriptors and value checks', events),
         'handlers': ('5,000 detached buttons with onclick attributes, 1,000 direct handler calls', handlers),
@@ -932,6 +1002,7 @@ def compare(runners, workload, rounds):
               'fragment-ids': '100 ID reads, then release warmup fragment closure',
               'selectors': '200 selector calls, then release warmup detached DOM closure',
               'live-tags': '80 tag calls, then release warmup detached DOM closure',
+              'observer': '100 changes, then disconnect and release warmup observer and trees',
               'events': '50 Events',
               'handlers': '50 detached buttons and 10 direct handler calls',
               'frames': '3 iframe loads',
@@ -970,6 +1041,9 @@ def compare(runners, workload, rounds):
                 elif workload == 'live-tags':
                     live_tags(evaluate, 80)
                     evaluate('delete window.compareLiveTags')
+                elif workload == 'observer':
+                    observer(evaluate, 100)
+                    evaluate('window.compareObserverCleanup(); "cleared"')
                 elif workload == 'frames':
                     frames(evaluate, 3)
                 elif workload == 'frame-count':
@@ -1042,6 +1116,8 @@ if __name__ == '__main__':
                            help='measure creation and indexed reads of distinct querySelectorAll results')
     workloads.add_argument('--live-tags', dest='workload', action='store_const', const='live-tags',
                            help='repeat detached getElementsByTagName calls and validate indexed identities and prior live results after mutations')
+    workloads.add_argument('--observer', dest='workload', action='store_const', const='observer',
+                           help='change unrelated detached text data 10,000 times at depth 100 with a live MutationObserver and validate records')
     workloads.add_argument('--selectors', dest='workload', action='store_const', const='selectors',
                            help='repeat four complex selectors on a tiny detached DOM and validate querySelector/matches/closest after mutations')
     workloads.add_argument('--events', dest='workload', action='store_const', const='events',

@@ -2097,6 +2097,31 @@ mod tests {
             wait_for_box_pixels(&mut renderer, |pixels| pixels > 20_000)?,
         );
         renderer.evaluate_script_sync(
+            "(() => {
+                window.delivery = [];
+                const first = new MutationObserver(records => {
+                    delivery.push('a' + records.length);
+                    if (delivery.length === 1) box.setAttribute('data-step', '3');
+                });
+                const later = new MutationObserver(records => delivery.push('b' + records.length));
+                later.observe(box, {attributeFilter: []});
+                box.setAttribute('data-step', '0');
+                if (later.takeRecords().length) throw Error('empty filter matched');
+                later.observe(box, {attributes: true});
+                first.observe(box, {attributes: true});
+                box.setAttribute('data-step', '1');
+                box.setAttribute('data-step', '2');
+                queueMicrotask(() => delivery.push('q'));
+                Promise.resolve().then(() => delivery.push('p'));
+            })()",
+        )?;
+        wait_for_page_value(
+            &mut renderer,
+            "delivery.join(',')",
+            "a2,b3,q,p,a1",
+            "reentrant mutation delivery in creation order",
+        )?;
+        renderer.evaluate_script_sync(
             "document.querySelector('div').setAttribute('style','height:80px')",
         )?;
         let after = (
