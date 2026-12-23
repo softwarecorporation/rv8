@@ -1237,6 +1237,50 @@ mod tests {
             "true",
             "Window getter rejects its prototype as a receiver",
         )?;
+        expect_page_value(
+            renderer.evaluate_script_sync(
+                r#"(() => {
+                    const form = document.createElement('form');
+                    form.marker = 'form';
+                    document.marker = 'document';
+                    const buttons = [0, 1].map(i => {
+                        const button = form.appendChild(document.createElement('button'));
+                        button.id = 'b' + i;
+                        button.event = 'shadow';
+                        button.setAttribute('onclick', `"use strict"; this.ran = [id, marker, event.type].join(':')`);
+                        return button;
+                    });
+                    const [a, b] = buttons;
+                    const first = a.onclick, second = b.onclick;
+                    if (a.ran || b.ran || first === second || first !== a.onclick) return false;
+                    a.marker = 'element';
+                    b.click();
+                    a.click();
+                    delete document.marker;
+                    return a.ran === 'b0:element:click' && b.ran === 'b1:form:click';
+                })()"#,
+            )?,
+            "true",
+            "strict inline handlers run only on dispatch and keep separate element scopes",
+        )?;
+        expect_page_value(
+            renderer.evaluate_script_sync(
+                "(() => {
+                    const button = document.createElement('button');
+                    let errors = 0;
+                    window.onerror = () => { errors++; button.onclick = () => 42; return true; };
+                    try {
+                        button.setAttribute('onclick', '}');
+                        if (errors || button.onclick !== null || button.onclick() !== 42) return false;
+                        button.setAttribute('onclick', '}');
+                        button.click();
+                        return errors === 2 && button.onclick() === 42;
+                    } finally { window.onerror = null; }
+                })()",
+            )?,
+            "true",
+            "syntax error reporting can replace the handler during a read or dispatch",
+        )?;
         let activation =
             "[navigator.userActivation.isActive,navigator.userActivation.hasBeenActive].join('|')";
         expect_page_value(

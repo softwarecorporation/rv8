@@ -113,6 +113,11 @@ SMOKE_MINIMUMS = {
     'html/webappapis/scripting/events/event-handler-attributes-frameset-window.html': 140,
     'html/webappapis/scripting/events/event-handler-attributes-windowless-body.html': 236,
     'html/webappapis/scripting/events/event-handler-removal.window.html': 5,
+    'html/webappapis/scripting/events/event-handler-sourcetext.html': 5,
+    'html/webappapis/scripting/events/compile-event-handler-symbol-unscopables.html': 3,
+    'html/webappapis/scripting/events/invalid-uncompiled-raw-handler-compiled-late.window.html': 1,
+    'html/webappapis/scripting/events/invalid-uncompiled-raw-handler-compiled-once.window.html': 1,
+    'html/webappapis/scripting/events/invalid-uncompiled-raw-handler-keeps-position.window.html': 1,
     'webidl/ecmascript-binding/sequence-conversion.html': 8,
     'webidl/ecmascript-binding/class-string-interface.any.html': 8,
     'webidl/ecmascript-binding/builtin-function-properties.any.html': 3,
@@ -496,6 +501,8 @@ def main():
                         help='run dom/nodes HTML pages that include the WPT reporter')
     suites.add_argument('--events', action='store_true',
                         help='run static HTTP DOM event testharness pages and window scripts')
+    suites.add_argument('--handlers', action='store_true',
+                        help='run static HTTP HTML event handler pages and window scripts')
     suites.add_argument('--webidl', action='store_true',
                         help='run static HTTP WebIDL ECMAScript binding pages and window .any.js tests')
     suites.add_argument('--encoding', action='store_true',
@@ -523,7 +530,8 @@ def main():
     args = parser.parse_args()
     if args.timeout <= 0:
         parser.error('timeout must be positive')
-    discover = args.dom_nodes or args.webidl or args.encoding or args.events
+    event_suite = args.events or args.handlers
+    discover = args.dom_nodes or args.webidl or args.encoding or event_suite
     if args.pages and (args.selection or args.messaging or discover):
         parser.error('choose a suite or individual pages')
     if args.selection:
@@ -541,11 +549,13 @@ def main():
             directory = 'encoding'
         elif args.events:
             directory = 'dom/events'
-        scripts = ('.any.js', '.window.js') if args.events else ('.any.js',)
+        elif args.handlers:
+            directory = 'html/webappapis/scripting/events'
+        scripts = ('.any.js', '.window.js') if event_suite else ('.any.js',)
         for path in sorted((WPT / directory).glob('*')):
             if not args.dom_nodes and '.https.' in path.name:
                 continue
-            if args.events and ('.sub.' in path.name or '-manual.' in path.name):
+            if event_suite and ('.sub.' in path.name or '-manual.' in path.name):
                 continue
             if not args.dom_nodes and path.name.endswith(scripts):
                 args.pages.append(str(path.relative_to(WPT).with_suffix('.html')))

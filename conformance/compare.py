@@ -386,6 +386,54 @@ def events(evaluate, iterations=20000):
     return page_ms, elapsed
 
 
+def handlers(evaluate, iterations=5000):
+    script = '''(n => {
+        const source = 'window.compareHandlerCalls.push([id, event, this]); return id;';
+        const buttons = [], seen = new Set();
+        const calls = window.compareHandlerCalls = [];
+        const event = new Event('click');
+        let checksum = 0;
+        const start = performance.now();
+        for (let i = 0; i < n; ++i) {
+            const button = document.createElement('button');
+            button.id = 'handler-' + i;
+            button.setAttribute('onclick', source);
+            if (button.parentNode !== null || button.isConnected || calls.length !== 0)
+                throw new Error('handler invoked during creation at ' + i);
+            buttons.push(button);
+        }
+        for (let i = 0; i < n; i += 5) {
+            const button = buttons[i];
+            const handler = button.onclick;
+            if (typeof handler !== 'function' || button.onclick !== handler || seen.has(handler) ||
+                calls.length !== i / 5)
+                throw new Error('incorrect handler identity or unintended invocation at ' + i);
+            seen.add(handler);
+            const expected = 'handler-' + i;
+            if (handler.call(button, event) !== expected || calls.length !== i / 5 + 1)
+                throw new Error('incorrect direct handler invocation at ' + i);
+            const call = calls[calls.length - 1];
+            if (call[0] !== expected || call[1] !== event || call[2] !== button ||
+                button.onclick !== handler || calls.length !== i / 5 + 1)
+                throw new Error('incorrect handler scope, event, receiver or identity at ' + i);
+            checksum += call[0].length;
+        }
+        const elapsed = performance.now() - start;
+        window.compareHandlerButtons = buttons;
+        return JSON.stringify([elapsed, buttons.length, seen.size, calls.length, checksum]);
+    })'''
+    start = time.perf_counter()
+    result = evaluate(f'{script}({iterations})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, count, unique, calls, checksum = json.loads(result)
+    expected_calls = len(range(0, iterations, 5))
+    expected_checksum = sum(len(f'handler-{i}') for i in range(0, iterations, 5))
+    if (count != iterations or unique != expected_calls or calls != expected_calls
+            or checksum != expected_checksum or not page_ms >= 0):
+        raise RuntimeError(f'invalid handler batch: {result}')
+    return page_ms, elapsed
+
+
 def images(evaluate, iterations=1000):
     script = '''(n => {
         const seen = new Set();
@@ -503,6 +551,7 @@ def compare(runners, workload, rounds):
         'urls': ('2,000 URL constructions and href/pathname/search/hash reads (no searchParams)', urls),
         'collections': ('20,000 distinct NodeLists with alternating selectors and indexed reads', collections),
         'events': ('20,000 Event constructions, own isTrusted descriptors and value checks', events),
+        'handlers': ('5,000 detached buttons with onclick attributes, 1,000 direct handler calls', handlers),
         'images': ('1,000 detached Image constructions and dimension checks (no src)', images),
         'srcset': ('200 detached images with 512 srcset densities plus duplicate 1x, DPR 1', srcset),
         'srcset-short': ('200 detached images with 3 srcset densities plus duplicate 1x, DPR 1',
@@ -512,6 +561,7 @@ def compare(runners, workload, rounds):
     warmup = {'encoding': '500 encodeInto calls', 'clone': '100 structuredClone calls',
               'response': '100 empty responses', 'urls': '100 URLs', 'images': '50 detached images',
               'events': '50 Events',
+              'handlers': '50 detached buttons and 10 direct handler calls',
               'srcset': '10 warmup images', 'srcset-short': '10 warmup images',
               'collections': '50 NodeLists', 'detached': '50 style changes and size reads'}.get(
         workload, '500 warmup rows')
@@ -535,10 +585,12 @@ def compare(runners, workload, rounds):
                 elif workload in ('srcset', 'srcset-short'):
                     measure(evaluate, warmup=True)
                     evaluate('window.srcsetImages = null; window.srcsetResult = null; "cleared"')
-                elif workload in ('images', 'detached', 'collections', 'events'):
+                elif workload in ('images', 'detached', 'collections', 'events', 'handlers'):
                     measure(evaluate, 50)
                     if workload == 'events':
                         evaluate('window.compareEvents = null; "cleared"')
+                    elif workload == 'handlers':
+                        evaluate('window.compareHandlerButtons = null; window.compareHandlerCalls = null; "cleared"')
                 else:
                     batch(evaluate, 500)
                 if workload == 'rows':
@@ -586,6 +638,8 @@ if __name__ == '__main__':
                            help='measure creation and indexed reads of distinct querySelectorAll results')
     workloads.add_argument('--events', dest='workload', action='store_const', const='events',
                            help='measure real Event construction and validate identity, values and own isTrusted descriptors')
+    workloads.add_argument('--handlers', dest='workload', action='store_const', const='handlers',
+                           help='measure detached buttons with identical onclick attributes and invoke every fifth handler directly')
     workloads.add_argument('--images', dest='workload', action='store_const', const='images',
                            help='measure detached Image construction and validate dimensions without loading a src')
     workloads.add_argument('--srcset', dest='workload', action='store_const', const='srcset',

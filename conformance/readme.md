@@ -65,6 +65,7 @@ cargo build --locked --release --features servo-render --bin rv8-conformance-ren
 python3 conformance/wpt.py
 python3 conformance/wpt.py --dom-nodes
 python3 conformance/wpt.py --events
+python3 conformance/wpt.py --handlers
 python3 conformance/wpt.py --webidl
 python3 conformance/wpt.py --webidl --reference chromium
 python3 conformance/wpt.py --timeout 30 dom/nodes/Document-getElementById.html
@@ -144,7 +145,8 @@ ran out of time (20 seconds per page by default, including navigation).
 The exit status is zero only if every page passes. `--dom-nodes` selects every
 top-level HTML file in `dom/nodes` containing `testharnessreport.js`.
 `--events` selects those HTML pages plus `.any.js` and `.window.js` in
-`dom/events`, excluding HTTPS, substituted and manual pages. Tests needing
+`dom/events`. `--handlers` uses the same rules in `html/webappapis/scripting/events`.
+Both exclude HTTPS, substituted and manual pages. Tests needing
 testdriver actions can fail or time out even in reference browsers.
 `--webidl` selects such HTML files and window `.any.js` tests at the top level
 of `webidl/ecmascript-binding`, excluding `.https.` files. `--encoding` runs
@@ -254,6 +256,19 @@ The same script runs on every engine. It retains all measured events for the
 loaded RSS sample and releases warmup events before the warm RSS sample.
 No events are dispatched, so this measures construction and validation, not handlers.
 For example, run `python3 conformance/compare.py target/release/rv8-conformance-renderer --events --engines chromium webkit firefox`.
+Use `--handlers` for 50 warmup and 5,000 timed detached buttons, all with the
+same ordinary, non-strict `onclick` attribute. Only every fifth button's
+handler is read and called directly with `.call(button, event)`; no event is
+dispatched. The 1,000 calls must resolve the element's lexical `id`, receive
+the exact event argument and use the button as `this`. Repeated reads must
+return the same function, distinct buttons must have distinct handlers, and
+the call log must show no invocations from attribute assignment or reads.
+Python independently checks the button, handler and invocation counts and
+the returned IDs' length checksum. Timing includes creation, attribute setup,
+selected handler reads, calls and validation, but excludes the shared event's
+construction. All buttons and the call log remain reachable for loaded RSS;
+warmup references are released before warm RSS (without forcing collection).
+For example, run `python3 conformance/compare.py target/release/rv8-conformance-renderer --handlers --engines chromium webkit firefox`.
 Use `--images` for 50 warmup and 1,000 timed detached `new Image(width, height)`
 constructions. Each iteration checks unique identity, the image prototype,
 detachment, empty `src`, and the dimensions as properties and attributes.
