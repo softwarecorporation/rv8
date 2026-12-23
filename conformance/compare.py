@@ -3,7 +3,8 @@
 Reference engines need Python Playwright. Use --baseline for RV8 alone. Each sample
 starts a fresh process, opens one 800x600 page, warms it up and measures one
 batch. Neither timer includes launch or navigation. The page timer measures
-synchronous page work, not paint; the round trip includes the automation API.
+synchronous page work except for srcset workloads, which include asynchronous decode.
+Neither measures paint. The host timer includes automation and any polling.
 RSS is a snapshot, not peak or private memory. It counts shared pages more
 than once and compares a standalone RV8 renderer with a whole headless browser.
 """
@@ -372,6 +373,54 @@ def images(evaluate, iterations=1000):
     return page_ms, elapsed
 
 
+def srcset(evaluate, warmup=False, densities=512):
+    count = 10 if warmup else 200
+    # Change one palette entry so warmup doesn't prime the measured GIF's cache.
+    gif = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='
+    if warmup:
+        gif = gif.replace('AAP///', 'AAP//+')
+    script = '''((n, gif, densities) => {
+        if (window.devicePixelRatio !== 1) throw new Error('srcset requires DPR 1');
+        const candidates = [gif + ' 1x'];
+        // Chromium may prefer a higher-density data URL even at DPR 1.
+        for (let d = 2; d <= densities; ++d) candidates.push('https://img.invalid/' + d + ' ' + d + 'x');
+        const prefix = candidates.join(', ') + ', https://img.invalid/duplicate-';
+        const sets = Array.from({length: n}, (_, i) => prefix + i + ' 1x');
+        const images = window.srcsetImages = [];
+        window.srcsetResult = 'pending';
+        const start = performance.now();
+        for (const set of sets) {
+            const image = new Image();
+            image.srcset = set;
+            images.push(image);
+        }
+        Promise.all(images.map(image => image.decode())).then(() => {
+            const elapsed = performance.now() - start;
+            for (const [i, image] of images.entries()) {
+                if (!image.complete || image.currentSrc !== gif ||
+                    image.naturalWidth !== 1 || image.naturalHeight !== 1)
+                    throw new Error('incorrect srcset image at ' + i + ': ' + image.currentSrc);
+            }
+            window.srcsetResult = JSON.stringify([elapsed, new Set(images).size]);
+        }).catch(error => { window.srcsetResult = JSON.stringify(String(error)); });
+        return 'started';
+    })'''
+    start = time.perf_counter()
+    if evaluate(f'{script}({count}, "{gif}", {densities})') != 'started':
+        raise RuntimeError('srcset batch did not start')
+    while time.perf_counter() - start < 10:
+        result = evaluate('window.srcsetResult')
+        if result != 'pending':
+            elapsed = (time.perf_counter() - start) * 1000
+            data = json.loads(result)
+            if (not isinstance(data, list) or len(data) != 2 or data[1] != count or not data[0] >= 0
+                    or (not warmup and data[0] == 0)):
+                raise RuntimeError(f'invalid srcset batch: {result}')
+            return data[0], elapsed
+        time.sleep(0.005)
+    raise TimeoutError(f'srcset decode timed out for {count} images')
+
+
 def detached_reads(evaluate, iterations=1000):
     script = '''(n => {
         const root = document.querySelector('main');
@@ -408,13 +457,20 @@ def compare(runners, workload, rounds):
         'urls': ('2,000 URL constructions and href/pathname/search/hash reads (no searchParams)', urls),
         'collections': ('20,000 distinct NodeLists with alternating selectors and indexed reads', collections),
         'images': ('1,000 detached Image constructions and dimension checks (no src)', images),
+        'srcset': ('200 detached images with 512 srcset densities plus duplicate 1x, DPR 1', srcset),
+        'srcset-short': ('200 detached images with 3 srcset densities plus duplicate 1x, DPR 1',
+                         lambda evaluate, warmup=False: srcset(evaluate, warmup, 3)),
         'detached': ('1,000 unrelated style changes and detached image size reads', detached_reads),
     }[workload]
     warmup = {'encoding': '500 encodeInto calls', 'clone': '100 structuredClone calls',
               'response': '100 empty responses', 'urls': '100 URLs', 'images': '50 detached images',
+              'srcset': '10 warmup images', 'srcset-short': '10 warmup images',
               'collections': '50 NodeLists', 'detached': '50 style changes and size reads'}.get(
         workload, '500 warmup rows')
     print(f'{label}, {warmup}')
+    page_label, host_label = 'page', 'round trip'
+    if workload in ('srcset', 'srcset-short'):
+        page_label, host_label = 'page through decode', 'host including polls'
     for i in range(rounds):
         names = list(samples)
         offset = i % len(names)
@@ -428,6 +484,9 @@ def compare(runners, workload, rounds):
                     empty_responses(evaluate, 100)
                 elif workload == 'urls':
                     urls(evaluate, 100)
+                elif workload in ('srcset', 'srcset-short'):
+                    measure(evaluate, warmup=True)
+                    evaluate('window.srcsetImages = null; window.srcsetResult = null; "cleared"')
                 elif workload in ('images', 'detached', 'collections'):
                     measure(evaluate, 50)
                 else:
@@ -440,7 +499,7 @@ def compare(runners, workload, rounds):
                 page, trip = measure(evaluate)
                 time.sleep(0.5)
                 sample = (page, trip)
-                line = f'{name} {i+1}: page {page:.2f} ms, round trip {trip:.2f} ms'
+                line = f'{name} {i+1}: {page_label} {page:.2f} ms, {host_label} {trip:.2f} ms'
                 if pid is not None:
                     after, processes = tree_rss(pid)
                     sample += (before, after, after - before)
@@ -452,7 +511,7 @@ def compare(runners, workload, rounds):
     print('Summed RSS can double-count shared pages: standalone renderer vs whole headless browser.')
     for name, runs in samples.items():
         print(name)
-        for label, values in zip(('page ms', 'round trip ms', 'warm RSS MiB',
+        for label, values in zip((page_label + ' ms', host_label + ' ms', 'warm RSS MiB',
                                   'loaded RSS MiB', 'RSS change MiB'), zip(*runs)):
             print(f'  {label}: {median(values):.2f} [{min(values):.2f}, {max(values):.2f}]')
 
@@ -477,6 +536,10 @@ if __name__ == '__main__':
                            help='measure creation and indexed reads of distinct querySelectorAll results')
     workloads.add_argument('--images', dest='workload', action='store_const', const='images',
                            help='measure detached Image construction and validate dimensions without loading a src')
+    workloads.add_argument('--srcset', dest='workload', action='store_const', const='srcset',
+                           help='measure detached image srcset selection through asynchronous decode')
+    workloads.add_argument('--srcset-short', dest='workload', action='store_const', const='srcset-short',
+                           help='run the same decode workload with only 1x, 2x, 3x and duplicate 1x')
     workloads.add_argument('--detached', dest='workload', action='store_const', const='detached',
                            help='read a detached image size after unrelated layout changes')
     parser.set_defaults(workload='rows')

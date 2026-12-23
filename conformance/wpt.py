@@ -12,7 +12,7 @@ from contextlib import ExitStack
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import quote, unquote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 WPT = (ROOT / 'third_party/servo/tests/wpt/tests').resolve()
@@ -138,12 +138,27 @@ URL_MINIMUMS = {
     'url/url-tojson.any.html': 1,
 }
 IMAGE_DECODE_MINIMUMS = {
-    f'html/semantics/embedded-content/the-img-element/decode/{page}.html': count
+    f'html/semantics/embedded-content/the-img-element/{page}.html': count
     for page, count in (
-        ('image-decode', 15),
-        ('image-decode-path-changes', 8),
-        ('image-decode-picture', 8),
-        ('image-decode-with-quick-attach', 9),
+        ('decode/image-decode', 15),
+        ('decode/image-decode-path-changes', 8),
+        ('decode/image-decode-picture', 8),
+        ('decode/image-decode-with-quick-attach', 9),
+        ('decode/image-decode-image-document', 1),
+        ('already-loaded-image-sync-width', 1),
+        ('available-images-onload', 1),
+        ('update-src-complete', 1),
+        ('currentSrc-blob-cache', 1),
+        ('update-the-image-data/current-request-microtask', 1),
+        ('img-picture-ancestor', 4),
+        ('source-relevant-mutations', 1),
+        ('srcset/select-an-image-source', 13),
+        ('srcset/parse-a-srcset-attribute', 236),
+        ('update-the-source-set', 89),
+        ('image-loading-lazy-available', 1),
+        ('image-loading-lazy-use-list-of-available-images', 1),
+        ('current-pixel-density/basic', 14),
+        ('current-pixel-density/error', 7),
     )
 }
 # Static testharness pages only; childnodes-messagechannel-crash.html has no reporter.
@@ -282,14 +297,37 @@ def window_page(script):
 
 
 class WPTServer(ThreadingHTTPServer):
-    # A single module graph can burst past Python's five pending connections.
-    request_queue_size = 64
+    # Document-characterSet-normalization-2 starts 113 iframe loads in one task.
+    request_queue_size = 256
 
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
-        name = unquote(urlsplit(self.path).path).lstrip('/')
+        url = urlsplit(self.path)
+        name = unquote(url.path).lstrip('/')
         body = self.server.generated.get(name)
+        content_type = mimetypes.guess_type(name)[0] or 'application/octet-stream'
+        # Reproduce the two DOM node fixtures without executing server-side Python.
+        if name == 'dom/nodes/encoding.py':
+            params = parse_qs(url.query, keep_blank_values=True, encoding='latin-1')
+            if set(params) != {'label'}:
+                self.send_error(400)
+                return
+            label = escape(params['label'][0])
+            body = f'<!doctype html><meta charset="{label}">'.encode()
+            content_type = 'text/html'
+        elif name == 'common/redirect.py':
+            params = parse_qs(url.query, keep_blank_values=True)
+            target = params.get('location', [''])[0]
+            if (set(params) != {'location'} or not re.fullmatch(r'/[\w.-]+(?:/[\w.-]+)*', target, re.ASCII)
+                    or not local_file(target[1:])):
+                self.send_error(400)
+                return
+            self.send_response(302)
+            self.send_header('Location', target)
+            self.send_header('Content-Length', '0')
+            self.end_headers()
+            return
         if body is None:
             path = local_file(name)
             if not path:
@@ -297,7 +335,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             body = path.read_bytes()
         self.send_response(200)
-        self.send_header('Content-Type', mimetypes.guess_type(name)[0] or 'application/octet-stream')
+        self.send_header('Content-Type', content_type)
         self.send_header('Content-Length', str(len(body)))
         for key, value in self.server.generated_headers.get(name, []):
             self.send_header(key, value)

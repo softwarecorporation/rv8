@@ -87,9 +87,10 @@ done
 python3 conformance/wpt.py --reference chromium encoding/encodeInto.any.html
 ```
 
-`--image-decode` runs 40 checks on four pages. They cover `img.decode()`
-promises, source changes, `<picture>` selection and attachment before decoding
-finishes. They do not measure how much decoding happens without a request.
+`--image-decode` runs 412 checks on 19 pages. They cover `img.decode()`
+promises, attachment, cached and lazy loads, `<picture>` mutations, `srcset`
+parsing, source selection and density-corrected dimensions. They do not
+measure how much decoding happens without a request.
 
 The runner serves the vendored files on `127.0.0.1` and starts a fresh RV8
 renderer per page. To distinguish engine differences from server limitations,
@@ -118,11 +119,13 @@ headers; its window page should report 111 subtests, including failures on
 engines that lack the tested behavior. A reference browser need not pass all
 of them.
 
-The runner does not rewrite tests or supply missing browser APIs. Choose
-trusted, self-contained HTTP pages that load both harness scripts. This static
-server does not implement other WPT custom headers, substitutions, HTTPS,
-multiple origins, server scripts or testdriver. It does not sandbox requests
-made by page code.
+The runner does not rewrite tests or supply missing browser APIs. It serves
+the DOM node suite's `encoding.py?label=…` meta charset document and the
+default `common/redirect.py?location=…` 302 to a local file. It does not
+execute Python fixtures. Choose trusted, self-contained HTTP pages that load
+both harness scripts. Other WPT custom headers, substitutions, HTTPS, multiple
+origins and testdriver remain unsupported. The runner does not sandbox
+requests made by page code.
 
 `PASS` requires an OK harness and at least one subtest, all passing. Smoke
 pages must also report at least the number of checks in `SMOKE_MINIMUMS`.
@@ -233,6 +236,14 @@ Use `--images` for 50 warmup and 1,000 timed detached `new Image(width, height)`
 constructions. Each iteration checks unique identity, the image prototype,
 detachment, empty `src`, and the dimensions as properties and attributes.
 The images remain detached and never receive a `src`, so no image requests run.
+Use `--srcset` to stress long candidate lists at device pixel ratio 1. After
+10 warmup images, each of 200 detached images gets 512 densities and a second
+1x candidate. Page timing starts after string setup and ends when all decode
+promises resolve. The host timer includes polling and checks that every image
+selected the first 1x GIF, completed and decoded at 1×1. The images remain
+reachable for the loaded RSS sample. Use `--srcset-short` as a control with
+only 1x, 2x, 3x and duplicate 1x. Both measure selection through decode,
+not typical page latency or 200 distinct network fetches.
 Use `--detached` for 50 warmup and 1,000 timed changes to a connected element's
 width. Each change is followed by both size reads on a detached, sourceless
 image created with `createElement`, so older builds without `new Image()` can

@@ -2559,6 +2559,54 @@ mod tests {
     }
 
     #[test]
+    fn responsive_images_follow_density_and_atomic_moves() -> Result<(), String> {
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate("data:text/html,<body></body>")?;
+        renderer.evaluate_script_sync(
+            r#"(async () => {
+                const images = [
+                    'data:,a 0.25x, data:,b 0.75x, data:,c 0.5x',
+                    'data:,a 3x, data:,b 1.5x, data:,c 1.75x',
+                    'data:,a 0.5x, data:,b 2x, data:,c 1.25x',
+                    'data:,a 1.4x, data:,b 1.4x, data:,c 0.1x',
+                    'data:,a 10w, data:,b 40w, data:,c 25w',
+                ].map(set => {
+                    const image = new Image();
+                    image.sizes = '20px';
+                    image.srcset = set;
+                    return image;
+                });
+                const left = document.createElement('picture');
+                const right = document.createElement('picture');
+                const source = document.createElement('source');
+                const a = new Image(), b = new Image();
+                document.body.append(left, right);
+                source.srcset = 'data:,s';
+                a.src = 'data:,a';
+                b.src = 'data:,b';
+                left.append(source, a);
+                right.append(b);
+                await Promise.resolve();
+                const urls = images.map(i => i.currentSrc);
+                urls.push(a.currentSrc, b.currentSrc);
+                right.moveBefore(source, b);
+                await Promise.resolve();
+                urls.push(a.currentSrc, b.currentSrc);
+                right.moveBefore(source, null);
+                await Promise.resolve();
+                urls.push(a.currentSrc, b.currentSrc);
+                window.selected = urls.join('|');
+            })().catch(e => window.selected = String(e)); 'started'"#,
+        )?;
+        wait_for_page_value(
+            &mut renderer,
+            "window.selected",
+            "data:,b|data:,b|data:,c|data:,a|data:,c|data:,s|data:,b|data:,a|data:,s|data:,a|data:,b",
+            "responsive image selection at each promise continuation",
+        )
+    }
+
+    #[test]
     fn test_evaluate_script_sync_edge_cases() {
         let mut renderer = ServoRenderer::new(800, 600).expect("servo renderer");
 
