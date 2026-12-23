@@ -1217,13 +1217,47 @@ mod tests {
     }
 
     /// A real click and real key presses reach the page: its own listeners
-    /// run, and its default actions happen.
+    /// run, its default actions happen, and only trusted input activates it.
     fn real_input_reaches_page() -> Result<(), String> {
         // `#` starts the fragment of a URL, so the id selector is written as `%23`.
         let page = "<html><head><style>html,body{margin:0;background:white}%23box{width:240px;height:160px;background:rgb(215,38,61);color:white}</style></head><body><div id='box'>box</div><input id='field' style='position:absolute;left:300px;top:20px;width:200px'><script>window.__log=[];var box=document.getElementById('box');box.addEventListener('mousedown',function(){window.__log.push('down')});box.addEventListener('click',function(e){window.__log.push('click '+(e.clientX|0)+','+(e.clientY|0))});var field=document.getElementById('field');field.addEventListener('keydown',function(e){window.__log.push('key '+e.key)});</script></body></html>";
         let mut renderer = ServoRenderer::new(800, 600)?;
         renderer.navigate(&format!("data:text/html,{page}"))?;
         let log = "window.__log.join('|')";
+        expect_page_value(
+            renderer.evaluate_script_sync(
+                "(() => {
+                    const getter = Object.getOwnPropertyDescriptor(window, 'document').get;
+                    if (getter.call(window) !== document) return false;
+                    try { getter.call(Object.getPrototypeOf(window)); }
+                    catch (e) { return e instanceof TypeError; }
+                    return false;
+                })()",
+            )?,
+            "true",
+            "Window getter rejects its prototype as a receiver",
+        )?;
+        let activation =
+            "[navigator.userActivation.isActive,navigator.userActivation.hasBeenActive].join('|')";
+        expect_page_value(
+            renderer.evaluate_script_sync(activation)?,
+            "false|false",
+            "user activation before input",
+        )?;
+        renderer.evaluate_script_sync("document.getElementById('box').click()")?;
+        expect_page_value(
+            renderer.evaluate_script_sync(log)?,
+            "click 0,0",
+            "the page's log after a synthetic click",
+        )?;
+        expect_page_value(
+            renderer.evaluate_script_sync(activation)?,
+            "false|false",
+            "user activation after a synthetic click",
+        )?;
+        renderer.evaluate_script_sync(
+            "window.__log=[];document.getElementById('box').addEventListener('click',function(e){window.__trustedClick=e.isTrusted})",
+        )?;
 
         // The box fills the top left 240 by 160 pixels of the page.
         renderer.handle_mouse_click_at(120.0, 80.0);
@@ -1232,6 +1266,16 @@ mod tests {
             log,
             "down|click 120,80",
             "the page's log after a click on its box",
+        )?;
+        expect_page_value(
+            renderer.evaluate_script_sync("String(window.__trustedClick)")?,
+            "true",
+            "the real click's trusted flag",
+        )?;
+        expect_page_value(
+            renderer.evaluate_script_sync(activation)?,
+            "true|true",
+            "user activation after a real click",
         )?;
 
         // A click on the input focuses it, and keys then type into it.

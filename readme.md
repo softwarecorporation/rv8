@@ -60,12 +60,11 @@ The eight completion gates for Rover's use of RV8, with which ones pass and what
 - A key or a click is answered after the page has handled it, so the page can be read right after a key and shows its effect. A choice takes a letter typed into it, and an event handler written in a page, such as the `onclick` of a button, runs.
 - A crashed or hung page does not take the host down. `viewportd` runs the engine in a process of its own. It reports a load that does not finish, keeps answering other commands while a load is pending, and a crashed engine ends only that process. `tests/viewportd_tests.rs` checks a server that never answers, a page stuck in script, and a crash.
 - Storage, cookies, IndexedDB, networking, extensions and the optimization modules have unit tests, and `cargo test` passes with the default features.
+- The [Web Platform Tests runner](conformance/readme.md) exercises page scripts against DOM, events, Web Storage, Fetch Response and other selected suites. The renderer also checks that a real click activates the page and a synthetic click does not.
 
 What does not work yet:
 
-- The DOM is exercised only as far as creating and appending an element, reading attributes such as `id` and `textContent`, reading a collection by number, changing a style, measuring layout, and running mouse and key listeners on one page. Other web APIs, including other events, timers, `fetch` and storage, are untested. [TODO.md](TODO.md) lists what is missing.
-- Page script reads collections, the options of a select, `location` and a style by its name. It cannot read what a page lists with timers yet, and `fetch`, storage and events other than mouse and key events are untested.
-- Interface names such as `HTMLElement` are not resolved on the page's global object, so `instanceof` checks against them fail in page script, and `new MouseEvent('click')` fails with `MouseEvent is not a constructor`.
+- The smoke pages cover only a subset of the web platform. Cross-realm event listeners, focus changes and some WebIDL conversions still fail broader suites. The static test server cannot drive tests that require WebDriver input.
 - After a page is stuck in script, a later navigation in the same `viewportd` process does not complete. The host must quit that daemon and start another. A server that never answers does not have this problem: the next navigation loads in the same daemon.
 - Tabs of one `ServoRenderer` share cookies and storage only inside that process: nothing is saved to disk when it ends. The multi-process tab model does not open a tab on macOS, and the `single-process` feature has no effect.
 - Uncaught page-script errors are printed to stdout, which is also the frame channel of `viewportd`.

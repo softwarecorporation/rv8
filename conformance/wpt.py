@@ -57,6 +57,7 @@ RESPONSE_MINIMUMS = {
 SEARCH_PARAMS_CONSTRUCTOR = 'url/urlsearchparams-constructor.any.html'
 SMOKE_MINIMUMS = {
     SEARCH_PARAMS_CONSTRUCTOR: 27,
+    'dom/events/Body-FrameSet-Event-Handlers.html': 48,
     'dom/events/CustomEvent.html': 3,
     'dom/events/Event-constructors.any.html': 14,
     'dom/events/Event-dispatch-throwing.html': 2,
@@ -64,6 +65,7 @@ SMOKE_MINIMUMS = {
     'dom/events/Event-subclasses-constructors.html': 49,
     'dom/events/EventListener-handleEvent.html': 6,
     'dom/events/EventListener-invoke-legacy.html': 6,
+    'dom/events/event-global.html': 8,
     'dom/events/webkit-animation-end-event.html': 13,
     'dom/events/webkit-animation-iteration-event.html': 13,
     'dom/events/webkit-animation-start-event.html': 13,
@@ -107,6 +109,10 @@ SMOKE_MINIMUMS = {
     'html/semantics/scripting-1/the-script-element/module/duplicated-imports-1.html': 1,
     'html/semantics/scripting-1/the-script-element/module/compilation-error-1.html': 1,
     'html/semantics/scripting-1/the-script-element/module/import-subgraph-404.html': 1,
+    'html/webappapis/scripting/events/event-handler-attributes-body-window.html': 140,
+    'html/webappapis/scripting/events/event-handler-attributes-frameset-window.html': 140,
+    'html/webappapis/scripting/events/event-handler-attributes-windowless-body.html': 236,
+    'html/webappapis/scripting/events/event-handler-removal.window.html': 5,
     'webidl/ecmascript-binding/sequence-conversion.html': 8,
     'webidl/ecmascript-binding/class-string-interface.any.html': 8,
     'webidl/ecmascript-binding/builtin-function-properties.any.html': 3,
