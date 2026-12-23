@@ -258,6 +258,22 @@ Use `--collections` for 50 warmup and 20,000 timed `querySelectorAll` calls
 on two children. The selectors alternate. Each result must be a distinct
 one-element list containing the expected node. Compare with `--indexed`,
 which repeatedly reads an existing collection instead of creating new ones.
+
+Use `--selectors` for 200 warmup and 16,000 timed selector calls on six
+detached elements. Four valid selector strings alternate over 4,000 iterations.
+They combine child and descendant combinators, classes, attribute operators,
+`:not()` and `:nth-child()`. Each iteration checks the exact `querySelector()`
+and `closest()` node identities, a positive `matches()` and a negative `matches()`.
+The tiny tree keeps traversal short so the workload focuses on repeated selector
+parsing and matching, though engines may cache parsed selectors.
+Both timers exclude DOM creation, selector strings and expected identities.
+Page time also excludes 60 checks after class mutation, sibling reordering and
+removal. Host time includes those checks. Warmup uses a separate tree and
+releases its closure before warm RSS, without forcing garbage collection.
+Loaded RSS retains all six measured elements, including the removed subtree.
+For example, run `python3 conformance/compare.py target/release/rv8-conformance-renderer --selectors --engines chromium webkit firefox`.
+Short page times can fall within one browser clock tick and report zero.
+
 Use `--events` for 50 warmup and 20,000 timed real `new Event()` constructions.
 Each iteration checks unique identity, the Event prototype, a distinct type,
 alternating initialization flags, initial dispatch state, and cancellation.

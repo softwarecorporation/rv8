@@ -1682,6 +1682,21 @@ mod tests {
             ("document.querySelectorAll('button')[1].id", "two"),
             ("document.body.children[1] === document.querySelectorAll('button')[1]", "true"),
             (
+                "(() => {
+                    const parent = document.createElement('div');
+                    parent.innerHTML = '<i class=yes></i><i></i><i class=yes></i>';
+                    const [a, b, c] = parent.children;
+                    const query = ':nth-child(2 of .yes)';
+                    const snapshot = parent.querySelectorAll(query);
+                    if (snapshot[0] !== c || !c.matches(query)) return false;
+                    b.className = 'yes';
+                    return snapshot[0] === c && parent.querySelector(query) === b &&
+                        !c.matches(query) && b.closest(query) === b &&
+                        parent.querySelector(':nth-last-child(3 of .yes)') === a;
+                })()",
+                "true",
+            ),
+            (
                 r#"(() => {
                     const fragment = document.createDocumentFragment();
                     const parent = document.createElement('section');

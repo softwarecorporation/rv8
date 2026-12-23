@@ -464,6 +464,88 @@ def fragment_ids(evaluate, iterations=10000):
     return page_ms, elapsed
 
 
+def selectors(evaluate, iterations=4000):
+    # Keep the tiny detached DOM, strings and expected identities outside both timers.
+    result = evaluate('''(() => {
+        const root = document.createElement('section');
+        root.className = 'selector-root';
+        const list = document.createElement('ul');
+        list.setAttribute('data-group', 'tiny');
+        root.appendChild(list);
+        const rows = [], leaves = [];
+        for (const key of ['alpha', 'beta']) {
+            const row = document.createElement('li');
+            row.className = 'item';
+            row.setAttribute('data-key', key);
+            row.setAttribute('data-role', 'entry selected');
+            const leaf = document.createElement('span');
+            row.appendChild(leaf);
+            list.appendChild(row);
+            rows.push(row);
+            leaves.push(leaf);
+        }
+        if (root.parentNode !== null || root.isConnected || rows.some(row => row.isConnected))
+            throw new Error('selector tree is not detached');
+        const [a, b] = rows;
+        const queries = [
+            'section.selector-root > ul[data-group="tiny"] > li.item[data-key^="a"]:not(.disabled)',
+            'ul[data-group="tiny"] > li.item[data-key$="beta"]:not([hidden])',
+            'section.selector-root li.item[data-role~="entry"]:nth-child(odd):not(.disabled)',
+            'ul[data-group="tiny"] > li.item[data-role~="entry"]:nth-child(2n):not([hidden])'
+        ];
+        const expected = [a, b, a, b];
+        function checkAll(wanted) {
+            let checks = 0;
+            for (let i = 0; i < queries.length; ++i) {
+                if (root.querySelector(queries[i]) !== wanted[i])
+                    throw new Error('incorrect selector query identity after mutation at ' + i);
+                ++checks;
+                for (let j = 0; j < rows.length; ++j) {
+                    const match = rows[j].parentNode === list && rows[j] === wanted[i];
+                    if (rows[j].matches(queries[i]) !== match ||
+                        leaves[j].closest(queries[i]) !== (match ? rows[j] : null))
+                        throw new Error('incorrect selector matches/closest after mutation at ' + i + ':' + j);
+                    checks += 2;
+                }
+            }
+            return checks;
+        }
+        checkAll(expected);
+        window.compareSelectors = n => {
+            let calls = 0;
+            const start = performance.now();
+            for (let k = 0; k < n; ++k) {
+                const i = k % queries.length, target = expected[i];
+                const j = i % 2, other = rows[1 - j];
+                if (root.querySelector(queries[i]) !== target ||
+                    target.matches(queries[i]) !== true || other.matches(queries[i]) !== false ||
+                    leaves[j].closest(queries[i]) !== target)
+                    throw new Error('incorrect selector identity at ' + k);
+                calls += 4;
+            }
+            const elapsed = performance.now() - start;
+            a.className = 'item disabled';
+            let checks = checkAll([null, b, null, b]);
+            a.className = 'item';
+            list.insertBefore(b, a);
+            checks += checkAll([a, b, b, a]);
+            b.remove();
+            checks += checkAll([a, null, a, null]);
+            return JSON.stringify([elapsed, queries.length, calls, checks]);
+        };
+        return 'ready';
+    })()''')
+    if result != 'ready':
+        raise RuntimeError(f'selector setup failed: {result}')
+    start = time.perf_counter()
+    result = evaluate(f'window.compareSelectors({iterations})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, count, calls, checks = json.loads(result)
+    if count != 4 or calls != 4 * iterations or checks != 60 or not page_ms >= 0:
+        raise RuntimeError(f'invalid selector batch: {result}')
+    return page_ms, elapsed
+
+
 def collections(evaluate, iterations=20000):
     script = '''(n => {
         const root = document.querySelector('main');
@@ -755,6 +837,7 @@ def compare(runners, workload, rounds):
         'urls': ('2,000 URL constructions and href/pathname/search/hash reads (no searchParams)', urls),
         'window-names': ('10,000 live window[name] reads over 100 unique div IDs', window_names),
         'fragment-ids': ('10,000 detached DocumentFragment.getElementById reads over 1,000 unique div IDs', fragment_ids),
+        'selectors': ('16,000 querySelector/matches/closest calls alternating four complex selectors on six detached elements', selectors),
         'collections': ('20,000 distinct NodeLists with alternating selectors and indexed reads', collections),
         'events': ('20,000 Event constructions, own isTrusted descriptors and value checks', events),
         'handlers': ('5,000 detached buttons with onclick attributes, 1,000 direct handler calls', handlers),
@@ -770,6 +853,7 @@ def compare(runners, workload, rounds):
               'response': '100 empty responses', 'urls': '100 URLs', 'images': '50 detached images',
               'window-names': '500 named reads, then remove warmup DOM and closure',
               'fragment-ids': '100 ID reads, then release warmup fragment closure',
+              'selectors': '200 selector calls, then release warmup detached DOM closure',
               'events': '50 Events',
               'handlers': '50 detached buttons and 10 direct handler calls',
               'frames': '3 iframe loads',
@@ -802,6 +886,9 @@ def compare(runners, workload, rounds):
                 elif workload == 'fragment-ids':
                     fragment_ids(evaluate, 100)
                     evaluate('delete window.compareFragmentIds')
+                elif workload == 'selectors':
+                    selectors(evaluate, 50)
+                    evaluate('delete window.compareSelectors')
                 elif workload == 'frames':
                     frames(evaluate, 3)
                 elif workload == 'frame-count':
@@ -872,6 +959,8 @@ if __name__ == '__main__':
                            help='measure 10,000 detached fragment ID reads and validate identity, duplicate order, removal and ID mutation')
     workloads.add_argument('--collections', dest='workload', action='store_const', const='collections',
                            help='measure creation and indexed reads of distinct querySelectorAll results')
+    workloads.add_argument('--selectors', dest='workload', action='store_const', const='selectors',
+                           help='repeat four complex selectors on a tiny detached DOM and validate querySelector/matches/closest after mutations')
     workloads.add_argument('--events', dest='workload', action='store_const', const='events',
                            help='measure real Event construction and validate identity, values and own isTrusted descriptors')
     workloads.add_argument('--handlers', dest='workload', action='store_const', const='handlers',
