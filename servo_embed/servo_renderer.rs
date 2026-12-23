@@ -2388,6 +2388,20 @@ mod tests {
             "true:true:false:true:true:true",
             "child globals inherit live methods from their own realm",
         )?;
+        expect_page_value(
+            renderer.evaluate_script_sync(r#"(() => {
+                const child = window[0];
+                const getter = e => Object.getOwnPropertyDescriptor(e, 'isTrusted').get;
+                const first = new child.Event('one');
+                const second = new child.Event('two');
+                const local = new Event('three');
+                return getter(first) === getter(second) && getter(first) !== getter(local) &&
+                    getter(first) instanceof child.Function && getter(first).call(local) === false &&
+                    Object.getPrototypeOf(first) === child.Event.prototype;
+            })()"#)?,
+            "true",
+            "unforgeable getters belong to the event's realm",
+        )?;
         renderer.evaluate_script_sync(&format!(r#"
             const frame = document.querySelector('iframe');
             const outgoing = frame.contentWindow;
@@ -2776,6 +2790,20 @@ mod tests {
                     lists.every(list => list.length === 0) && touch.touches === lists[0];
             })()"#).expect("synthetic UI events"),
             "true"
+        );
+        assert_eq!(
+            renderer.evaluate_in_page_scope(r#"(() => {
+                const box = document.createElement('div');
+                box.style.cssText = 'position:absolute;left:12px;top:31px;border:3px solid;padding:7px';
+                document.body.append(box);
+                const mouse = new MouseEvent('probe', {clientX:50, clientY:20});
+                let offsets;
+                box.addEventListener('probe', e => offsets = [e.offsetX, e.offsetY]);
+                box.dispatchEvent(mouse);
+                box.remove();
+                return [...offsets, mouse.offsetX, mouse.offsetY].join();
+            })()"#).expect("mouse offsets during and after dispatch"),
+            "35,-14,50,20"
         );
         assert_eq!(
             renderer.evaluate_in_page_scope(r#"(() => {
