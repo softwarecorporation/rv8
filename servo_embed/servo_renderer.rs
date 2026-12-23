@@ -1683,6 +1683,21 @@ mod tests {
             ("document.body.children[1] === document.querySelectorAll('button')[1]", "true"),
             (
                 "(() => {
+                    const root = document.createElement('div');
+                    const child = document.createElementNS('urn:test', 'p:node');
+                    root.appendChild(child);
+                    const live = root.getElementsByTagName('p:node');
+                    if (live[0] !== child || root.getElementsByTagName('p:notnode').length) return false;
+                    for (let i = 0; i < 12; i++) root.getElementsByTagName('tag' + i);
+                    child.remove();
+                    if (live.length || root.getElementsByTagName('p:node').length) return false;
+                    root.appendChild(child);
+                    return live[0] === child && root.getElementsByTagName('p:node')[0] === child;
+                })()",
+                "true",
+            ),
+            (
+                "(() => {
                     const parent = document.createElement('div');
                     parent.innerHTML = '<i class=yes></i><i></i><i class=yes></i>';
                     const [a, b, c] = parent.children;

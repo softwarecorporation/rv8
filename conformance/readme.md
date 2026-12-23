@@ -259,6 +259,19 @@ on two children. The selectors alternate. Each result must be a distinct
 one-element list containing the expected node. Compare with `--indexed`,
 which repeatedly reads an existing collection instead of creating new ones.
 
+Use `--live-tags` for 80 warmup and 20,000 timed `getElementsByTagName` calls
+that alternate `i` and `b` on one detached root. Each call checks the length
+and exact indexed element identities, including nested descendants in tree order.
+The root is itself an `i` and must not appear in its own results.
+At quarter intervals, the loop appends a descendant, reorders siblings and
+removes a subtree. Results retained before timing must update after every
+mutation and still match at the end. Collection object identity is unrestricted.
+Both timers include mutations and validation but exclude tree construction.
+Warmup uses a separate tree and releases its closure before warm RSS without
+forcing garbage collection. Loaded RSS retains the measured root, removed
+subtree and original live results. Short page times may report zero.
+For example, run `python3 conformance/compare.py target/release/rv8-conformance-renderer --live-tags --engines chromium webkit firefox`.
+
 Use `--selectors` for 200 warmup and 16,000 timed selector calls on six
 detached elements. Four valid selector strings alternate over 4,000 iterations.
 They combine child and descendant combinators, classes, attribute operators,

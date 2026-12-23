@@ -546,6 +546,82 @@ def selectors(evaluate, iterations=4000):
     return page_ms, elapsed
 
 
+def live_tags(evaluate, iterations=20000):
+    if iterations <= 0 or iterations % 8:
+        raise ValueError('each quarter needs an equal number of both tags')
+    # Build one detached root and explicit expected identities outside both timers.
+    result = evaluate('''(() => {
+        const root = document.createElement('i');
+        const a = document.createElement('i'), b = document.createElement('b');
+        const c = document.createElement('i'), d = document.createElement('b');
+        const e = document.createElement('i');
+        root.appendChild(a);
+        root.appendChild(b);
+        root.appendChild(c);
+        a.appendChild(d);
+        if (root.parentNode !== null || root.isConnected || a.isConnected)
+            throw new Error('live tag tree is not detached');
+        const tags = ['i', 'b'];
+        const prior = tags.map(tag => root.getElementsByTagName(tag));
+        const expected = [[[a, c], [d, b]], [[a, e, c], [d, b]],
+                          [[c, a, e], [d, b]], [[c, e], [b]]];
+        function check(list, wanted) {
+            if (list.length !== wanted.length || list[wanted.length] !== undefined)
+                throw new Error('incorrect live tag length');
+            for (let j = 0; j < wanted.length; ++j) {
+                if (list[j] !== wanted[j])
+                    throw new Error('incorrect live tag indexed identity at ' + j);
+            }
+        }
+        for (let j = 0; j < tags.length; ++j) check(prior[j], expected[0][j]);
+        window.compareLiveTags = n => {
+            let phase = 0, calls = 0, matches = 0, liveChecks = 0;
+            const start = performance.now();
+            for (let k = 0; k < n; ++k) {
+                if (k === Math.floor(n / 4)) {
+                    b.appendChild(e);
+                    phase = 1;
+                } else if (k === Math.floor(n / 2)) {
+                    root.insertBefore(c, a);
+                    phase = 2;
+                } else if (k === Math.floor(3 * n / 4)) {
+                    a.remove();
+                    phase = 3;
+                }
+                if (k === Math.floor(n / 4) || k === Math.floor(n / 2) ||
+                    k === Math.floor(3 * n / 4)) {
+                    for (let j = 0; j < tags.length; ++j) {
+                        check(prior[j], expected[phase][j]);
+                        ++liveChecks;
+                    }
+                }
+                const i = k % tags.length;
+                const list = root.getElementsByTagName(tags[i]);
+                check(list, expected[phase][i]);
+                matches += list.length;
+                ++calls;
+            }
+            for (let j = 0; j < tags.length; ++j) {
+                check(prior[j], expected[3][j]);
+                ++liveChecks;
+            }
+            return JSON.stringify([performance.now() - start, calls, matches, liveChecks]);
+        };
+        return 'ready';
+    })()''')
+    if result != 'ready':
+        raise RuntimeError(f'live tags setup failed: {result}')
+    start = time.perf_counter()
+    result = evaluate(f'window.compareLiveTags({iterations})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, calls, matches, live_checks = json.loads(result)
+    # The four phases contain 4, 5, 5 and 3 matching descendants per pair of calls.
+    expected = (iterations // 8) * (4 + 5 + 5 + 3)
+    if calls != iterations or matches != expected or live_checks != 8 or not page_ms >= 0:
+        raise RuntimeError(f'invalid live tag batch: {result}')
+    return page_ms, elapsed
+
+
 def collections(evaluate, iterations=20000):
     script = '''(n => {
         const root = document.querySelector('main');
@@ -838,6 +914,7 @@ def compare(runners, workload, rounds):
         'window-names': ('10,000 live window[name] reads over 100 unique div IDs', window_names),
         'fragment-ids': ('10,000 detached DocumentFragment.getElementById reads over 1,000 unique div IDs', fragment_ids),
         'selectors': ('16,000 querySelector/matches/closest calls alternating four complex selectors on six detached elements', selectors),
+        'live-tags': ('20,000 alternating getElementsByTagName calls on one detached root with live mutation checks', live_tags),
         'collections': ('20,000 distinct NodeLists with alternating selectors and indexed reads', collections),
         'events': ('20,000 Event constructions, own isTrusted descriptors and value checks', events),
         'handlers': ('5,000 detached buttons with onclick attributes, 1,000 direct handler calls', handlers),
@@ -854,6 +931,7 @@ def compare(runners, workload, rounds):
               'window-names': '500 named reads, then remove warmup DOM and closure',
               'fragment-ids': '100 ID reads, then release warmup fragment closure',
               'selectors': '200 selector calls, then release warmup detached DOM closure',
+              'live-tags': '80 tag calls, then release warmup detached DOM closure',
               'events': '50 Events',
               'handlers': '50 detached buttons and 10 direct handler calls',
               'frames': '3 iframe loads',
@@ -889,6 +967,9 @@ def compare(runners, workload, rounds):
                 elif workload == 'selectors':
                     selectors(evaluate, 50)
                     evaluate('delete window.compareSelectors')
+                elif workload == 'live-tags':
+                    live_tags(evaluate, 80)
+                    evaluate('delete window.compareLiveTags')
                 elif workload == 'frames':
                     frames(evaluate, 3)
                 elif workload == 'frame-count':
@@ -959,6 +1040,8 @@ if __name__ == '__main__':
                            help='measure 10,000 detached fragment ID reads and validate identity, duplicate order, removal and ID mutation')
     workloads.add_argument('--collections', dest='workload', action='store_const', const='collections',
                            help='measure creation and indexed reads of distinct querySelectorAll results')
+    workloads.add_argument('--live-tags', dest='workload', action='store_const', const='live-tags',
+                           help='repeat detached getElementsByTagName calls and validate indexed identities and prior live results after mutations')
     workloads.add_argument('--selectors', dest='workload', action='store_const', const='selectors',
                            help='repeat four complex selectors on a tiny detached DOM and validate querySelector/matches/closest after mutations')
     workloads.add_argument('--events', dest='workload', action='store_const', const='events',
