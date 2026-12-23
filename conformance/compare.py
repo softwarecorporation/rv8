@@ -312,6 +312,33 @@ def urls(evaluate, iterations=2000):
     return page_ms, elapsed
 
 
+def collections(evaluate, iterations=20000):
+    script = '''(n => {
+        const root = document.querySelector('main');
+        const a = document.createElement('i'), b = document.createElement('b');
+        root.replaceChildren(a, b);
+        const lists = new Set();
+        let count = 0;
+        const start = performance.now();
+        for (let i = 0; i < n; ++i) {
+            const list = root.querySelectorAll(i % 2 ? 'i' : 'b');
+            if (list.length !== 1 || list[0] !== (i % 2 ? a : b))
+                throw new Error('incorrect collection at ' + i);
+            count += list.length;
+            lists.add(list);
+        }
+        return JSON.stringify([performance.now() - start, count, lists.size]);
+    })'''
+    start = time.perf_counter()
+    result = evaluate(f'{script}({iterations})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, count, unique = json.loads(result)
+    if (count != iterations or unique != iterations or not page_ms >= 0
+            or (iterations == 20000 and page_ms == 0)):
+        raise RuntimeError(f'invalid collection batch: {result}')
+    return page_ms, elapsed
+
+
 def images(evaluate, iterations=1000):
     script = '''(n => {
         const seen = new Set();
@@ -379,12 +406,13 @@ def compare(runners, workload, rounds):
         'clone': ('5,000 structuredClone calls (cyclic graph, Date, Map, offset typed array)', structured_clone),
         'response': ('2,000 empty Response constructions and status/body reads', empty_responses),
         'urls': ('2,000 URL constructions and href/pathname/search/hash reads (no searchParams)', urls),
+        'collections': ('20,000 distinct NodeLists with alternating selectors and indexed reads', collections),
         'images': ('1,000 detached Image constructions and dimension checks (no src)', images),
         'detached': ('1,000 unrelated style changes and detached image size reads', detached_reads),
     }[workload]
     warmup = {'encoding': '500 encodeInto calls', 'clone': '100 structuredClone calls',
               'response': '100 empty responses', 'urls': '100 URLs', 'images': '50 detached images',
-              'detached': '50 style changes and size reads'}.get(
+              'collections': '50 NodeLists', 'detached': '50 style changes and size reads'}.get(
         workload, '500 warmup rows')
     print(f'{label}, {warmup}')
     for i in range(rounds):
@@ -400,7 +428,7 @@ def compare(runners, workload, rounds):
                     empty_responses(evaluate, 100)
                 elif workload == 'urls':
                     urls(evaluate, 100)
-                elif workload in ('images', 'detached'):
+                elif workload in ('images', 'detached', 'collections'):
                     measure(evaluate, 50)
                 else:
                     batch(evaluate, 500)
@@ -445,6 +473,8 @@ if __name__ == '__main__':
                            help='measure empty Response creation and validate null body and status')
     workloads.add_argument('--urls', dest='workload', action='store_const', const='urls',
                            help='measure URL construction and validate string fields without reading searchParams')
+    workloads.add_argument('--collections', dest='workload', action='store_const', const='collections',
+                           help='measure creation and indexed reads of distinct querySelectorAll results')
     workloads.add_argument('--images', dest='workload', action='store_const', const='images',
                            help='measure detached Image construction and validate dimensions without loading a src')
     workloads.add_argument('--detached', dest='workload', action='store_const', const='detached',

@@ -1589,6 +1589,24 @@ mod tests {
             ("document.getElementById('two').style.color", "blue"),
             (
                 "(() => {
+                    const {get, set} = Reflect;
+                    try {
+                        Reflect.get = Reflect.set = () => { throw Error('page override'); };
+                        const a = document.createElement('div').style;
+                        const b = document.createElement('div').style;
+                        Object.defineProperty(a, 'cssText', {value: null, writable: false});
+                        Object.defineProperty(a, 'probe', {get() { 'use strict'; return this; }});
+                        return [set(a, 'cssText', 'color:red'), a.cssText === null,
+                                set(b, 'cssText', 'color:blue'), b.color, get(a, 'probe', 37)].join();
+                    } finally {
+                        Reflect.get = get;
+                        Reflect.set = set;
+                    }
+                })()",
+                "false,true,true,blue,37",
+            ),
+            (
+                "(() => {
                     const image = new Image(73, 31);
                     image.style.width = '91px';
                     image.style.height = '47px';

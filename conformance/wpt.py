@@ -57,6 +57,9 @@ RESPONSE_MINIMUMS = {
 SEARCH_PARAMS_CONSTRUCTOR = 'url/urlsearchparams-constructor.any.html'
 SMOKE_MINIMUMS = {
     SEARCH_PARAMS_CONSTRUCTOR: 27,
+    'webidl/ecmascript-binding/put-forwards.html': 11,
+    'css/cssom/CSSKeyframeRule.html': 2,
+    'css/cssom/variable-names.html': 6,
     'encoding/api-basics.any.html': 6,
     'encoding/textencoder-utf16-surrogates.any.html': 7,
     'encoding/textencoder-constructor-non-utf.any.html': 79,
@@ -66,6 +69,8 @@ SMOKE_MINIMUMS = {
     'encoding/textdecoder-mistakes.any.html': 87,
     'encoding/textdecoder-streaming.any.html': 32,
     'dom/nodes/Document-getElementById.html': 18,
+    'dom/nodes/Document-getElementsByTagName.html': 18,
+    'dom/nodes/Element-getElementsByTagName.html': 19,
     'dom/nodes/Document-createTextNode.html': 6,
     'dom/nodes/Element-children.html': 2,
     'dom/nodes/Element-classlist.html': 1420,

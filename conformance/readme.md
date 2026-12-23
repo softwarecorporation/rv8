@@ -190,6 +190,10 @@ distinct HTTP paths, queries and fragments. Each iteration reads and checks
 `href`, `pathname`, `search` and `hash`. Python independently checks the count
 and checksum of the field lengths. The workload never reads `searchParams`,
 so it measures the cost of URLs whose `URLSearchParams` is unused.
+Use `--collections` for 50 warmup and 20,000 timed `querySelectorAll` calls
+on two children. The selectors alternate. Each result must be a distinct
+one-element list containing the expected node. Compare with `--indexed`,
+which repeatedly reads an existing collection instead of creating new ones.
 Use `--images` for 50 warmup and 1,000 timed detached `new Image(width, height)`
 constructions. Each iteration checks unique identity, the image prototype,
 detachment, empty `src`, and the dimensions as properties and attributes.
