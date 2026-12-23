@@ -121,6 +121,8 @@ SMOKE_MINIMUMS = {
     'webidl/ecmascript-binding/sequence-conversion.html': 8,
     'webidl/ecmascript-binding/class-string-interface.any.html': 8,
     'webidl/ecmascript-binding/attributes-accessors-unique-function-objects.html': 1,
+    'webidl/ecmascript-binding/constructors.html': 15,
+    'webidl/ecmascript-binding/default-toJSON-cross-realm.html': 2,
     'webidl/ecmascript-binding/global-immutable-prototype.any.html': 2,
     'webidl/ecmascript-binding/replaceable-setter-throws-if-defineownproperty-fails.html': 8,
     'webidl/ecmascript-binding/builtin-function-properties.any.html': 3,

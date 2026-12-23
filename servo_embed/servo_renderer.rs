@@ -2195,6 +2195,10 @@ mod tests {
                 let request = String::from_utf8_lossy(&request).to_ascii_lowercase();
                 let path = request.split_whitespace().nth(1).unwrap_or("/").to_string();
                 let body = match path.as_str() {
+                    "/realm" => r#"<title>Child</title><script>
+                        window.marker = 'child';
+                        try { parent.observed = parent.marker; } catch {}
+                    </script>"#,
                     "/frame" => r#"<body onbeforeunload="return {toString() {
                         localStorage.calls = String(Number(localStorage.calls) + 1);
                         return '';
@@ -2210,6 +2214,64 @@ mod tests {
             }
         });
         (address, handle)
+    }
+
+    #[test]
+    fn window_access_follows_the_resolved_frame_origin() -> Result<(), String> {
+        let (address, _server) = start_session_server();
+        let (other, _second_server) = start_session_server();
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate(&format!("http://{address}/first"))?;
+        renderer.evaluate_script_sync(r#"
+            window.marker = 'parent';
+            window.results = [];
+            window.loadFrame = (src, sandbox) => {
+                const f = document.createElement('iframe');
+                if (sandbox) f.setAttribute('sandbox', sandbox);
+                f.onload = () => {
+                    const child = f.contentWindow;
+                    try {
+                        results.push([child.marker, child.document.title,
+                            child.window === child, child.parent === window,
+                            child.document === f.contentDocument, child.DOMParser !== DOMParser,
+                            window.observed].join(':'));
+                    } catch {
+                        results.push(f.contentDocument === null && !window.observed ? 'denied' : 'leak');
+                    }
+                };
+                delete window.observed;
+                f.src = src;
+                document.body.append(f);
+                return 'started';
+            }; 'ready'
+        "#)?;
+        for (index, (url, sandbox, expected)) in [
+            ("/realm", "", "child:Child:true:true:true:true:parent"),
+            ("about:blank", "", "::true:true:true:true:"),
+            (&format!("http://{other}/realm"), "", "denied"),
+            ("/realm", "allow-scripts", "denied"),
+            ("about:blank", "allow-scripts", "denied"),
+            ("/realm", "allow-scripts allow-same-origin", "child:Child:true:true:true:true:parent"),
+        ].into_iter().enumerate() {
+            renderer.evaluate_script_sync(&format!("loadFrame('{url}', '{sandbox}')"))?;
+            wait_for_page_value(&mut renderer, &format!("results[{index}]"), expected, url)?;
+        }
+        renderer.evaluate_script_sync(&format!(r#"
+            const frame = document.querySelector('iframe');
+            const outgoing = frame.contentWindow;
+            frame.onload = () => {{
+                try {{ results.push(outgoing.marker); }} catch {{ results.push('denied'); }}
+            }};
+            frame.src = 'http://{other}/realm'; 'started'
+        "#))?;
+        wait_for_page_value(&mut renderer, "results[6]", "denied", "outgoing window")?;
+        expect_page_value(
+            renderer.evaluate_script_sync("const saved = document.querySelector('iframe:last-of-type').contentWindow;
+                document.domain = document.domain;
+                (() => { try { return saved.marker; } catch { return 'denied'; } })()")?,
+            "denied",
+            "one-sided domain changes revoke access through saved references",
+        )
     }
 
     #[test]
