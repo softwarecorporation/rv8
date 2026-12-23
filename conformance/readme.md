@@ -398,6 +398,23 @@ For equivalent work across engines, `--drag-events` runs the same loop with
 and verifies mouse inheritance, zero client X and null data transfer on both ends.
 Run `python3 conformance/compare.py target/release/rv8-conformance-renderer --drag-events --engines chromium webkit firefox`.
 
+Use `--file-lists` for 50 warmup and 2,000 timed detached inputs. The timed
+loop creates each input, sets `type` to `file`, reads `.files` once and stores
+both objects. It never opens a file picker or clones a list. After page timing,
+each input must return the same list on a second read, and distinct inputs
+must have distinct lists. Every list must have `FileList.prototype`, length
+zero and no element at index 0. At indices 0 and 1, bracket reads must return
+`undefined` and `item()` must return `null`. Host time includes validation.
+Warmup references are cleared before warm RSS without forcing collection.
+Loaded RSS retains all measured inputs and lists.
+Run `python3 conformance/compare.py target/release/rv8-conformance-renderer --file-lists --baseline .amp/in/renderer72`.
+
+`--drag-files` reads `DataTransfer.files` 256 times from a store with a text
+item and one 128 KiB file. Each read checks the list length, file name, type
+and size. Only metadata is requested. Host time includes creating the store
+and file. Page time excludes setup. The page retains the store after timing
+and releases a separate eight-read warmup store before measuring RSS.
+
 Use `--handlers` for 50 warmup and 5,000 timed detached buttons, all with the
 same ordinary, non-strict `onclick` attribute. Only every fifth button's
 handler is read and called directly with `.call(button, event)`; no event is

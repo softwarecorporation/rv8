@@ -1032,6 +1032,65 @@ def create_events(evaluate, iterations=5000, *, interface):
     return page_ms, elapsed
 
 
+def file_lists(evaluate, iterations=2000):
+    script = '''(n => {
+        const inputs = [], lists = [];
+        const start = performance.now();
+        for (let i = 0; i < n; ++i) {
+            const input = document.createElement('input');
+            input.type = 'file';
+            inputs.push(input);
+            lists.push(input.files);
+        }
+        const elapsed = performance.now() - start;
+        for (let i = 0; i < n; ++i) {
+            const input = inputs[i], list = lists[i];
+            if (input.type !== 'file' || input.files !== list ||
+                Object.getPrototypeOf(list) !== FileList.prototype || list.length !== 0 ||
+                0 in list || list[0] !== undefined || list[1] !== undefined ||
+                list.item(0) !== null || list.item(1) !== null)
+                throw new Error('incorrect empty FileList at ' + i);
+        }
+        window.compareFileLists = {inputs, lists};
+        return JSON.stringify([elapsed, new Set(inputs).size, new Set(lists).size]);
+    })'''
+    start = time.perf_counter()
+    result = evaluate(f'{script}({iterations})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, inputs, lists = json.loads(result)
+    if inputs != iterations or lists != iterations or not page_ms >= 0:
+        raise RuntimeError(f'invalid FileList batch: {result}')
+    return page_ms, elapsed
+
+
+def drag_files(evaluate, iterations=256):
+    script = '''(n => {
+        const dt = new DataTransfer();
+        const file = new File(['x'.repeat(131072)], 'payload.txt', {type: 'text/plain'});
+        dt.items.add('caption', 'text/plain');
+        dt.items.add(file);
+        let bytes = 0;
+        const start = performance.now();
+        for (let i = 0; i < n; ++i) {
+            const list = dt.files, current = list[0];
+            if (list.length !== 1 || current.name !== 'payload.txt' ||
+                current.type !== 'text/plain' || current.size !== 131072)
+                throw new Error('incorrect file metadata at ' + i);
+            bytes += current.size;
+        }
+        const elapsed = performance.now() - start;
+        window.compareDrag = dt;
+        return JSON.stringify([elapsed, bytes, dt.items.length]);
+    })'''
+    start = time.perf_counter()
+    result = evaluate(f'{script}({iterations})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, size_sum, items = json.loads(result)
+    if size_sum != iterations * 131072 or items != 2 or not page_ms >= 0:
+        raise RuntimeError(f'invalid drag files: {result}')
+    return page_ms, elapsed
+
+
 def handlers(evaluate, iterations=5000):
     script = '''(n => {
         const source = 'window.compareHandlerCalls.push([id, event, this]); return id;';
@@ -1262,6 +1321,8 @@ def compare(runners, workload, rounds):
         'listeners': ('20,000 dispatches of one Event on one EventTarget, 40,000 listener calls', listeners),
         'touch-lists': ('5,000 retained TouchEvents, lists checked after page timing', partial(create_events, interface='TouchEvent')),
         'drag-events': ('5,000 retained DragEvents, defaults checked after page timing', partial(create_events, interface='DragEvent')),
+        'file-lists': ('2,000 detached file inputs and first files reads, empty FileLists checked after page timing', file_lists),
+        'drag-files': ('256 DataTransfer.files metadata reads for a 128 KiB file', drag_files),
         'handlers': ('5,000 detached buttons with onclick attributes, 1,000 direct handler calls', handlers),
         'frames': ('50 sequential same-origin iframe loads', frames),
         'frame-count': ('100,000 window.length reads with 16 child frames', frame_count),
@@ -1284,6 +1345,8 @@ def compare(runners, workload, rounds):
               'listeners': '100 dispatches, then release warmup target, event and listeners',
               'touch-lists': '50 TouchEvents, then release warmup events',
               'drag-events': '50 DragEvents, then release warmup events',
+              'file-lists': '50 file inputs, then release warmup inputs and lists',
+              'drag-files': '8 reads on a separate drag data store',
               'handlers': '50 detached buttons and 10 direct handler calls',
               'frames': '3 iframe loads',
               'frame-count': '16 blank frames and 1,000 warmup reads',
@@ -1333,6 +1396,12 @@ def compare(runners, workload, rounds):
                 elif workload == 'listeners':
                     listeners(evaluate, 100)
                     evaluate('delete window.compareListeners')
+                elif workload == 'file-lists':
+                    file_lists(evaluate, 50)
+                    evaluate('delete window.compareFileLists')
+                elif workload == 'drag-files':
+                    drag_files(evaluate, 8)
+                    evaluate('delete window.compareDrag')
                 elif workload == 'frames':
                     frames(evaluate, 3)
                 elif workload == 'frame-count':
@@ -1425,6 +1494,10 @@ if __name__ == '__main__':
                            help='measure 5,000 retained createEvent DragEvents and validate their defaults')
     workloads.add_argument('--touch-lists', dest='workload', action='store_const', const='touch-lists',
                            help='measure 5,000 retained createEvent TouchEvents without timed TouchList reads (requires --baseline)')
+    workloads.add_argument('--file-lists', dest='workload', action='store_const', const='file-lists',
+                           help='create 2,000 detached file inputs and read their empty FileLists')
+    workloads.add_argument('--drag-files', dest='workload', action='store_const', const='drag-files',
+                           help='read file metadata 256 times from the same drag data store')
     workloads.add_argument('--handlers', dest='workload', action='store_const', const='handlers',
                            help='measure detached buttons with identical onclick attributes and invoke every fifth handler directly')
     workloads.add_argument('--frames', dest='workload', action='store_const', const='frames',

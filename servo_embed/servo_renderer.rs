@@ -1783,6 +1783,44 @@ mod tests {
                 })()",
                 "true,true,true,true,false,true",
             ),
+            (
+                "(() => {
+                    const dt = new DataTransfer(), files = dt.files;
+                    const a = new File(['abc'], 'first', {type:'text/plain', lastModified: 987});
+                    const b = new File(['z'], 'last');
+                    dt.items.add('text', 'text/plain');
+                    const item = dt.items.add(a);
+                    dt.items.add(b);
+                    if (dt.files !== files || item.getAsFile() !== a || files[0] !== a ||
+                        files.item(1) !== b || Object.keys(files).join() !== '0,1') return false;
+                    const desc = Object.getOwnPropertyDescriptor(files, '0');
+                    if (desc.value !== a || desc.writable || !desc.enumerable || !desc.configurable ||
+                        Reflect.set(files, 0, b) || Reflect.set(files, 2, b) ||
+                        Reflect.defineProperty(files, 0, {value: b}) || Reflect.deleteProperty(files, 1)) return false;
+                    files.note = 1;
+                    const copy = structuredClone([files, files]);
+                    dt.items.remove(1);
+                    if (files.length !== 1 || files[0] !== b || 1 in files) return false;
+                    dt.items.clear();
+                    const snapshot = copy[0];
+                    return files.length === 0 && files.item(0) === null && files.note === 1 &&
+                        snapshot instanceof FileList && snapshot === copy[1] && snapshot !== files &&
+                        !('note' in snapshot) && snapshot.length === 2 && snapshot[0] !== a &&
+                        snapshot[0].name === 'first' && snapshot[0].size === 3 &&
+                        snapshot[0].lastModified === 987 && snapshot[1].name === 'last';
+                })()",
+                "true",
+            ),
+            (
+                "(() => {
+                    for (const value of [document.body.childNodes, new Proxy(new DataTransfer().files, {})]) {
+                        try { structuredClone(value); return false; }
+                        catch (e) { if (e.name !== 'DataCloneError') return false; }
+                    }
+                    return true;
+                })()",
+                "true",
+            ),
             ("['+1', '01', '', 'ı', '4294967295'].every(k => document.body.children[k] === undefined)", "true"),
             ("document.body.children[0].tagName", "BUTTON"),
             (

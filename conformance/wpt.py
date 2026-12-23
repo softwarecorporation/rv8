@@ -66,6 +66,13 @@ RESPONSE_MINIMUMS = {
 # A module that never loads can silently skip registering its tests.
 SEARCH_PARAMS_CONSTRUCTOR = 'url/urlsearchparams-constructor.any.html'
 SMOKE_MINIMUMS = {
+    'FileAPI/filelist-section/filelist.html': 7,
+    'clipboard-apis/data-transfer-file-list-change-reference-updates.html': 1,
+    'clipboard-apis/dataTransfer-clearData.html': 1,
+    'html/semantics/forms/the-input-element/files.html': 24,
+    'html/editing/dnd/datastore/datatransfer-constructor-001.html': 1,
+    'html/editing/dnd/datastore/datatransfer-types.html': 5,
+    'html/editing/dnd/datastore/datatransferitemlist-remove.html': 2,
     f'{OFFSCREEN}.constructor.html': 3,
     'html/webappapis/structured-clone/structured-clone-cross-realm-method.html': 4,
     'html/infrastructure/safe-passing-of-structured-data/transfer-errors.window.html': 17,
