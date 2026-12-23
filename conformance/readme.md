@@ -139,7 +139,9 @@ requests made by page code.
 `PASS` requires an OK harness and at least one subtest, all passing. Smoke
 pages must also report at least the number of checks in `SMOKE_MINIMUMS`.
 A missing script can otherwise leave a partial result that looks green.
-`FAIL` lists non-passing subtests. `ERROR` includes harness errors, missing results
+`OPTIONAL` means every non-passing subtest reported an unsupported optional
+feature. It still counts as a non-pass and returns a nonzero exit code.
+`FAIL` lists other non-passing subtests. `ERROR` includes harness errors, missing results
 and renderer failures. `TIMEOUT` means WPT reported a timeout or the renderer
 ran out of time. The default budget including navigation is 20 seconds, or
 120 seconds for pages declaring `<meta name=timeout content=long>` or the
@@ -333,6 +335,26 @@ The same script runs on every engine. It retains all measured events for the
 loaded RSS sample and releases warmup events before the warm RSS sample.
 No events are dispatched, so this measures construction and validation, not handlers.
 For example, run `python3 conformance/compare.py target/release/rv8-conformance-renderer --events --engines chromium webkit firefox`.
+
+Use `--touch-lists --baseline .amp/in/renderer67` for 50 warmup and 5,000 timed
+`document.createEvent('TouchEvent')` calls. The timed loop retains each event
+in an array and checks only its initial Event properties; it never reads
+`touches`, `targetTouches` or `changedTouches`. After page timing, the first
+and last events must each expose three distinct empty TouchLists. Repeated
+reads must preserve each list's identity, and none of those six lists may be
+shared. Each list must have length zero, `item(0) === null` and no indexed
+element. Event identities are also checked after page timing. Host time
+includes these checks. The measured array remains reachable for loaded RSS;
+warmup references are cleared before warm RSS, without forcing collection.
+This workload requires RV8-to-RV8 `--baseline` comparison: desktop Chromium
+and Firefox reject this `createEvent` API, while WebKit returns null TouchLists.
+For example, run `python3 conformance/compare.py target/release/rv8-conformance-renderer --touch-lists --baseline .amp/in/renderer67`.
+
+For equivalent work across engines, `--drag-events` runs the same loop with
+`document.createEvent('DragEvent')`. After timing it checks distinct identities
+and verifies mouse inheritance, zero client X and null data transfer on both ends.
+Run `python3 conformance/compare.py target/release/rv8-conformance-renderer --drag-events --engines chromium webkit firefox`.
+
 Use `--handlers` for 50 warmup and 5,000 timed detached buttons, all with the
 same ordinary, non-strict `onclick` attribute. Only every fifth button's
 handler is read and called directly with `.call(button, event)`; no event is

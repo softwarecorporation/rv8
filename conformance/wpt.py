@@ -58,6 +58,9 @@ RESPONSE_MINIMUMS = {
 # A module that never loads can silently skip registering its tests.
 SEARCH_PARAMS_CONSTRUCTOR = 'url/urlsearchparams-constructor.any.html'
 SMOKE_MINIMUMS = {
+    'orientation-event/motion/create-event.https.html': 1,
+    'orientation-event/orientation/create-event.https.html': 1,
+    'html/editing/dnd/synthetic/001.html': 16,
     SEARCH_PARAMS_CONSTRUCTOR: 27,
     'dom/events/Body-FrameSet-Event-Handlers.html': 48,
     'dom/events/CustomEvent.html': 3,
@@ -307,6 +310,7 @@ WINDOW_NAME_MINIMUMS = {
 }
 
 PAGE_MINIMUMS = {
+    'dom/nodes/Document-createEvent.https.html': 279,
     **WINDOW_NAME_MINIMUMS,
     **SMOKE_MINIMUMS,
     **SEARCH_PARAMS_MINIMUMS,
@@ -585,6 +589,8 @@ def report(name, result):
     elif len(result['tests']) < minimum:
         outcome = 'ERROR'
         print(f'Incomplete report: expected at least {minimum} subtests for {name}')
+    elif set(counts) - {'Pass'} == {'Optional Feature Unsupported'}:
+        outcome = 'OPTIONAL'
     elif set(counts) != {'Pass'}:
         outcome = 'FAIL'
     else:

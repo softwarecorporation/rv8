@@ -2306,6 +2306,26 @@ mod tests {
     }
 
     #[test]
+    fn synthetic_device_events_preserve_measurements() -> Result<(), String> {
+        let (address, _server) = start_session_server();
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate(&format!("http://{address}/first"))?;
+        assert_eq!(renderer.evaluate_script_sync(r#"(() => {
+            const motion = new DeviceMotionEvent('motion', {
+                acceleration: {x: -1.25}, accelerationIncludingGravity: {y: 9.8},
+                rotationRate: {beta: 3}, interval: 16, composed: true
+            });
+            const orientation = new DeviceOrientationEvent('orientation', {alpha: 7, absolute: true});
+            return motion.acceleration === motion.acceleration && motion.acceleration.x === -1.25 &&
+                motion.acceleration.y === null && motion.accelerationIncludingGravity.y === 9.8 &&
+                motion.rotationRate.beta === 3 && motion.interval === 16 && motion.composed &&
+                orientation.alpha === 7 && orientation.beta === null && orientation.absolute &&
+                document.createEvent('DeviceMotionEvent').acceleration === null;
+        })()"#)?, "true");
+        Ok(())
+    }
+
+    #[test]
     fn window_access_follows_the_resolved_frame_origin() -> Result<(), String> {
         let (address, _server) = start_session_server();
         let (other, _second_server) = start_session_server();
@@ -2738,6 +2758,23 @@ mod tests {
                 return key.composed && key.detail === -3 && input.composed &&
                     input.detail === -3 && input.data === 'あ' && !input.isTrusted;
             })()"#).expect("UI event initialization"),
+            "true"
+        );
+        assert_eq!(
+            renderer.evaluate_in_page_scope(r#"(() => {
+                const transfer = new DataTransfer();
+                const drag = new DragEvent('drag', {dataTransfer: transfer, clientX: 42, view: window});
+                const text = document.createEvent('TextEvent');
+                text.initTextEvent('textInput', true, true, window, 'あ');
+                document.body.addEventListener('textInput', () => text.initTextEvent('changed'), {once: true});
+                document.body.dispatchEvent(text);
+                const touch = document.createEvent('TouchEvent');
+                const lists = [touch.touches, touch.targetTouches, touch.changedTouches];
+                return drag instanceof MouseEvent && drag.target === null && drag.clientX === 42 &&
+                    drag.dataTransfer === transfer && text instanceof UIEvent && text.data === 'あ' &&
+                    text.type === 'textInput' && text.view === window && new Set(lists).size === 3 &&
+                    lists.every(list => list.length === 0) && touch.touches === lists[0];
+            })()"#).expect("synthetic UI events"),
             "true"
         );
         assert_eq!(

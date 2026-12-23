@@ -15,6 +15,7 @@ import os
 import subprocess
 import time
 from contextlib import ExitStack, contextmanager
+from functools import partial
 from statistics import median
 
 URL = 'data:text/html,<!doctype html><main></main>'
@@ -818,6 +819,52 @@ def events(evaluate, iterations=20000):
     return page_ms, elapsed
 
 
+def create_events(evaluate, iterations=5000, *, interface):
+    script = '''((n, name) => {
+        const events = [];
+        const start = performance.now();
+        for (let i = 0; i < n; ++i) {
+            const event = document.createEvent(name);
+            if (!(event instanceof Event) || event.type !== '' ||
+                event.bubbles !== false || event.cancelable !== false ||
+                event.composed !== false || event.defaultPrevented !== false ||
+                event.isTrusted !== false || event.target !== null ||
+                event.currentTarget !== null || event.eventPhase !== 0 ||
+                !Number.isFinite(event.timeStamp) || event.timeStamp < 0)
+                throw new Error('incorrect uninitialized ' + name + ' at ' + i);
+            events.push(event);
+        }
+        const elapsed = performance.now() - start;
+        const lists = new Set();
+        for (const event of [events[0], events[n - 1]]) {
+            if (name === 'DragEvent') {
+                if (!(event instanceof DragEvent) || !(event instanceof MouseEvent) ||
+                    event.dataTransfer !== null || event.clientX !== 0)
+                    throw new Error('incorrect DragEvent inheritance or defaults');
+                continue;
+            }
+            for (const key of ['touches', 'targetTouches', 'changedTouches']) {
+                const list = event[key];
+                if (!(list instanceof TouchList) || list.length !== 0 ||
+                    list.item(0) !== null || list[0] !== undefined ||
+                    event[key] !== list || lists.has(list))
+                    throw new Error('incorrect empty TouchList or shared identity: ' + key);
+                lists.add(list);
+            }
+        }
+        window.compareEvents = events;
+        return JSON.stringify([elapsed, events.length, new Set(events).size, lists.size]);
+    })'''
+    start = time.perf_counter()
+    result = evaluate(f'{script}({iterations}, {json.dumps(interface)})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, count, unique, lists = json.loads(result)
+    expected_lists = 6 if interface == 'TouchEvent' else 0
+    if count != iterations or unique != iterations or lists != expected_lists or not page_ms >= 0:
+        raise RuntimeError(f'invalid {interface} batch: {result}')
+    return page_ms, elapsed
+
+
 def handlers(evaluate, iterations=5000):
     script = '''(n => {
         const source = 'window.compareHandlerCalls.push([id, event, this]); return id;';
@@ -1042,6 +1089,8 @@ def compare(runners, workload, rounds):
         'text-writes': ('15,000 data writes on distinct preallocated detached text nodes without ranges', text_writes),
         'collections': ('20,000 distinct NodeLists with alternating selectors and indexed reads', collections),
         'events': ('20,000 Event constructions, own isTrusted descriptors and value checks', events),
+        'touch-lists': ('5,000 retained TouchEvents, lists checked after page timing', partial(create_events, interface='TouchEvent')),
+        'drag-events': ('5,000 retained DragEvents, defaults checked after page timing', partial(create_events, interface='DragEvent')),
         'handlers': ('5,000 detached buttons with onclick attributes, 1,000 direct handler calls', handlers),
         'frames': ('50 sequential same-origin iframe loads', frames),
         'frame-count': ('100,000 window.length reads with 16 child frames', frame_count),
@@ -1060,6 +1109,8 @@ def compare(runners, workload, rounds):
               'observer': '100 changes, then disconnect and release warmup observer and trees',
               'text-writes': '100 text writes, then release warmup detached nodes and closure',
               'events': '50 Events',
+              'touch-lists': '50 TouchEvents, then release warmup events',
+              'drag-events': '50 DragEvents, then release warmup events',
               'handlers': '50 detached buttons and 10 direct handler calls',
               'frames': '3 iframe loads',
               'frame-count': '16 blank frames and 1,000 warmup reads',
@@ -1118,9 +1169,9 @@ def compare(runners, workload, rounds):
                 elif workload in ('srcset', 'srcset-short'):
                     measure(evaluate, warmup=True)
                     evaluate('window.srcsetImages = null; window.srcsetResult = null; "cleared"')
-                elif workload in ('images', 'detached', 'collections', 'events', 'handlers'):
+                elif workload in ('images', 'detached', 'collections', 'events', 'touch-lists', 'drag-events', 'handlers'):
                     measure(evaluate, 50)
-                    if workload == 'events':
+                    if workload in ('events', 'touch-lists', 'drag-events'):
                         evaluate('window.compareEvents = null; "cleared"')
                     elif workload == 'handlers':
                         evaluate('window.compareHandlerButtons = null; window.compareHandlerCalls = null; "cleared"')
@@ -1183,6 +1234,10 @@ if __name__ == '__main__':
                            help='repeat four complex selectors on a tiny detached DOM and validate querySelector/matches/closest after mutations')
     workloads.add_argument('--events', dest='workload', action='store_const', const='events',
                            help='measure real Event construction and validate identity, values and own isTrusted descriptors')
+    workloads.add_argument('--drag-events', dest='workload', action='store_const', const='drag-events',
+                           help='measure 5,000 retained createEvent DragEvents and validate their defaults')
+    workloads.add_argument('--touch-lists', dest='workload', action='store_const', const='touch-lists',
+                           help='measure 5,000 retained createEvent TouchEvents without timed TouchList reads (requires --baseline)')
     workloads.add_argument('--handlers', dest='workload', action='store_const', const='handlers',
                            help='measure detached buttons with identical onclick attributes and invoke every fifth handler directly')
     workloads.add_argument('--frames', dest='workload', action='store_const', const='frames',
@@ -1203,6 +1258,9 @@ if __name__ == '__main__':
                          default=['chromium'])
     targets.add_argument('--baseline', help='compare with another RV8 binary in ten alternating pairs')
     args = parser.parse_args()
+    if args.workload == 'touch-lists' and not args.baseline:
+        parser.error('--touch-lists requires --baseline; desktop Chromium and Firefox reject '
+                     'createEvent("TouchEvent") and WebKit returns null TouchLists')
     print('RV8:', args.binary)
     with ExitStack() as stack:
         url = stack.enter_context(frame_server()) if args.workload == 'frames' else URL
