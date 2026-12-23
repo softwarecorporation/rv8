@@ -298,6 +298,20 @@ Each lookup must return the original element. Page time excludes DOM setup and
 the subsequent rename and removal checks. Host time includes those checks.
 Loaded RSS includes the remaining 98 elements and references to both removed ones.
 
+Use `--fragment-ids` for 10,000 `DocumentFragment.getElementById()` reads over
+1,000 distinct divs with unique IDs in a detached fragment. Each element is
+read ten times, and every read must return the original element. Both timers
+exclude fragment construction. Page time also excludes checks of duplicate-ID
+tree order after reordering and removal, ID property changes, and ID attribute
+removal and restoration. Host time includes those checks. The script verifies
+that the document cannot find the detached IDs and rechecks every fragment ID
+after the mutations. Warmup uses a separate 1,000-element fragment with 100
+timed reads and the same mutation checks, then releases its closure without
+forcing garbage collection. Loaded RSS retains the measured fragment's 999
+remaining elements and a reference to the removed original element.
+For example, run `PLAYWRIGHT_BROWSERS_PATH="$PWD/.amp/in/engines" python3 conformance/compare.py target/release/rv8-conformance-renderer --fragment-ids --engines chromium webkit firefox`.
+Short page times can fall within one browser clock tick and report zero.
+
 Use `--images` for 50 warmup and 1,000 timed detached `new Image(width, height)`
 constructions. Each iteration checks unique identity, the image prototype,
 detachment, empty `src`, and the dimensions as properties and attributes.

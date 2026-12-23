@@ -1682,6 +1682,27 @@ mod tests {
             ("document.querySelectorAll('button')[1].id", "two"),
             ("document.body.children[1] === document.querySelectorAll('button')[1]", "true"),
             (
+                r#"(() => {
+                    const fragment = document.createDocumentFragment();
+                    const parent = document.createElement('section');
+                    const child = document.createElement('span');
+                    parent.append(child);
+                    fragment.append(parent);
+                    for (const id of ['é', '灯', 'x'.repeat(128), '😀'.repeat(80)]) {
+                        child.id = id;
+                        if (fragment.getElementById(id) !== child || window[id] !== undefined) return false;
+                        document.body.append(fragment);
+                        if (fragment.getElementById(id) !== null || window[id] !== child) return false;
+                        fragment.append(parent);
+                        if (window[id] !== undefined || fragment.getElementById(id) !== child) return false;
+                        child.removeAttribute('id');
+                        if (fragment.getElementById(id) !== null) return false;
+                    }
+                    return true;
+                })()"#,
+                "true",
+            ),
+            (
                 "(() => {
                     const list = document.querySelectorAll('button');
                     const proto = NodeList.prototype;

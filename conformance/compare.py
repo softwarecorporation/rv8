@@ -390,6 +390,80 @@ def window_names(evaluate, iterations=100):
     return page_ms, elapsed
 
 
+def fragment_ids(evaluate, iterations=10000):
+    # Construct the detached tree and expected identities outside both timers.
+    result = evaluate('''(() => {
+        const fragment = document.createDocumentFragment();
+        const names = [], rows = [];
+        for (let i = 0; i < 1000; ++i) {
+            const name = 'compare-fragment-' + i;
+            const row = document.createElement('div');
+            row.id = name;
+            fragment.appendChild(row);
+            names.push(name);
+            rows.push(row);
+            if (row.parentNode !== fragment || row.isConnected || document.getElementById(name) !== null)
+                throw new Error('fragment element is not detached at ' + i);
+        }
+        if (new Set(rows).size !== 1000 || fragment.childNodes.length !== 1000 ||
+            fragment.parentNode !== null || fragment.isConnected)
+            throw new Error('incorrect detached fragment setup');
+        window.compareFragmentIds = n => {
+            let reads = 0;
+            const start = performance.now();
+            for (let k = 0; k < n; ++k) {
+                const i = k % names.length;
+                if (fragment.getElementById(names[i]) !== rows[i])
+                    throw new Error('incorrect fragment ID identity at ' + k + ':' + i);
+                ++reads;
+            }
+            const elapsed = performance.now() - start;
+            const duplicate = document.createElement('div');
+            duplicate.id = names[999];
+            fragment.appendChild(duplicate);
+            if (fragment.getElementById(names[999]) !== rows[999])
+                throw new Error('fragment duplicate did not preserve first identity');
+            fragment.insertBefore(duplicate, rows[0]);
+            if (fragment.getElementById(names[999]) !== duplicate)
+                throw new Error('fragment duplicate did not follow reorder');
+            fragment.appendChild(duplicate);
+            if (fragment.getElementById(names[999]) !== rows[999])
+                throw new Error('fragment duplicate did not follow second reorder');
+            rows[999].remove();
+            if (fragment.getElementById(names[999]) !== duplicate)
+                throw new Error('fragment duplicate did not follow first removal');
+            duplicate.remove();
+            if (fragment.getElementById(names[999]) !== null)
+                throw new Error('fragment retained removed ID');
+            const changed = 'compare-fragment-renamed';
+            rows[0].id = changed;
+            if (fragment.getElementById(names[0]) !== null || fragment.getElementById(changed) !== rows[0])
+                throw new Error('fragment ID did not follow property mutation');
+            rows[0].removeAttribute('id');
+            if (fragment.getElementById(changed) !== null || fragment.getElementById('') !== null)
+                throw new Error('fragment ID did not follow attribute removal');
+            rows[0].setAttribute('id', names[0]);
+            for (let i = 0; i < names.length; ++i) {
+                if (fragment.getElementById(names[i]) !== (i === 999 ? null : rows[i]) ||
+                    document.getElementById(names[i]) !== null)
+                    throw new Error('incorrect fragment ID identity after mutations at ' + i);
+            }
+            return JSON.stringify([elapsed, rows.length, reads]);
+        };
+        return 'ready';
+    })()''')
+    if result != 'ready':
+        raise RuntimeError(f'fragment IDs setup failed: {result}')
+    start = time.perf_counter()
+    result = evaluate(f'window.compareFragmentIds({iterations})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, count, reads = json.loads(result)
+    # 10,000 reads can finish within one coarse browser clock tick.
+    if count != 1000 or reads != iterations or not page_ms >= 0:
+        raise RuntimeError(f'invalid fragment ID reads: {result}')
+    return page_ms, elapsed
+
+
 def collections(evaluate, iterations=20000):
     script = '''(n => {
         const root = document.querySelector('main');
@@ -680,6 +754,7 @@ def compare(runners, workload, rounds):
         'response': ('2,000 empty Response constructions and status/body reads', empty_responses),
         'urls': ('2,000 URL constructions and href/pathname/search/hash reads (no searchParams)', urls),
         'window-names': ('10,000 live window[name] reads over 100 unique div IDs', window_names),
+        'fragment-ids': ('10,000 detached DocumentFragment.getElementById reads over 1,000 unique div IDs', fragment_ids),
         'collections': ('20,000 distinct NodeLists with alternating selectors and indexed reads', collections),
         'events': ('20,000 Event constructions, own isTrusted descriptors and value checks', events),
         'handlers': ('5,000 detached buttons with onclick attributes, 1,000 direct handler calls', handlers),
@@ -694,6 +769,7 @@ def compare(runners, workload, rounds):
     warmup = {'encoding': '500 encodeInto calls', 'clone': '100 structuredClone calls',
               'response': '100 empty responses', 'urls': '100 URLs', 'images': '50 detached images',
               'window-names': '500 named reads, then remove warmup DOM and closure',
+              'fragment-ids': '100 ID reads, then release warmup fragment closure',
               'events': '50 Events',
               'handlers': '50 detached buttons and 10 direct handler calls',
               'frames': '3 iframe loads',
@@ -723,6 +799,9 @@ def compare(runners, workload, rounds):
                 elif workload == 'window-names':
                     window_names(evaluate, 5)
                     evaluate("document.querySelector('main').textContent = ''; delete window.compareWindowNames")
+                elif workload == 'fragment-ids':
+                    fragment_ids(evaluate, 100)
+                    evaluate('delete window.compareFragmentIds')
                 elif workload == 'frames':
                     frames(evaluate, 3)
                 elif workload == 'frame-count':
@@ -789,6 +868,8 @@ if __name__ == '__main__':
                            help='measure URL construction and validate string fields without reading searchParams')
     workloads.add_argument('--window-names', dest='workload', action='store_const', const='window-names',
                            help='measure 10,000 live window[name] reads and validate identity, ID changes and removal')
+    workloads.add_argument('--fragment-ids', dest='workload', action='store_const', const='fragment-ids',
+                           help='measure 10,000 detached fragment ID reads and validate identity, duplicate order, removal and ID mutation')
     workloads.add_argument('--collections', dest='workload', action='store_const', const='collections',
                            help='measure creation and indexed reads of distinct querySelectorAll results')
     workloads.add_argument('--events', dest='workload', action='store_const', const='events',
