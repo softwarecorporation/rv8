@@ -2098,6 +2098,17 @@ mod tests {
         );
         renderer.evaluate_script_sync(
             "(() => {
+                const text = document.createTextNode('abcdef');
+                const range = document.createRange();
+                range.setStart(text, 1);
+                range.setEnd(text, 5);
+                text.replaceData(2, 0xffffffff, 'é');
+                if (text.data !== 'abé' || range.startOffset !== 1 || range.endOffset !== 2)
+                    throw Error('oversized replacement must stop at the end of the text');
+            })()",
+        )?;
+        renderer.evaluate_script_sync(
+            "(() => {
                 window.delivery = [];
                 const first = new MutationObserver(records => {
                     delivery.push('a' + records.length);

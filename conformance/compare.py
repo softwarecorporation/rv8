@@ -691,6 +691,60 @@ def observer(evaluate, iterations=10000):
     return page_ms, elapsed
 
 
+def text_writes(evaluate, count=15000):
+    # Preallocate distinct detached nodes and Latin1 strings outside both timers.
+    result = evaluate(r'''(n => {
+        const nodes = [];
+        const values = ['text even', 'caf\u00e9 odd'];
+        for (let i = 0; i < n; ++i) {
+            const node = document.createTextNode('before');
+            if (node.parentNode !== null || node.isConnected || node.data !== 'before')
+                throw new Error('incorrect detached text setup at ' + i);
+            nodes.push(node);
+        }
+        if (new Set(nodes).size !== n)
+            throw new Error('text nodes are not distinct');
+        window.compareTextWrites = () => {
+            const start = performance.now();
+            for (let i = 0; i < nodes.length; ++i)
+                nodes[i].data = values[i % 2];
+            const elapsed = performance.now() - start;
+            let checksum = 0;
+            for (let i = 0; i < nodes.length; ++i) {
+                const value = nodes[i].data;
+                if (value !== values[i % 2] || nodes[i].parentNode !== null || nodes[i].isConnected)
+                    throw new Error('incorrect detached text data at ' + i);
+                checksum += value.length;
+            }
+            // Create the only Range after timing, on a separate detached node.
+            const text = document.createTextNode('range before');
+            const range = document.createRange();
+            range.setStart(text, 2);
+            range.setEnd(text, 5);
+            if (range.startContainer !== text || range.endContainer !== text ||
+                range.startOffset !== 2 || range.endOffset !== 5 || range.collapsed)
+                throw new Error('incorrect positive live Range setup');
+            text.data = 'range after';
+            if (text.data !== 'range after' || range.startContainer !== text ||
+                range.endContainer !== text || range.startOffset !== 0 ||
+                range.endOffset !== 0 || !range.collapsed)
+                throw new Error('text replacement did not reset live Range offsets');
+            return JSON.stringify([elapsed, nodes.length, checksum, 1]);
+        };
+        return 'ready';
+    })(''' + str(count) + ')')
+    if result != 'ready':
+        raise RuntimeError(f'text writes setup failed: {result}')
+    start = time.perf_counter()
+    result = evaluate('window.compareTextWrites()')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, written, checksum, positive = json.loads(result)
+    expected = (count + 1) // 2 * len('text even') + count // 2 * len('caf\u00e9 odd')
+    if written != count or checksum != expected or positive != 1 or not page_ms >= 0:
+        raise RuntimeError(f'invalid text writes batch: {result}')
+    return page_ms, elapsed
+
+
 def collections(evaluate, iterations=20000):
     script = '''(n => {
         const root = document.querySelector('main');
@@ -985,6 +1039,7 @@ def compare(runners, workload, rounds):
         'selectors': ('16,000 querySelector/matches/closest calls alternating four complex selectors on six detached elements', selectors),
         'live-tags': ('20,000 alternating getElementsByTagName calls on one detached root with live mutation checks', live_tags),
         'observer': ('10,000 unrelated text data changes at depth 100 with a live detached MutationObserver', observer),
+        'text-writes': ('15,000 data writes on distinct preallocated detached text nodes without ranges', text_writes),
         'collections': ('20,000 distinct NodeLists with alternating selectors and indexed reads', collections),
         'events': ('20,000 Event constructions, own isTrusted descriptors and value checks', events),
         'handlers': ('5,000 detached buttons with onclick attributes, 1,000 direct handler calls', handlers),
@@ -1003,6 +1058,7 @@ def compare(runners, workload, rounds):
               'selectors': '200 selector calls, then release warmup detached DOM closure',
               'live-tags': '80 tag calls, then release warmup detached DOM closure',
               'observer': '100 changes, then disconnect and release warmup observer and trees',
+              'text-writes': '100 text writes, then release warmup detached nodes and closure',
               'events': '50 Events',
               'handlers': '50 detached buttons and 10 direct handler calls',
               'frames': '3 iframe loads',
@@ -1044,6 +1100,9 @@ def compare(runners, workload, rounds):
                 elif workload == 'observer':
                     observer(evaluate, 100)
                     evaluate('window.compareObserverCleanup(); "cleared"')
+                elif workload == 'text-writes':
+                    text_writes(evaluate, 100)
+                    evaluate('delete window.compareTextWrites')
                 elif workload == 'frames':
                     frames(evaluate, 3)
                 elif workload == 'frame-count':
@@ -1118,6 +1177,8 @@ if __name__ == '__main__':
                            help='repeat detached getElementsByTagName calls and validate indexed identities and prior live results after mutations')
     workloads.add_argument('--observer', dest='workload', action='store_const', const='observer',
                            help='change unrelated detached text data 10,000 times at depth 100 with a live MutationObserver and validate records')
+    workloads.add_argument('--text-writes', dest='workload', action='store_const', const='text-writes',
+                           help='set data on 15,000 distinct preallocated detached text nodes without ranges, then validate values and a positive live Range')
     workloads.add_argument('--selectors', dest='workload', action='store_const', const='selectors',
                            help='repeat four complex selectors on a tiny detached DOM and validate querySelector/matches/closest after mutations')
     workloads.add_argument('--events', dest='workload', action='store_const', const='events',

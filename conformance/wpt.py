@@ -11,6 +11,7 @@ import time
 from collections import Counter
 from contextlib import ExitStack
 from html import escape
+from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlsplit
@@ -113,6 +114,9 @@ SMOKE_MINIMUMS = {
     'dom/nodes/Node-nodeValue.html': 7,
     'dom/nodes/Node-properties.html': 726,
     'dom/nodes/Node-textContent.html': 81,
+    'dom/nodes/query-target-in-load-event.html': 1,
+    'dom/ranges/Range-mutations-dataChange.html': 2808,
+    'dom/ranges/Range-mutations-replaceData.html': 1146,
     'dom/nodes/remove-unscopable.html': 6,
     'dom/nodes/MutationObserver-childList.html': 38,
     'dom/nodes/MutationObserver-attributes.html': 42,
@@ -410,6 +414,24 @@ def window_page(script):
 <div id=log></div><script src="/{quote(script)}"></script>'''.encode(), variants
 
 
+class PageTimeout(HTMLParser):
+    seconds = 20
+
+    def handle_starttag(self, tag, attrs):
+        if tag == 'meta':
+            meta = dict(attrs)
+            if meta.get('name') == 'timeout' and meta.get('content') == 'long':
+                self.seconds = 120
+
+
+def default_timeout(page, generated):
+    name = page.partition('?')[0]
+    html = generated[name] if name in generated else local_file(name).read_bytes()
+    parser = PageTimeout()
+    parser.feed(html.decode('utf-8', errors='replace'))
+    return parser.seconds
+
+
 class WPTServer(ThreadingHTTPServer):
     # Document-characterSet-normalization-2 starts 113 iframe loads in one task.
     request_queue_size = 256
@@ -616,10 +638,10 @@ def main():
                         help='run static DOM collection, NodeList and dataset window testharness pages')
     suites.add_argument('--storage-properties', action='store_const', dest='selection', const=STORAGE_PROPERTY_MINIMUMS,
                         help='run Web Storage property access tests for localStorage and sessionStorage')
-    parser.add_argument('--timeout', type=int, default=20, help='seconds per page')
+    parser.add_argument('--timeout', type=int, help='override page budget (default 20s, 120s for long WPT pages)')
     parser.add_argument('--max-rss-mib', type=int, help='sampled RV8 renderer RSS budget (default 768 MiB)')
     args = parser.parse_args()
-    if args.timeout <= 0:
+    if args.timeout is not None and args.timeout <= 0:
         parser.error('timeout must be positive')
     if args.max_rss_mib is not None and (args.reference or args.max_rss_mib <= 0):
         parser.error('--max-rss-mib requires RV8 and a positive budget')
@@ -692,10 +714,11 @@ def main():
         for page in pages:
             try:
                 url = f'http://127.0.0.1:{server.server_port}/{quote(page, safe="/?=()|")}'
+                timeout = args.timeout or default_timeout(page, generated)
                 if args.reference:
-                    result = run_reference(url, args.timeout, browser)
+                    result = run_reference(url, timeout, browser)
                 else:
-                    result = run(url, args.timeout, args.renderer, args.max_rss_mib or 768)
+                    result = run(url, timeout, args.renderer, args.max_rss_mib or 768)
                 outcome = report(page, result)
                 subtests.update(status for status, _, _ in result['tests'])
             except TimeoutError as error:

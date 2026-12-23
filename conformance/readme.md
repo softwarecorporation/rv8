@@ -141,7 +141,10 @@ pages must also report at least the number of checks in `SMOKE_MINIMUMS`.
 A missing script can otherwise leave a partial result that looks green.
 `FAIL` lists non-passing subtests. `ERROR` includes harness errors, missing results
 and renderer failures. `TIMEOUT` means WPT reported a timeout or the renderer
-ran out of time (20 seconds per page by default, including navigation).
+ran out of time. The default budget including navigation is 20 seconds, or
+120 seconds for pages declaring `<meta name=timeout content=long>` or the
+equivalent script metadata. `--timeout` overrides both budgets for RV8 and
+reference browsers. It does not change the in-page WPT harness timeout.
 The runner sets `RV8_LOAD_TIMEOUT_SECS` in each child to the page budget so
 the renderer's standalone 60-second limit cannot cut a longer test short.
 The RV8 runner samples renderer RSS with `ps` every 200 ms, including while a
@@ -151,9 +154,8 @@ process. This is a sampled safety budget, not a hard limit or a memory
 benchmark. It does not apply to Playwright reference browsers.
 The exit status is zero only if every page passes. `--dom-nodes` selects every
 top-level HTML file in `dom/nodes` containing `testharnessreport.js`.
-The six `NodeList-static-length-getter-tampered` pages declare a long WPT
-timeout and can exceed the runner's default budget during navigation. Use
-the same explicit budget for all engines when comparing the suite.
+The six `NodeList-static-length-getter-tampered` pages and the smoke tests
+for live Range updates declare a long WPT timeout.
 `--events` selects those HTML pages plus `.any.js` and `.window.js` in
 `dom/events`. `--handlers` uses the same rules in `html/webappapis/scripting/events`.
 Both exclude HTTPS, substituted and manual pages. Tests needing
@@ -288,6 +290,22 @@ and releases its observer and closures before warm RSS, without forcing garbage
 collection. Loaded RSS retains both measured trees and their live observer.
 Short page times may report zero.
 For example, run `python3 conformance/compare.py target/release/rv8-conformance-renderer --observer --engines chromium webkit firefox`.
+
+Use `--text-writes` for 100 warmup and 15,000 timed `.data` writes on distinct,
+preallocated detached text nodes with no ranges. Each node receives one write,
+alternating the Latin1 strings `text even` and `café odd` (the latter includes
+a non-ASCII character). Every resulting value and node's detachment are checked
+after the page timer; Python checks the node count and string-length checksum.
+A separate detached text node then gets a live Range with nonzero start and
+end offsets. Replacing its `.data` must keep both boundary containers and reset
+both offsets to zero. This positive check is outside page timing and creates
+the Range only after the timed writes.
+Both timers exclude node allocation and string setup. Page time includes only
+the write loop; host time includes readback validation and the positive Range
+check. Warmup uses separate nodes and releases its closure before warm RSS,
+without forcing garbage collection. Loaded RSS retains all measured nodes
+through their closure. Short page times may report zero.
+For example, run `python3 conformance/compare.py target/release/rv8-conformance-renderer --text-writes --engines chromium webkit firefox`.
 
 Use `--selectors` for 200 warmup and 16,000 timed selector calls on six
 detached elements. Four valid selector strings alternate over 4,000 iterations.
