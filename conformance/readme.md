@@ -78,6 +78,12 @@ python3 conformance/wpt.py --response --timeout 15
 for engine in chromium webkit firefox; do
     python3 conformance/wpt.py --response --timeout 15 --reference "$engine"
 done
+python3 -Bu conformance/wpt.py --collections
+python3 -Bu conformance/wpt.py --storage-properties
+for engine in chromium firefox webkit; do
+    python3 -Bu conformance/wpt.py --collections --reference "$engine"
+    python3 -Bu conformance/wpt.py --storage-properties --reference "$engine"
+done
 python3 conformance/wpt.py --reference chromium encoding/encodeInto.any.html
 ```
 
@@ -161,6 +167,35 @@ The suite excludes whole pages rather than filtering individual subtests:
 - The realm tests, `response-clone-iframe` and `multi-globals/` require other
   windows or frames. Worker variants are outside this window suite.
 - `many-empty-chunks-crash.html` has no testharness report.
+
+### DOM collections
+
+`--collections` runs 111 checks across 19 static window pages.
+`COLLECTION_MINIMUMS` lists each page's minimum report size. The suite includes
+all nine testharness HTML pages in `dom/collections`, its
+`HTMLCollection-live-mutations.window.js` wrapper, and
+`dom/nodes/NodeList-live-mutations.window.html` and `NodeList-Iterable.html`.
+It also covers seven `dataset` pages under `html/dom/elements/global-attributes`.
+The three `.window.js` sources have no `META` directives or custom headers.
+They use the runner's standard window wrapper without extra dependencies.
+
+The checks cover live mutations, iteration, indexed and named property
+descriptors, assignment, deletion, expandos, `DOMStringMap`, and `NamedNodeMap`.
+`childnodes-messagechannel-crash.html` is excluded because it has no
+testharness scripts or completion report. Running that crash-only page here
+would test a missing reporter, not whether the browser crashes.
+
+Firefox 153.0 and WebKit 26.5 pass all 111 checks. Chromium 151.0.7922.34
+reports 110 passes and one failure in `HTMLCollection-as-prototype.html`,
+`HTMLCollection as a prototype and setting own properties`. Assignment through
+an object whose prototype is an HTMLCollection returns the named element
+instead of the expected own property value `"foo"`. The suite retains that
+failure rather than excluding the page.
+
+`--storage-properties` runs 64 checks on seven Web Storage pages. It exercises
+the same WebIDL property hooks through `localStorage` and `sessionStorage`,
+including direct assignment, descriptors, built-in names, symbols and enumeration.
+It does not cover quotas, persistence or storage events across windows.
 
 ## Compare synchronous page work
 

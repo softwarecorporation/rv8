@@ -146,11 +146,44 @@ IMAGE_DECODE_MINIMUMS = {
         ('image-decode-with-quick-attach', 9),
     )
 }
+# Static testharness pages only; childnodes-messagechannel-crash.html has no reporter.
+COLLECTION_MINIMUMS = {
+    'dom/collections/HTMLCollection-as-prototype.html': 2,
+    'dom/collections/HTMLCollection-delete.html': 4,
+    'dom/collections/HTMLCollection-empty-name.html': 7,
+    'dom/collections/HTMLCollection-iterator.html': 6,
+    'dom/collections/HTMLCollection-live-mutations.window.html': 5,
+    'dom/collections/HTMLCollection-own-props.html': 8,
+    'dom/collections/HTMLCollection-supported-property-indices.html': 7,
+    'dom/collections/HTMLCollection-supported-property-names.html': 6,
+    'dom/collections/domstringmap-supported-property-names.html': 5,
+    'dom/collections/namednodemap-supported-property-names.html': 3,
+    'dom/nodes/NodeList-Iterable.html': 8,
+    'dom/nodes/NodeList-live-mutations.window.html': 4,
+    'html/dom/elements/global-attributes/dataset.html': 8,
+    'html/dom/elements/global-attributes/dataset-binding.window.html': 4,
+    'html/dom/elements/global-attributes/dataset-delete.html': 9,
+    'html/dom/elements/global-attributes/dataset-enumeration.html': 2,
+    'html/dom/elements/global-attributes/dataset-get.html': 10,
+    'html/dom/elements/global-attributes/dataset-prototype.html': 2,
+    'html/dom/elements/global-attributes/dataset-set.html': 11,
+}
+STORAGE_PROPERTY_MINIMUMS = {
+    'webstorage/defineProperty.window.html': 12,
+    'webstorage/set.window.html': 20,
+    'webstorage/storage_builtins.window.html': 2,
+    'webstorage/storage_indexing.window.html': 8,
+    'webstorage/storage_enumerate.window.html': 4,
+    'webstorage/storage_supported_property_names.window.html': 4,
+    'webstorage/symbol-props.window.html': 14,
+}
 PAGE_MINIMUMS = {
     **SMOKE_MINIMUMS,
     **SEARCH_PARAMS_MINIMUMS,
     **URL_MINIMUMS,
     **IMAGE_DECODE_MINIMUMS,
+    **COLLECTION_MINIMUMS,
+    **STORAGE_PROPERTY_MINIMUMS,
     **STRUCTURED_CLONE_MINIMUMS,
     **RESPONSE_MINIMUMS,
     'encoding/idlharness.any.html': 57,
@@ -390,6 +423,10 @@ def main():
                         help='run URL parsing, origin, setter and serialization tests')
     suites.add_argument('--image-decode', action='store_const', dest='selection', const=IMAGE_DECODE_MINIMUMS,
                         help='run HTML image decode, source changes, picture and attachment tests')
+    suites.add_argument('--collections', action='store_const', dest='selection', const=COLLECTION_MINIMUMS,
+                        help='run static DOM collection, NodeList and dataset window testharness pages')
+    suites.add_argument('--storage-properties', action='store_const', dest='selection', const=STORAGE_PROPERTY_MINIMUMS,
+                        help='run Web Storage property access tests for localStorage and sessionStorage')
     parser.add_argument('--timeout', type=int, default=20, help='seconds per page')
     args = parser.parse_args()
     if args.timeout <= 0:

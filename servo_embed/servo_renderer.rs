@@ -1574,6 +1574,27 @@ mod tests {
             ("document.querySelectorAll('button').length", "2"),
             ("document.querySelectorAll('button')[1].id", "two"),
             ("document.body.children[1] === document.querySelectorAll('button')[1]", "true"),
+            (
+                "(() => {
+                    const parent = document.createElement('div');
+                    const first = document.createElement('i');
+                    parent.append(first);
+                    const snapshot = parent.querySelectorAll('i'), live = parent.childNodes;
+                    const before = snapshot[0] === live[0];
+                    first.remove();
+                    const other = new Proxy({}, {});
+                    Object.defineProperty(NodeList.prototype, '1', {
+                        configurable: true, get() { return this; }
+                    });
+                    try {
+                        return [before, snapshot[0] === first, live[0] === undefined,
+                                Reflect.get(snapshot, '1', other) === other,
+                                Reflect.deleteProperty(snapshot, '0'),
+                                Reflect.deleteProperty(live, '0')].join();
+                    } finally { delete NodeList.prototype[1]; }
+                })()",
+                "true,true,true,true,false,true",
+            ),
             ("['+1', '01', '', 'ı', '4294967295'].every(k => document.body.children[k] === undefined)", "true"),
             ("document.body.children[0].tagName", "BUTTON"),
             (
