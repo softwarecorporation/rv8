@@ -158,8 +158,8 @@ the same explicit budget for all engines when comparing the suite.
 `dom/events`. `--handlers` uses the same rules in `html/webappapis/scripting/events`.
 Both exclude HTTPS, substituted and manual pages. Tests needing
 testdriver actions can fail or time out even in reference browsers.
-`--window-names --timeout 120` runs 18 static HTML pages for named and indexed
-Window access. The long deletion test performs 200,000 assertions. The suite
+`--window-names --timeout 120` runs 19 static HTML pages for named and indexed
+Window access and prototype identity. The long deletion test performs 200,000 assertions. The suite
 excludes substituted cross-origin tests and generated navigation scripts.
 `--webidl` selects such HTML files and window `.any.js` tests at the top level
 of `webidl/ecmascript-binding`, excluding `.https.` files. `--encoding` runs

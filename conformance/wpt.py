@@ -119,6 +119,7 @@ SMOKE_MINIMUMS = {
     'html/webappapis/scripting/events/invalid-uncompiled-raw-handler-compiled-late.window.html': 1,
     'html/webappapis/scripting/events/invalid-uncompiled-raw-handler-compiled-once.window.html': 1,
     'html/webappapis/scripting/events/invalid-uncompiled-raw-handler-keeps-position.window.html': 1,
+    'html/browsers/the-window-object/window-prototype-chain.html': 5,
     'webidl/ecmascript-binding/sequence-conversion.html': 8,
     'webidl/ecmascript-binding/class-string-interface.any.html': 8,
     'webidl/ecmascript-binding/attributes-accessors-unique-function-objects.html': 1,
@@ -269,6 +270,7 @@ WINDOW_NAME_MINIMUMS = {
     f'{WINDOW_DIR}/window-indexed-properties-delete-no-cache.html': 2,
     f'{WINDOW_DIR}/window-indexed-properties-strict.html': 6,
     f'{WINDOW_DIR}/window-indexed-properties.html': 7,
+    f'{WINDOW_DIR}/window-prototype-chain.html': 5,
 }
 
 PAGE_MINIMUMS = {

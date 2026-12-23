@@ -1888,6 +1888,8 @@ mod tests {
             ("document.querySelectorAll('button')[0].id", "one"),
             ("location.protocol", "data:"),
             ("window.innerWidth", "800"),
+            ("window.addEventListener('probe', () => window.__heard = true, {once:true}); window.dispatchEvent(new Event('probe')); window.__heard", "true"),
+            ("typeof window.one", "undefined"),
             ("getComputedStyle(document.body).display", "block"),
             ("this === window", "true"),
             ("typeof window.__kept", "undefined"),
@@ -2262,6 +2264,23 @@ mod tests {
             renderer.evaluate_script_sync(&format!("loadFrame('{url}', '{sandbox}')"))?;
             wait_for_page_value(&mut renderer, &format!("results[{index}]"), expected, url)?;
         }
+        expect_page_value(
+            renderer.evaluate_script_sync(r#"(() => {
+                const child = window[0];
+                const proto = child.EventTarget.prototype;
+                const inherited = proto.addEventListener;
+                proto.addEventListener = function () { return this === child; };
+                const bound = child.addEventListener();
+                delete proto.addEventListener;
+                const absent = !('addEventListener' in child);
+                proto.addEventListener = inherited;
+                return [child instanceof child.Window, child instanceof child.EventTarget,
+                    child instanceof Window, bound, absent,
+                    window.addEventListener === EventTarget.prototype.addEventListener].join(':');
+            })()"#)?,
+            "true:true:false:true:true:true",
+            "child globals inherit live methods from their own realm",
+        )?;
         renderer.evaluate_script_sync(&format!(r#"
             const frame = document.querySelector('iframe');
             const outgoing = frame.contentWindow;
