@@ -1444,12 +1444,30 @@ mod tests {
             "Signed in",
             "the first tab after signing in",
         )?;
+        let accessor = "Object.getOwnPropertyDescriptor(Element.prototype, 'id')";
+        renderer.evaluate_in_tab(0, &format!("{accessor}.get.marker = 'first'"))?;
 
         // The second tab opens while the first one stays open, and it is signed in too.
         let second = renderer.open_tab(&format!("http://{address}/home"))?;
         if renderer.tab_count() != 2 {
             return Err(format!("{} tabs are open, not 2", renderer.tab_count()));
         }
+        expect_page_value(
+            renderer.evaluate_in_tab(second, &format!(r#"(() => {{
+                const {{get, set}} = {accessor};
+                const node = document.createElement('div');
+                delete Element.prototype.id;
+                set.call(node, 'second');
+                return [get.marker, get.name, set.name, get.length, set.length, get.call(node)].join(':');
+            }})()"#))?,
+            ":get id:set id:0:1:second",
+            "a fresh tab has independent accessors that remain callable after deletion",
+        )?;
+        expect_page_value(
+            renderer.evaluate_in_tab(0, &format!("{accessor}.get.marker"))?,
+            "first",
+            "the original tab retains its own accessor",
+        )?;
         expect_page_value(
             title(&mut renderer, second)?,
             "Welcome back",

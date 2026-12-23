@@ -63,7 +63,7 @@ files relative to `third_party/servo/tests/wpt/tests/`:
 ```bash
 cargo build --locked --release --features servo-render --bin rv8-conformance-renderer
 python3 conformance/wpt.py
-python3 conformance/wpt.py --dom-nodes
+python3 conformance/wpt.py --dom-nodes --timeout 120
 python3 conformance/wpt.py --events
 python3 conformance/wpt.py --handlers
 python3 conformance/wpt.py --webidl
@@ -149,6 +149,9 @@ process. This is a sampled safety budget, not a hard limit or a memory
 benchmark. It does not apply to Playwright reference browsers.
 The exit status is zero only if every page passes. `--dom-nodes` selects every
 top-level HTML file in `dom/nodes` containing `testharnessreport.js`.
+The six `NodeList-static-length-getter-tampered` pages declare a long WPT
+timeout and can exceed the runner's default budget during navigation. Use
+the same explicit budget for all engines when comparing the suite.
 `--events` selects those HTML pages plus `.any.js` and `.window.js` in
 `dom/events`. `--handlers` uses the same rules in `html/webappapis/scripting/events`.
 Both exclude HTTPS, substituted and manual pages. Tests needing

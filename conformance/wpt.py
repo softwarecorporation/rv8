@@ -120,6 +120,8 @@ SMOKE_MINIMUMS = {
     'html/webappapis/scripting/events/invalid-uncompiled-raw-handler-keeps-position.window.html': 1,
     'webidl/ecmascript-binding/sequence-conversion.html': 8,
     'webidl/ecmascript-binding/class-string-interface.any.html': 8,
+    'webidl/ecmascript-binding/attributes-accessors-unique-function-objects.html': 1,
+    'webidl/ecmascript-binding/replaceable-setter-throws-if-defineownproperty-fails.html': 8,
     'webidl/ecmascript-binding/builtin-function-properties.any.html': 3,
     'webidl/ecmascript-binding/class-string-iterator-prototype-object.any.html': 5,
     'webidl/ecmascript-binding/default-iterator-object.html': 3,
