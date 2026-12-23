@@ -57,7 +57,7 @@ def tree_rss(pid):
 
 
 @contextmanager
-def rv8(binary):
+def rv8(binary, url=URL):
     with subprocess.Popen([binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           text=True) as proc:
         def request(key, value):
@@ -71,7 +71,7 @@ def rv8(binary):
             raise RuntimeError('RV8 closed stdout without a reply')
 
         try:
-            request('Navigate', URL)
+            request('Navigate', url)
             yield proc.pid, lambda script: request('Evaluate', script)
         finally:
             proc.stdin.close()

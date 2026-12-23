@@ -177,6 +177,22 @@ IMAGE_DECODE_MINIMUMS = {
         ('srcset-natural-size-in-dynamic-iframe', 1),
     )
 }
+LAZY_IMAGE_MINIMUMS = {
+    f'html/semantics/embedded-content/the-img-element/{page}.html': count
+    for page, count in (
+        ('image-loading-lazy-multiple-times', 1),
+        ('image-loading-lazy-to-eager', 1),
+        ('image-loading-lazy-different-crossorigin', 1),
+        ('image-loading-lazy-srcset', 1),
+        ('image-loading-lazy-base-url', 1),
+        ('not-rendered-image-loading-lazy', 1),
+        ('disconnected-image-loading-lazy', 3),
+        ('relevant-mutations-lazy', 8),
+        ('update-the-image-data/lazy-out-of-band-load', 4),
+        ('update-the-image-data/src-then-lazy-load', 8),
+        ('empty-src-no-current-request', 2),
+    )
+}
 # Static testharness pages only; childnodes-messagechannel-crash.html has no reporter.
 COLLECTION_MINIMUMS = {
     'dom/collections/HTMLCollection-as-prototype.html': 2,
@@ -213,6 +229,7 @@ PAGE_MINIMUMS = {
     **SEARCH_PARAMS_MINIMUMS,
     **URL_MINIMUMS,
     **IMAGE_DECODE_MINIMUMS,
+    **LAZY_IMAGE_MINIMUMS,
     **COLLECTION_MINIMUMS,
     **STORAGE_PROPERTY_MINIMUMS,
     **STRUCTURED_CLONE_MINIMUMS,
@@ -477,6 +494,8 @@ def main():
                         help='run URL parsing, origin, setter and serialization tests')
     suites.add_argument('--image-decode', action='store_const', dest='selection', const=IMAGE_DECODE_MINIMUMS,
                         help='run HTML image decode, source changes, picture and attachment tests')
+    suites.add_argument('--lazy-images', action='store_const', dest='selection', const=LAZY_IMAGE_MINIMUMS,
+                        help='run static image loading, deferral and resumption tests')
     suites.add_argument('--collections', action='store_const', dest='selection', const=COLLECTION_MINIMUMS,
                         help='run static DOM collection, NodeList and dataset window testharness pages')
     suites.add_argument('--storage-properties', action='store_const', dest='selection', const=STORAGE_PROPERTY_MINIMUMS,

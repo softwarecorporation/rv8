@@ -74,6 +74,8 @@ python3 conformance/wpt.py --messaging
 python3 conformance/wpt.py --urls
 python3 conformance/wpt.py --search-params
 python3 conformance/wpt.py --image-decode --timeout 60
+python3 conformance/wpt.py --lazy-images --timeout 60
+python3 conformance/lazy_images.py
 python3 conformance/wpt.py --response --timeout 15
 for engine in chromium webkit firefox; do
     python3 conformance/wpt.py --response --timeout 15 --reference "$engine"
@@ -91,6 +93,11 @@ python3 conformance/wpt.py --reference chromium encoding/encodeInto.any.html
 promises, attachment, cached and lazy loads, `<picture>` mutations, `srcset`
 parsing, adoption, load errors, source selection and density-corrected dimensions. They do not
 measure how much decoding happens without a request.
+
+`--lazy-images` runs 31 checks on 11 pages, including offscreen and hidden
+images, changing sources, base URLs and switching from lazy to eager loading.
+`lazy_images.py` counts loopback HTTP requests, so a speculative download
+fails the check even if the engine delays its `load` event until scrolling.
 
 The runner serves the vendored files on `127.0.0.1` and starts a fresh RV8
 renderer per page. To distinguish engine differences from server limitations,
