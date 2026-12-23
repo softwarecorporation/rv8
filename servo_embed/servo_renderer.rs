@@ -2162,6 +2162,10 @@ mod tests {
                 let request = String::from_utf8_lossy(&request).to_ascii_lowercase();
                 let path = request.split_whitespace().nth(1).unwrap_or("/").to_string();
                 let body = match path.as_str() {
+                    "/frame" => r#"<body onbeforeunload="return {toString() {
+                        localStorage.calls = String(Number(localStorage.calls) + 1);
+                        return '';
+                    }}"><script>localStorage.calls = '0'</script>"#,
                     "/first" => "<html><head><title>First page</title></head><body><script>sessionStorage.setItem('note', 'kept');</script></body></html>",
                     _ => "<html><head><title>Second page</title></head><body><script>document.title = sessionStorage.getItem('note') === 'kept' ? 'Second page kept the note' : 'Second page lost the note';</script></body></html>",
                 };
@@ -2173,6 +2177,29 @@ mod tests {
             }
         });
         (address, handle)
+    }
+
+    #[test]
+    fn iframe_src_runs_the_outgoing_handler_once() -> Result<(), String> {
+        let (address, _server) = start_session_server();
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate(&format!("http://{address}/first"))?;
+        renderer.evaluate_script_sync(
+            r#"window.loads = 0;
+               window.onbeforeunload = () => { localStorage.parentCalled = 'yes' };
+               const frame = document.createElement('iframe');
+               frame.onload = () => {
+                   if (++loads === 1) frame.src = 'about:blank';
+               };
+               frame.src = '/frame';
+               document.body.appendChild(frame); 'started'"#,
+        )?;
+        wait_for_page_value(
+            &mut renderer,
+            "[loads, localStorage.calls, localStorage.parentCalled].join(':')",
+            "2:1:",
+            "changing iframe src converts the child's beforeunload result, not the parent's",
+        )
     }
 
     /// Loads a page, starts a navigation to a server that never answers, and

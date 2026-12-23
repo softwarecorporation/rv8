@@ -416,13 +416,36 @@ def request(child, **command):
     raise RuntimeError('renderer exited without a reply')
 
 
-def run(url, timeout, renderer):
+def run(url, timeout, renderer, max_rss_mib):
     with subprocess.Popen([renderer], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           text=True, encoding='utf-8', bufsize=0) as child:
         # Bound even a blocked Navigate or Evaluate, not just the polling loop.
         deadline = time.monotonic() + timeout
         timer = threading.Timer(timeout, child.kill)
+        finished = threading.Event()
+        memory_error = None
+
+        def watch_memory():
+            nonlocal memory_error
+            while not finished.wait(0.2):
+                try:
+                    rss = subprocess.check_output(['ps', '-o', 'rss=', '-p', str(child.pid)],
+                                                  timeout=1, stderr=subprocess.DEVNULL)
+                    kib = int(rss)
+                except (OSError, subprocess.SubprocessError, ValueError) as error:
+                    if finished.is_set() or child.poll() is not None:
+                        return
+                    memory_error = f'cannot sample renderer RSS: {error}'
+                else:
+                    if kib <= max_rss_mib * 1024:
+                        continue
+                    memory_error = f'renderer RSS {kib / 1024:.1f} MiB exceeded {max_rss_mib} MiB'
+                child.kill()
+                return
+
+        watcher = threading.Thread(target=watch_memory)
         timer.start()
+        watcher.start()
         stage = 'navigation'
         try:
             request(child, Navigate=url)
@@ -435,12 +458,16 @@ def run(url, timeout, renderer):
                     return json.loads(result)
                 time.sleep(0.1)
         except (RuntimeError, BrokenPipeError):
+            if memory_error:
+                raise RuntimeError(f'{stage}: {memory_error}') from None
             if time.monotonic() >= deadline:
                 raise TimeoutError(f'{stage} exceeded {timeout}s page budget') from None
             raise
         finally:
+            finished.set()
             timer.cancel()
             child.kill()
+            watcher.join()
 
 
 def run_reference(url, timeout, browser):
@@ -527,9 +554,12 @@ def main():
     suites.add_argument('--storage-properties', action='store_const', dest='selection', const=STORAGE_PROPERTY_MINIMUMS,
                         help='run Web Storage property access tests for localStorage and sessionStorage')
     parser.add_argument('--timeout', type=int, default=20, help='seconds per page')
+    parser.add_argument('--max-rss-mib', type=int, help='sampled RV8 renderer RSS budget (default 768 MiB)')
     args = parser.parse_args()
     if args.timeout <= 0:
         parser.error('timeout must be positive')
+    if args.max_rss_mib is not None and (args.reference or args.max_rss_mib <= 0):
+        parser.error('--max-rss-mib requires RV8 and a positive budget')
     event_suite = args.events or args.handlers
     discover = args.dom_nodes or args.webidl or args.encoding or event_suite
     if args.pages and (args.selection or args.messaging or discover):
@@ -602,7 +632,7 @@ def main():
                 if args.reference:
                     result = run_reference(url, args.timeout, browser)
                 else:
-                    result = run(url, args.timeout, args.renderer)
+                    result = run(url, args.timeout, args.renderer, args.max_rss_mib or 768)
                 outcome = report(page, result)
                 subtests.update(status for status, _, _ in result['tests'])
             except TimeoutError as error:

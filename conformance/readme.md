@@ -142,6 +142,11 @@ A missing script can otherwise leave a partial result that looks green.
 `FAIL` lists non-passing subtests. `ERROR` includes harness errors, missing results
 and renderer failures. `TIMEOUT` means WPT reported a timeout or the renderer
 ran out of time (20 seconds per page by default, including navigation).
+The RV8 runner samples renderer RSS with `ps` every 200 ms, including while a
+command blocks. A sample above `--max-rss-mib` (default 768 MiB) stops that
+renderer, records `ERROR` with the observed RSS and continues with a fresh
+process. This is a sampled safety budget, not a hard limit or a memory
+benchmark. It does not apply to Playwright reference browsers.
 The exit status is zero only if every page passes. `--dom-nodes` selects every
 top-level HTML file in `dom/nodes` containing `testharnessreport.js`.
 `--events` selects those HTML pages plus `.any.js` and `.window.js` in
@@ -269,6 +274,13 @@ selected handler reads, calls and validation, but excludes the shared event's
 construction. All buttons and the call log remain reachable for loaded RSS;
 warmup references are released before warm RSS (without forcing collection).
 For example, run `python3 conformance/compare.py target/release/rv8-conformance-renderer --handlers --engines chromium webkit firefox`.
+Use `--frames` for three warmup loads followed by 50 sequential navigations of
+one iframe on a loopback HTTP server. Each child appends its query string to
+local storage. Python checks the exact sequence and load count so missing or
+reordered scripts cannot look fast. Page time ends on the last load; host time
+includes polling and removing the iframe. RSS is sampled 500 ms after removal,
+without forcing garbage collection. This includes HTTP and storage costs.
+
 Use `--images` for 50 warmup and 1,000 timed detached `new Image(width, height)`
 constructions. Each iteration checks unique identity, the image prototype,
 detachment, empty `src`, and the dimensions as properties and attributes.

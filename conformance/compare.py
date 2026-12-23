@@ -2,8 +2,8 @@
 
 Reference engines need Python Playwright. Use --baseline for RV8 alone. Each sample
 starts a fresh process, opens one 800x600 page, warms it up and measures one
-batch. Neither timer includes launch or navigation. The page timer measures
-synchronous page work except for srcset workloads, which include asynchronous decode.
+batch. Neither timer includes launch or top-level navigation. The page timer measures
+synchronous page work except for srcset decode and iframe navigation workloads.
 Neither measures paint. The host timer includes automation and any polling.
 RSS is a snapshot, not peak or private memory. It counts shared pages more
 than once and compares a standalone RV8 renderer with a whole headless browser.
@@ -14,7 +14,7 @@ import json
 import os
 import subprocess
 import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from statistics import median
 
 URL = 'data:text/html,<!doctype html><main></main>'
@@ -85,11 +85,11 @@ def rv8(binary, url=URL):
 
 
 @contextmanager
-def reference(engine):
+def reference(engine, url=URL):
     before = {p for p, _, _ in process_snapshot()}
     with engine.launch(headless=True) as browser:
         page = browser.new_page(viewport={'width': 800, 'height': 600})
-        page.goto(URL)
+        page.goto(url)
         pid = None
         if engine.name == 'chromium':
             session = browser.new_browser_cdp_session()
@@ -539,6 +539,59 @@ def detached_reads(evaluate, iterations=1000):
     return page_ms, elapsed
 
 
+@contextmanager
+def frame_server():
+    import threading
+    from wpt import Handler, WPTServer
+
+    with WPTServer(('127.0.0.1', 0), Handler) as server:
+        server.generated_headers = {}
+        server.generated = {
+            'host.html': b'<!doctype html><body>',
+            'frame.html': b'<!doctype html><script>localStorage.order += location.search</script>',
+        }
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            yield f'http://127.0.0.1:{server.server_port}/host.html'
+        finally:
+            server.shutdown()
+
+
+def frames(evaluate, count=50):
+    start = time.perf_counter()
+    result = evaluate('''(n => {
+        localStorage.order = '';
+        window.frameResult = 'pending';
+        const frame = document.createElement('iframe');
+        let loads = 0;
+        frame.onload = () => {
+            if (++loads < n) {
+                frame.src = '/frame.html?' + loads;
+                return;
+            }
+            const elapsed = performance.now() - start;
+            frame.remove();
+            window.frameResult = JSON.stringify([elapsed, loads, localStorage.order]);
+        };
+        const start = performance.now();
+        frame.src = '/frame.html?0';
+        document.body.appendChild(frame);
+        return 'started';
+    })(''' + str(count) + ')')
+    if result != 'started':
+        raise RuntimeError('iframe batch did not start')
+    while time.perf_counter() - start < 15:
+        result = evaluate('window.frameResult')
+        if result != 'pending':
+            elapsed = (time.perf_counter() - start) * 1000
+            page, loads, order = json.loads(result)
+            if loads != count or order != ''.join(f'?{i}' for i in range(count)) or not page > 0:
+                raise RuntimeError(f'invalid iframe batch: {result}')
+            return page, elapsed
+        time.sleep(0.005)
+    raise TimeoutError('iframe load sequence did not finish')
+
+
 def compare(runners, workload, rounds):
     samples = {name: [] for name in runners}
     label, measure = {
@@ -552,6 +605,7 @@ def compare(runners, workload, rounds):
         'collections': ('20,000 distinct NodeLists with alternating selectors and indexed reads', collections),
         'events': ('20,000 Event constructions, own isTrusted descriptors and value checks', events),
         'handlers': ('5,000 detached buttons with onclick attributes, 1,000 direct handler calls', handlers),
+        'frames': ('50 sequential same-origin iframe loads', frames),
         'images': ('1,000 detached Image constructions and dimension checks (no src)', images),
         'srcset': ('200 detached images with 512 srcset densities plus duplicate 1x, DPR 1', srcset),
         'srcset-short': ('200 detached images with 3 srcset densities plus duplicate 1x, DPR 1',
@@ -562,6 +616,7 @@ def compare(runners, workload, rounds):
               'response': '100 empty responses', 'urls': '100 URLs', 'images': '50 detached images',
               'events': '50 Events',
               'handlers': '50 detached buttons and 10 direct handler calls',
+              'frames': '3 iframe loads',
               'srcset': '10 warmup images', 'srcset-short': '10 warmup images',
               'collections': '50 NodeLists', 'detached': '50 style changes and size reads'}.get(
         workload, '500 warmup rows')
@@ -569,6 +624,8 @@ def compare(runners, workload, rounds):
     page_label, host_label = 'page', 'round trip'
     if workload in ('srcset', 'srcset-short'):
         page_label, host_label = 'page through decode', 'host including polls'
+    elif workload == 'frames':
+        page_label, host_label = 'page through last load', 'host including polls and removal'
     for i in range(rounds):
         names = list(samples)
         offset = i % len(names)
@@ -582,6 +639,8 @@ def compare(runners, workload, rounds):
                     empty_responses(evaluate, 100)
                 elif workload == 'urls':
                     urls(evaluate, 100)
+                elif workload == 'frames':
+                    frames(evaluate, 3)
                 elif workload in ('srcset', 'srcset-short'):
                     measure(evaluate, warmup=True)
                     evaluate('window.srcsetImages = null; window.srcsetResult = null; "cleared"')
@@ -609,7 +668,7 @@ def compare(runners, workload, rounds):
                 print(line, flush=True)
                 samples[name].append(sample)
 
-    print('Median [min, max]; all batches validated. No launch, navigation or paint timing.')
+    print('Median [min, max]; all batches validated. No launch, top-level navigation or paint timing.')
     print('Summed RSS can double-count shared pages: standalone renderer vs whole headless browser.')
     for name, runs in samples.items():
         print(name)
@@ -640,6 +699,8 @@ if __name__ == '__main__':
                            help='measure real Event construction and validate identity, values and own isTrusted descriptors')
     workloads.add_argument('--handlers', dest='workload', action='store_const', const='handlers',
                            help='measure detached buttons with identical onclick attributes and invoke every fifth handler directly')
+    workloads.add_argument('--frames', dest='workload', action='store_const', const='frames',
+                           help='navigate one iframe through 50 local documents, then remove it')
     workloads.add_argument('--images', dest='workload', action='store_const', const='images',
                            help='measure detached Image construction and validate dimensions without loading a src')
     workloads.add_argument('--srcset', dest='workload', action='store_const', const='srcset',
@@ -655,15 +716,17 @@ if __name__ == '__main__':
     targets.add_argument('--baseline', help='compare with another RV8 binary in ten alternating pairs')
     args = parser.parse_args()
     print('RV8:', args.binary)
-    runners = {'RV8': lambda: rv8(args.binary)}
-    if args.baseline:
-        print('Baseline:', args.baseline)
-        runners['Baseline'] = lambda: rv8(args.baseline)
-        compare(runners, args.workload, 10)
-    else:
-        from playwright.sync_api import sync_playwright
+    with ExitStack() as stack:
+        url = stack.enter_context(frame_server()) if args.workload == 'frames' else URL
+        runners = {'RV8': lambda: rv8(args.binary, url)}
+        if args.baseline:
+            print('Baseline:', args.baseline)
+            runners['Baseline'] = lambda: rv8(args.baseline, url)
+            compare(runners, args.workload, 10)
+        else:
+            from playwright.sync_api import sync_playwright
 
-        with sync_playwright() as driver:
+            driver = stack.enter_context(sync_playwright())
             for name in args.engines:
-                runners[name] = lambda engine=getattr(driver, name): reference(engine)
+                runners[name] = lambda engine=getattr(driver, name): reference(engine, url)
             compare(runners, args.workload, 5)
