@@ -159,6 +159,22 @@ IMAGE_DECODE_MINIMUMS = {
         ('image-loading-lazy-use-list-of-available-images', 1),
         ('current-pixel-density/basic', 14),
         ('current-pixel-density/error', 7),
+        ('image-base-url', 1),
+        ('natural-size-orientation', 3),
+        ('update-media', 1),
+        ('update-the-image-data/not-broken-while-load-task-scheduled', 2),
+        ('data-url', 1),
+        ('invalid-src', 2),
+        ('nonexistent-image', 1),
+        ('not-rendered-dimension-getter', 1),
+        ('img-src-in-synthetic-document', 1),
+        ('image-loading-lazy-empty-src', 1),
+        ('update-the-image-data/fail-to-resolve', 4),
+        ('null-image-source', 3),
+        ('relevant-mutations', 113),
+        ('adoption', 8),
+        ('non-active-document', 3),
+        ('srcset-natural-size-in-dynamic-iframe', 1),
     )
 }
 # Static testharness pages only; childnodes-messagechannel-crash.html has no reporter.

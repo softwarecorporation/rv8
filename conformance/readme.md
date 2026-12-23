@@ -87,9 +87,9 @@ done
 python3 conformance/wpt.py --reference chromium encoding/encodeInto.any.html
 ```
 
-`--image-decode` runs 412 checks on 19 pages. They cover `img.decode()`
+`--image-decode` runs 558 checks on 35 pages. They cover `img.decode()`
 promises, attachment, cached and lazy loads, `<picture>` mutations, `srcset`
-parsing, source selection and density-corrected dimensions. They do not
+parsing, adoption, load errors, source selection and density-corrected dimensions. They do not
 measure how much decoding happens without a request.
 
 The runner serves the vendored files on `127.0.0.1` and starts a fresh RV8

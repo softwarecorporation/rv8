@@ -2559,6 +2559,40 @@ mod tests {
     }
 
     #[test]
+    fn shared_image_loads_preserve_events_and_decodes() -> Result<(), String> {
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate("data:text/html,<body></body>")?;
+        renderer.evaluate_script_sync(
+            r#"(async () => {
+                const gif = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
+                const parent = document.createElement('div');
+                const child = new Image();
+                parent.appendChild(child);
+                const events = [];
+                parent.addEventListener('load', e => events.push(e.target === child), true);
+                const detached = new Image();
+                detached.onload = () => events.push('load');
+                detached.addEventListener('loadend', () => events.push('end'));
+                const group = [child, detached, ...Array.from({length: 30}, () => new Image())];
+                for (const image of group) image.src = gif;
+                await Promise.all(group.map(image => image.decode()));
+                const broken = new Image();
+                broken.onerror = () => events.push('error');
+                broken.src = 'data:image/gif,broken';
+                await broken.decode().catch(e => events.push(e.name));
+                window.imageEvents = [group.filter(i => i.naturalWidth === 1).length,
+                                      ...events.sort()].join();
+            })().catch(e => window.imageEvents = String(e)); 'started'"#,
+        )?;
+        wait_for_page_value(
+            &mut renderer,
+            "window.imageEvents",
+            "32,EncodingError,end,error,load,true",
+            "shared image decodes, detached listeners and parent capture",
+        )
+    }
+
+    #[test]
     fn responsive_images_follow_density_and_atomic_moves() -> Result<(), String> {
         let mut renderer = ServoRenderer::new(800, 600)?;
         renderer.navigate("data:text/html,<body></body>")?;
