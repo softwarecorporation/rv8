@@ -411,6 +411,7 @@ impl ServoRenderer {
         preferences.network_http_proxy_uri.clear();
         preferences.network_https_proxy_uri.clear();
         preferences.viewport_meta_enabled = true;
+        preferences.dom_composition_event_enabled = true;
 
         let servo = ServoBuilder::default()
             .preferences(preferences)
@@ -2406,6 +2407,32 @@ mod tests {
                 "var n=0; addEventListener('x', function(){ n=1; }); dispatchEvent(new Event('x')); String(n)"
             ).expect("native EventTarget"),
             "1"
+        );
+        assert_eq!(
+            renderer.evaluate_in_page_scope(r#"(() => {
+                const options = {composed: true, detail: -3};
+                const key = new KeyboardEvent('keydown', options);
+                const input = new CompositionEvent('compositionupdate', {...options, data: 'あ'});
+                return key.composed && key.detail === -3 && input.composed &&
+                    input.detail === -3 && input.data === 'あ' && !input.isTrusted;
+            })()"#).expect("UI event initialization"),
+            "true"
+        );
+        assert_eq!(
+            renderer.evaluate_in_page_scope(r#"(() => {
+                let reads = 0, reported, continued = false;
+                const thrown = { get message() { ++reads; throw 42; } };
+                const target = new EventTarget();
+                window.addEventListener('error', e => {
+                    e.preventDefault();
+                    reported = e.error;
+                }, {once: true});
+                target.addEventListener('probe', () => { throw thrown; });
+                target.addEventListener('probe', () => { continued = true; });
+                target.dispatchEvent(new Event('probe'));
+                return reads === 0 && reported === thrown && continued;
+            })()"#).expect("listener exceptions preserve identity without reading getters"),
+            "true"
         );
         assert_eq!(
             renderer.evaluate_in_page_scope(r#"(() => {

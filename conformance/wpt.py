@@ -57,6 +57,12 @@ RESPONSE_MINIMUMS = {
 SEARCH_PARAMS_CONSTRUCTOR = 'url/urlsearchparams-constructor.any.html'
 SMOKE_MINIMUMS = {
     SEARCH_PARAMS_CONSTRUCTOR: 27,
+    'dom/events/CustomEvent.html': 3,
+    'dom/events/Event-constructors.any.html': 14,
+    'dom/events/Event-dispatch-throwing.html': 2,
+    'dom/events/Event-isTrusted.any.html': 1,
+    'dom/events/Event-subclasses-constructors.html': 49,
+    'dom/events/EventListener-handleEvent.html': 6,
     'webidl/ecmascript-binding/put-forwards.html': 11,
     'css/cssom/CSSKeyframeRule.html': 2,
     'css/cssom/variable-names.html': 6,
@@ -477,6 +483,8 @@ def main():
     suites = parser.add_mutually_exclusive_group()
     suites.add_argument('--dom-nodes', action='store_true',
                         help='run dom/nodes HTML pages that include the WPT reporter')
+    suites.add_argument('--events', action='store_true',
+                        help='run static HTTP DOM event testharness pages and window scripts')
     suites.add_argument('--webidl', action='store_true',
                         help='run static HTTP WebIDL ECMAScript binding pages and window .any.js tests')
     suites.add_argument('--encoding', action='store_true',
@@ -504,7 +512,8 @@ def main():
     args = parser.parse_args()
     if args.timeout <= 0:
         parser.error('timeout must be positive')
-    if args.pages and (args.selection or args.messaging or args.dom_nodes or args.webidl or args.encoding):
+    discover = args.dom_nodes or args.webidl or args.encoding or args.events
+    if args.pages and (args.selection or args.messaging or discover):
         parser.error('choose a suite or individual pages')
     if args.selection:
         args.pages = list(dict.fromkeys(page.partition('?')[0] for page in args.selection))
@@ -515,14 +524,19 @@ def main():
                 parser.error(f'no {directory} tests found; check the Servo submodule')
             args.pages.extend(str(p.relative_to(WPT).with_suffix('.html'))
                               for p in scripts if '.https.' not in p.name)
-    elif args.dom_nodes or args.webidl or args.encoding:
+    elif discover:
         directory = 'dom/nodes' if args.dom_nodes else 'webidl/ecmascript-binding'
         if args.encoding:
             directory = 'encoding'
+        elif args.events:
+            directory = 'dom/events'
+        scripts = ('.any.js', '.window.js') if args.events else ('.any.js',)
         for path in sorted((WPT / directory).glob('*')):
             if not args.dom_nodes and '.https.' in path.name:
                 continue
-            if not args.dom_nodes and path.name.endswith('.any.js'):
+            if args.events and ('.sub.' in path.name or '-manual.' in path.name):
+                continue
+            if not args.dom_nodes and path.name.endswith(scripts):
                 args.pages.append(str(path.relative_to(WPT).with_suffix('.html')))
             elif not args.encoding and path.suffix == '.html' and b'testharnessreport.js' in path.read_bytes():
                 args.pages.append(str(path.relative_to(WPT)))

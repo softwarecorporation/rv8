@@ -64,6 +64,7 @@ files relative to `third_party/servo/tests/wpt/tests/`:
 cargo build --locked --release --features servo-render --bin rv8-conformance-renderer
 python3 conformance/wpt.py
 python3 conformance/wpt.py --dom-nodes
+python3 conformance/wpt.py --events
 python3 conformance/wpt.py --webidl
 python3 conformance/wpt.py --webidl --reference chromium
 python3 conformance/wpt.py --timeout 30 dom/nodes/Document-getElementById.html
@@ -142,6 +143,9 @@ and renderer failures. `TIMEOUT` means WPT reported a timeout or the renderer
 ran out of time (20 seconds per page by default, including navigation).
 The exit status is zero only if every page passes. `--dom-nodes` selects every
 top-level HTML file in `dom/nodes` containing `testharnessreport.js`.
+`--events` selects those HTML pages plus `.any.js` and `.window.js` in
+`dom/events`, excluding HTTPS, substituted and manual pages. Tests needing
+testdriver actions can fail or time out even in reference browsers.
 `--webidl` selects such HTML files and window `.any.js` tests at the top level
 of `webidl/ecmascript-binding`, excluding `.https.` files. `--encoding` runs
 top-level HTTP `encoding/*.any.js` window pages, including the declared subsets
@@ -239,6 +243,17 @@ Use `--collections` for 50 warmup and 20,000 timed `querySelectorAll` calls
 on two children. The selectors alternate. Each result must be a distinct
 one-element list containing the expected node. Compare with `--indexed`,
 which repeatedly reads an existing collection instead of creating new ones.
+Use `--events` for 50 warmup and 20,000 timed real `new Event()` constructions.
+Each iteration checks unique identity, the Event prototype, a distinct type,
+alternating initialization flags, initial dispatch state, and cancellation.
+It also checks that `isTrusted` is false and has an own, enumerable,
+non-configurable getter with no setter or data value. Repeated descriptor reads
+must return the same getter, and calling that getter must return false.
+Python independently checks the construction count, unique count, and value checksum.
+The same script runs on every engine. It retains all measured events for the
+loaded RSS sample and releases warmup events before the warm RSS sample.
+No events are dispatched, so this measures construction and validation, not handlers.
+For example, run `python3 conformance/compare.py target/release/rv8-conformance-renderer --events --engines chromium webkit firefox`.
 Use `--images` for 50 warmup and 1,000 timed detached `new Image(width, height)`
 constructions. Each iteration checks unique identity, the image prototype,
 detachment, empty `src`, and the dimensions as properties and attributes.

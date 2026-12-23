@@ -340,6 +340,52 @@ def collections(evaluate, iterations=20000):
     return page_ms, elapsed
 
 
+def events(evaluate, iterations=20000):
+    script = '''(n => {
+        const seen = new Set();
+        let calls = 0, checksum = 0;
+        const start = performance.now();
+        for (let i = 0; i < n; ++i) {
+            const type = 'event-' + i;
+            const bubbles = !!(i & 1), cancelable = !!(i & 2), composed = !!(i & 4);
+            const event = new Event(type, {bubbles, cancelable, composed});
+            const trusted = Object.getOwnPropertyDescriptor(event, 'isTrusted');
+            if (seen.has(event) || !(event instanceof Event) ||
+                Object.getPrototypeOf(event) !== Event.prototype ||
+                event.type !== type || event.bubbles !== bubbles ||
+                event.cancelable !== cancelable || event.composed !== composed ||
+                event.target !== null || event.currentTarget !== null || event.eventPhase !== 0 ||
+                event.defaultPrevented !== false || event.isTrusted !== false ||
+                !Number.isFinite(event.timeStamp) || event.timeStamp < 0 ||
+                !trusted || typeof trusted.get !== 'function' || trusted.set !== undefined ||
+                trusted.enumerable !== true || trusted.configurable !== false ||
+                'value' in trusted || 'writable' in trusted ||
+                trusted.get !== Object.getOwnPropertyDescriptor(event, 'isTrusted').get ||
+                trusted.get.call(event) !== false)
+                throw new Error('incorrect Event or isTrusted descriptor at ' + i);
+            event.preventDefault();
+            if (event.defaultPrevented !== cancelable || event.isTrusted !== false)
+                throw new Error('incorrect Event cancellation at ' + i);
+            seen.add(event);
+            checksum += event.type.length + Number(event.bubbles) +
+                        Number(event.defaultPrevented) + Number(event.composed);
+            ++calls;
+        }
+        const elapsed = performance.now() - start;
+        window.compareEvents = seen;
+        return JSON.stringify([elapsed, calls, seen.size, checksum]);
+    })'''
+    start = time.perf_counter()
+    result = evaluate(f'{script}({iterations})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, calls, unique, checksum = json.loads(result)
+    expected = sum(len(f'event-{i}') + bool(i & 1) + bool(i & 2) + bool(i & 4)
+                   for i in range(iterations))
+    if calls != iterations or unique != iterations or checksum != expected or not page_ms >= 0:
+        raise RuntimeError(f'invalid Event batch: {result}')
+    return page_ms, elapsed
+
+
 def images(evaluate, iterations=1000):
     script = '''(n => {
         const seen = new Set();
@@ -456,6 +502,7 @@ def compare(runners, workload, rounds):
         'response': ('2,000 empty Response constructions and status/body reads', empty_responses),
         'urls': ('2,000 URL constructions and href/pathname/search/hash reads (no searchParams)', urls),
         'collections': ('20,000 distinct NodeLists with alternating selectors and indexed reads', collections),
+        'events': ('20,000 Event constructions, own isTrusted descriptors and value checks', events),
         'images': ('1,000 detached Image constructions and dimension checks (no src)', images),
         'srcset': ('200 detached images with 512 srcset densities plus duplicate 1x, DPR 1', srcset),
         'srcset-short': ('200 detached images with 3 srcset densities plus duplicate 1x, DPR 1',
@@ -464,6 +511,7 @@ def compare(runners, workload, rounds):
     }[workload]
     warmup = {'encoding': '500 encodeInto calls', 'clone': '100 structuredClone calls',
               'response': '100 empty responses', 'urls': '100 URLs', 'images': '50 detached images',
+              'events': '50 Events',
               'srcset': '10 warmup images', 'srcset-short': '10 warmup images',
               'collections': '50 NodeLists', 'detached': '50 style changes and size reads'}.get(
         workload, '500 warmup rows')
@@ -487,8 +535,10 @@ def compare(runners, workload, rounds):
                 elif workload in ('srcset', 'srcset-short'):
                     measure(evaluate, warmup=True)
                     evaluate('window.srcsetImages = null; window.srcsetResult = null; "cleared"')
-                elif workload in ('images', 'detached', 'collections'):
+                elif workload in ('images', 'detached', 'collections', 'events'):
                     measure(evaluate, 50)
+                    if workload == 'events':
+                        evaluate('window.compareEvents = null; "cleared"')
                 else:
                     batch(evaluate, 500)
                 if workload == 'rows':
@@ -534,6 +584,8 @@ if __name__ == '__main__':
                            help='measure URL construction and validate string fields without reading searchParams')
     workloads.add_argument('--collections', dest='workload', action='store_const', const='collections',
                            help='measure creation and indexed reads of distinct querySelectorAll results')
+    workloads.add_argument('--events', dest='workload', action='store_const', const='events',
+                           help='measure real Event construction and validate identity, values and own isTrusted descriptors')
     workloads.add_argument('--images', dest='workload', action='store_const', const='images',
                            help='measure detached Image construction and validate dimensions without loading a src')
     workloads.add_argument('--srcset', dest='workload', action='store_const', const='srcset',
