@@ -2402,6 +2402,19 @@ mod tests {
             "true",
             "unforgeable getters belong to the event's realm",
         )?;
+        expect_page_value(
+            renderer.evaluate_script_sync(r#"(() => {
+                const frames = document.querySelectorAll('iframe');
+                for (const index of [0, 1, 0]) {
+                    const focusChild = frames[index].contentWindow.focus;
+                    focusChild();
+                    if (document.activeElement !== frames[index]) return false;
+                }
+                return true;
+            })()"#)?,
+            "true",
+            "detached focus methods synchronously select their own frame",
+        )?;
         renderer.evaluate_script_sync(&format!(r#"
             const frame = document.querySelector('iframe');
             const outgoing = frame.contentWindow;

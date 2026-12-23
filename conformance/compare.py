@@ -137,6 +137,29 @@ def indexed_reads(evaluate):
     return page_ms, elapsed
 
 
+def live_lengths(evaluate):
+    start = time.perf_counter()
+    result = evaluate('''(() => {
+        const root = document.querySelector('main');
+        const rows = root.children;
+        const extra = document.createElement('div');
+        let matches = 0;
+        const start = performance.now();
+        for (let k = 0; k < 500; ++k) {
+            if (k % 2) extra.remove();
+            else root.appendChild(extra);
+            const expected = k % 2 ? 500 : 501;
+            for (let i = 0; i < 500; ++i) matches += rows.length === expected;
+        }
+        return JSON.stringify([performance.now() - start, rows.length, matches]);
+    })()''')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, count, matches = json.loads(result)
+    if count != 500 or matches != 250000 or not page_ms > 0:
+        raise RuntimeError(f'invalid live collection lengths: {result}')
+    return page_ms, elapsed
+
+
 def string_reads(evaluate):
     start = time.perf_counter()
     result = evaluate('''(() => {
@@ -1076,6 +1099,7 @@ def compare(runners, workload, rounds):
     label, measure = {
         'rows': (f'{ROWS} rows', lambda evaluate: batch(evaluate, ROWS)),
         'indexed': ('1,500,000 NodeList reads', indexed_reads),
+        'live-length': ('250,000 live children.length reads with 500 mutations', live_lengths),
         'strings': ('100,000 DOM string reads', string_reads),
         'encoding': ('50,000 TextEncoder.encodeInto calls (offset views, UTF-8 boundaries)', encoding),
         'clone': ('5,000 structuredClone calls (cyclic graph, Date, Map, offset typed array)', structured_clone),
@@ -1208,6 +1232,8 @@ if __name__ == '__main__':
     workloads = parser.add_mutually_exclusive_group()
     workloads.add_argument('--indexed', dest='workload', action='store_const', const='indexed',
                            help='measure NodeList reads on the warmup DOM')
+    workloads.add_argument('--live-length', dest='workload', action='store_const', const='live-length',
+                           help='read one live collection across alternating appends and removals')
     workloads.add_argument('--strings', dest='workload', action='store_const', const='strings',
                            help='measure repeated attribute and text reads on the warmup DOM')
     workloads.add_argument('--encoding', dest='workload', action='store_const', const='encoding',

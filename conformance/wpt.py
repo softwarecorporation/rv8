@@ -163,6 +163,7 @@ SMOKE_MINIMUMS = {
     'webidl/ecmascript-binding/attributes-accessors-unique-function-objects.html': 1,
     'webidl/ecmascript-binding/constructors.html': 15,
     'webidl/ecmascript-binding/default-toJSON-cross-realm.html': 2,
+    'webidl/ecmascript-binding/global-object-implicit-this-value-cross-realm.html': 6,
     'webidl/ecmascript-binding/has-instance.html': 3,
     'webidl/ecmascript-binding/invalid-this-value-cross-realm.html': 3,
     'webidl/ecmascript-binding/window-named-properties-object.html': 13,

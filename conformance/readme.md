@@ -243,6 +243,9 @@ fresh processes. Add `--indexed` to instead read the warmup rows from a static
 NodeList 3,000 times. Each read must match the corresponding element from
 the parent's children. Use `--strings` to read the attribute and text of each
 warmup row 100 times, checking all 100,000 results against expected strings.
+Use `--live-length` to append and remove one child 250 times. After each
+mutation, 500 reads of the same `children` collection must return 501 or 500
+as appropriate. Page time includes all 500 mutations and 250,000 reads.
 Use `--encoding` for 500 warmup and 50,000 measured `TextEncoder.encodeInto`
 calls instead of rows. Five offset views fit the entire string or truncate it
 at and inside UTF-8 scalar boundaries. Each call checks the UTF-16 units read
