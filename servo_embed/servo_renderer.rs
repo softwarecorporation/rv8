@@ -1683,6 +1683,21 @@ mod tests {
             ("document.body.children[1] === document.querySelectorAll('button')[1]", "true"),
             (
                 "(() => {
+                    const list = document.querySelectorAll('button');
+                    const proto = NodeList.prototype;
+                    const saved = Object.getOwnPropertyDescriptor(proto, 'item');
+                    try {
+                        proto.item = function() { return this; };
+                        const replaced = list.item() === list;
+                        delete proto.item;
+                        return [replaced, typeof list.item, saved.value.call(list, 1).id,
+                                list[Symbol.iterator] === list.values].join();
+                    } finally { Object.defineProperty(proto, 'item', saved); }
+                })()",
+                "true,undefined,two,true",
+            ),
+            (
+                "(() => {
                     const parent = document.createElement('div');
                     const first = document.createElement('i');
                     parent.append(first);
