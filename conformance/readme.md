@@ -142,6 +142,8 @@ A missing script can otherwise leave a partial result that looks green.
 `FAIL` lists non-passing subtests. `ERROR` includes harness errors, missing results
 and renderer failures. `TIMEOUT` means WPT reported a timeout or the renderer
 ran out of time (20 seconds per page by default, including navigation).
+The runner sets `RV8_LOAD_TIMEOUT_SECS` in each child to the page budget so
+the renderer's standalone 60-second limit cannot cut a longer test short.
 The RV8 runner samples renderer RSS with `ps` every 200 ms, including while a
 command blocks. A sample above `--max-rss-mib` (default 768 MiB) stops that
 renderer, records `ERROR` with the observed RSS and continues with a fresh
@@ -156,6 +158,9 @@ the same explicit budget for all engines when comparing the suite.
 `dom/events`. `--handlers` uses the same rules in `html/webappapis/scripting/events`.
 Both exclude HTTPS, substituted and manual pages. Tests needing
 testdriver actions can fail or time out even in reference browsers.
+`--window-names --timeout 120` runs 18 static HTML pages for named and indexed
+Window access. The long deletion test performs 200,000 assertions. The suite
+excludes substituted cross-origin tests and generated navigation scripts.
 `--webidl` selects such HTML files and window `.any.js` tests at the top level
 of `webidl/ecmascript-binding`, excluding `.https.` files. `--encoding` runs
 top-level HTTP `encoding/*.any.js` window pages, including the declared subsets
@@ -283,6 +288,15 @@ local storage. Python checks the exact sequence and load count so missing or
 reordered scripts cannot look fast. Page time ends on the last load; host time
 includes polling and removing the iframe. RSS is sampled 500 ms after removal,
 without forcing garbage collection. This includes HTTP and storage costs.
+
+Use `--frame-count` to isolate 100,000 `window.length` reads with 16 blank
+iframes after 1,000 warmup reads. The host timer includes removing one frame
+and checking that the count falls to 15. Both timers exclude frame creation.
+
+Use `--window-names` for 10,000 reads over 100 div IDs after 500 warmup reads.
+Each lookup must return the original element. Page time excludes DOM setup and
+the subsequent rename and removal checks. Host time includes those checks.
+Loaded RSS includes the remaining 98 elements and references to both removed ones.
 
 Use `--images` for 50 warmup and 1,000 timed detached `new Image(width, height)`
 constructions. Each iteration checks unique identity, the image prototype,

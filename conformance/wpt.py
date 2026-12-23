@@ -3,6 +3,7 @@
 import argparse
 import json
 import mimetypes
+import os
 import re
 import subprocess
 import threading
@@ -123,6 +124,9 @@ SMOKE_MINIMUMS = {
     'webidl/ecmascript-binding/attributes-accessors-unique-function-objects.html': 1,
     'webidl/ecmascript-binding/constructors.html': 15,
     'webidl/ecmascript-binding/default-toJSON-cross-realm.html': 2,
+    'webidl/ecmascript-binding/has-instance.html': 3,
+    'webidl/ecmascript-binding/invalid-this-value-cross-realm.html': 3,
+    'webidl/ecmascript-binding/window-named-properties-object.html': 13,
     'webidl/ecmascript-binding/global-immutable-prototype.any.html': 2,
     'webidl/ecmascript-binding/replaceable-setter-throws-if-defineownproperty-fails.html': 8,
     'webidl/ecmascript-binding/builtin-function-properties.any.html': 3,
@@ -251,7 +255,24 @@ STORAGE_PROPERTY_MINIMUMS = {
     'webstorage/storage_supported_property_names.window.html': 4,
     'webstorage/symbol-props.window.html': 14,
 }
+WINDOW_DIR = 'html/browsers/the-window-object'
+WINDOW_NAME_MINIMUMS = {
+    **{f'{WINDOW_DIR}/named-access-on-the-window-object/{name}.html': count
+       for name, count in {
+           'basics': 6, 'changing': 5, 'cross-global-npo': 1, 'doc-no-window': 1,
+           'existing-prop': 4, 'multi-match': 1, 'name-attribute-elements': 3,
+           'named-objects': 6, 'nested-context': 2, 'prototype': 4, 'removing': 2,
+           'strict-mode-redefine-readonly-property': 1, 'window-named-properties': 7,
+           'window-null-names': 1,
+       }.items()},
+    f'{WINDOW_DIR}/window-indexed-access-vs-named-access.html': 10,
+    f'{WINDOW_DIR}/window-indexed-properties-delete-no-cache.html': 2,
+    f'{WINDOW_DIR}/window-indexed-properties-strict.html': 6,
+    f'{WINDOW_DIR}/window-indexed-properties.html': 7,
+}
+
 PAGE_MINIMUMS = {
+    **WINDOW_NAME_MINIMUMS,
     **SMOKE_MINIMUMS,
     **SEARCH_PARAMS_MINIMUMS,
     **URL_MINIMUMS,
@@ -265,7 +286,9 @@ PAGE_MINIMUMS = {
 }
 
 # WPT reserves testharnessreport.js for the browser vendor's reporter.
+# The JSON reporter needs results, not the in-page table and a stack per assertion.
 REPORT = b'''
+globalThis.setup({output: false});
 globalThis.__rv8_wpt = 'pending';
 globalThis.add_completion_callback(function(tests, harness) {
     globalThis.__rv8_wpt = JSON.stringify({
@@ -423,6 +446,7 @@ def request(child, **command):
 
 def run(url, timeout, renderer, max_rss_mib):
     with subprocess.Popen([renderer], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          env={**os.environ, 'RV8_LOAD_TIMEOUT_SECS': str(timeout)},
                           text=True, encoding='utf-8', bufsize=0) as child:
         # Bound even a blocked Navigate or Evaluate, not just the polling loop.
         deadline = time.monotonic() + timeout
@@ -537,6 +561,9 @@ def main():
                         help='run static HTTP HTML event handler pages and window scripts')
     suites.add_argument('--webidl', action='store_true',
                         help='run static HTTP WebIDL ECMAScript binding pages and window .any.js tests')
+    suites.add_argument('--window-names', action='store_const', dest='selection',
+                        const=WINDOW_NAME_MINIMUMS,
+                        help='run static HTML named and indexed Window access tests')
     suites.add_argument('--encoding', action='store_true',
                         help='run top-level encoding window .any.js tests including numeric subsets')
     suites.add_argument('--structured-clone', action='store_const', dest='selection',

@@ -313,6 +313,83 @@ def urls(evaluate, iterations=2000):
     return page_ms, elapsed
 
 
+def frame_count(evaluate):
+    start = time.perf_counter()
+    result = evaluate('''(() => {
+        let total = 0;
+        const start = performance.now();
+        for (let i = 0; i < 100000; ++i) total += window.length;
+        const elapsed = performance.now() - start;
+        document.querySelector('iframe').remove();
+        return JSON.stringify([elapsed, total, window.length]);
+    })()''')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, total, remaining = json.loads(result)
+    if total != 1600000 or remaining != 15 or not page_ms >= 0:
+        raise RuntimeError(f'invalid frame count: {result}')
+    return page_ms, elapsed
+
+
+def window_names(evaluate, iterations=100):
+    # Keep DOM creation and the expected identities outside both timers.
+    result = evaluate('''(() => {
+        const root = document.querySelector('main');
+        if (root.children.length !== 0) throw new Error('window names requires an empty main');
+        const names = [], rows = [];
+        const changed = 'compare-window-renamed';
+        if (changed in window) throw new Error('window name already exists: ' + changed);
+        for (let i = 0; i < 100; ++i) {
+            const name = 'compare-window-' + i;
+            if (name in window) throw new Error('window name already exists: ' + name);
+            const row = document.createElement('div');
+            row.id = name;
+            root.appendChild(row);
+            names.push(name);
+            rows.push(row);
+        }
+        window.compareWindowNames = n => {
+            let reads = 0;
+            const start = performance.now();
+            for (let k = 0; k < n; ++k) {
+                for (let i = 0; i < names.length; ++i) {
+                    if (window[names[i]] !== rows[i])
+                        throw new Error('incorrect window named identity at ' + k + ':' + i);
+                    ++reads;
+                }
+            }
+            const elapsed = performance.now() - start;
+            rows[0].id = changed;
+            if (window[names[0]] !== undefined || window[changed] !== rows[0])
+                throw new Error('window names did not update after ID change');
+            for (let i = 1; i < names.length; ++i) {
+                if (window[names[i]] !== rows[i])
+                    throw new Error('incorrect window named identity after ID change at ' + i);
+            }
+            rows[0].remove();
+            rows[1].remove();
+            if (window[changed] !== undefined || window[names[0]] !== undefined ||
+                window[names[1]] !== undefined)
+                throw new Error('window names did not update after removal');
+            for (let i = 2; i < names.length; ++i) {
+                if (window[names[i]] !== rows[i])
+                    throw new Error('incorrect window named identity after removal at ' + i);
+            }
+            return JSON.stringify([elapsed, names.length, reads]);
+        };
+        return 'ready';
+    })()''')
+    if result != 'ready':
+        raise RuntimeError(f'window names setup failed: {result}')
+    start = time.perf_counter()
+    result = evaluate(f'window.compareWindowNames({iterations})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, count, reads = json.loads(result)
+    # 10,000 reads can finish within one coarse browser clock tick.
+    if count != 100 or reads != 100 * iterations or not page_ms >= 0:
+        raise RuntimeError(f'invalid window named reads: {result}')
+    return page_ms, elapsed
+
+
 def collections(evaluate, iterations=20000):
     script = '''(n => {
         const root = document.querySelector('main');
@@ -602,10 +679,12 @@ def compare(runners, workload, rounds):
         'clone': ('5,000 structuredClone calls (cyclic graph, Date, Map, offset typed array)', structured_clone),
         'response': ('2,000 empty Response constructions and status/body reads', empty_responses),
         'urls': ('2,000 URL constructions and href/pathname/search/hash reads (no searchParams)', urls),
+        'window-names': ('10,000 live window[name] reads over 100 unique div IDs', window_names),
         'collections': ('20,000 distinct NodeLists with alternating selectors and indexed reads', collections),
         'events': ('20,000 Event constructions, own isTrusted descriptors and value checks', events),
         'handlers': ('5,000 detached buttons with onclick attributes, 1,000 direct handler calls', handlers),
         'frames': ('50 sequential same-origin iframe loads', frames),
+        'frame-count': ('100,000 window.length reads with 16 child frames', frame_count),
         'images': ('1,000 detached Image constructions and dimension checks (no src)', images),
         'srcset': ('200 detached images with 512 srcset densities plus duplicate 1x, DPR 1', srcset),
         'srcset-short': ('200 detached images with 3 srcset densities plus duplicate 1x, DPR 1',
@@ -614,9 +693,11 @@ def compare(runners, workload, rounds):
     }[workload]
     warmup = {'encoding': '500 encodeInto calls', 'clone': '100 structuredClone calls',
               'response': '100 empty responses', 'urls': '100 URLs', 'images': '50 detached images',
+              'window-names': '500 named reads, then remove warmup DOM and closure',
               'events': '50 Events',
               'handlers': '50 detached buttons and 10 direct handler calls',
               'frames': '3 iframe loads',
+              'frame-count': '16 blank frames and 1,000 warmup reads',
               'srcset': '10 warmup images', 'srcset-short': '10 warmup images',
               'collections': '50 NodeLists', 'detached': '50 style changes and size reads'}.get(
         workload, '500 warmup rows')
@@ -639,8 +720,21 @@ def compare(runners, workload, rounds):
                     empty_responses(evaluate, 100)
                 elif workload == 'urls':
                     urls(evaluate, 100)
+                elif workload == 'window-names':
+                    window_names(evaluate, 5)
+                    evaluate("document.querySelector('main').textContent = ''; delete window.compareWindowNames")
                 elif workload == 'frames':
                     frames(evaluate, 3)
+                elif workload == 'frame-count':
+                    total = evaluate('''(() => {
+                        const root = document.querySelector('main');
+                        for (let i = 0; i < 16; ++i) root.appendChild(document.createElement('iframe'));
+                        let sum = 0;
+                        for (let i = 0; i < 1000; ++i) sum += window.length;
+                        return String(sum);
+                    })()''')
+                    if total != '16000':
+                        raise RuntimeError(f'invalid frame count warmup: {total}')
                 elif workload in ('srcset', 'srcset-short'):
                     measure(evaluate, warmup=True)
                     evaluate('window.srcsetImages = null; window.srcsetResult = null; "cleared"')
@@ -693,6 +787,8 @@ if __name__ == '__main__':
                            help='measure empty Response creation and validate null body and status')
     workloads.add_argument('--urls', dest='workload', action='store_const', const='urls',
                            help='measure URL construction and validate string fields without reading searchParams')
+    workloads.add_argument('--window-names', dest='workload', action='store_const', const='window-names',
+                           help='measure 10,000 live window[name] reads and validate identity, ID changes and removal')
     workloads.add_argument('--collections', dest='workload', action='store_const', const='collections',
                            help='measure creation and indexed reads of distinct querySelectorAll results')
     workloads.add_argument('--events', dest='workload', action='store_const', const='events',
@@ -701,6 +797,8 @@ if __name__ == '__main__':
                            help='measure detached buttons with identical onclick attributes and invoke every fifth handler directly')
     workloads.add_argument('--frames', dest='workload', action='store_const', const='frames',
                            help='navigate one iframe through 50 local documents, then remove it')
+    workloads.add_argument('--frame-count', dest='workload', action='store_const', const='frame-count',
+                           help='read window.length 100,000 times with 16 blank frames and validate removal')
     workloads.add_argument('--images', dest='workload', action='store_const', const='images',
                            help='measure detached Image construction and validate dimensions without loading a src')
     workloads.add_argument('--srcset', dest='workload', action='store_const', const='srcset',

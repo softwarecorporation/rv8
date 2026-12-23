@@ -2227,11 +2227,17 @@ mod tests {
             window.results = [];
             window.loadFrame = (src, sandbox) => {
                 const f = document.createElement('iframe');
+                const index = results.length;
+                f.name = 'childFrame' + index;
                 if (sandbox) f.setAttribute('sandbox', sandbox);
                 f.onload = () => {
                     const child = f.contentWindow;
+                    if (window[index] !== child || window[f.name] !== child) {
+                        results.push('wrong frame');
+                        return;
+                    }
                     try {
-                        results.push([child.marker, child.document.title,
+                        results.push([window[index].marker, window[f.name].document.title,
                             child.window === child, child.parent === window,
                             child.document === f.contentDocument, child.DOMParser !== DOMParser,
                             window.observed].join(':'));
