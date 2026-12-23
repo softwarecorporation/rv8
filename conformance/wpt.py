@@ -31,6 +31,14 @@ STRUCTURED_CLONE_MINIMUMS = {
     'webmessaging/Channel_postMessage_clone_port_error.any.html': 1,
     'webmessaging/Channel_postMessage_DataCloneErr.any.html': 1,
 }
+OFFSCREEN = 'html/canvas/offscreen/manual/the-offscreen-canvas/offscreencanvas'
+OFFSCREEN_MINIMUMS = {
+    f'{OFFSCREEN}.constructor.html': 3,
+    f'{OFFSCREEN}.getcontext.html': 8,
+    f'{OFFSCREEN}.resize.html': 10,
+    f'{OFFSCREEN}.transfer.to.imagebitmap.html': 6,
+    f'{OFFSCREEN}.transferrable.html': 5,
+}
 # Includes local HTTP and data URL fetches, without dynamic server scripts.
 RESPONSE_MINIMUMS = {
     'fetch/api/response/json.any.html': 2,
@@ -58,6 +66,9 @@ RESPONSE_MINIMUMS = {
 # A module that never loads can silently skip registering its tests.
 SEARCH_PARAMS_CONSTRUCTOR = 'url/urlsearchparams-constructor.any.html'
 SMOKE_MINIMUMS = {
+    f'{OFFSCREEN}.constructor.html': 3,
+    'html/webappapis/structured-clone/structured-clone-cross-realm-method.html': 4,
+    'html/infrastructure/safe-passing-of-structured-data/transfer-errors.window.html': 17,
     'orientation-event/motion/create-event.https.html': 1,
     'orientation-event/orientation/create-event.https.html': 1,
     'html/editing/dnd/synthetic/001.html': 16,
@@ -324,6 +335,7 @@ PAGE_MINIMUMS = {
     **COLLECTION_MINIMUMS,
     **STORAGE_PROPERTY_MINIMUMS,
     **STRUCTURED_CLONE_MINIMUMS,
+    **OFFSCREEN_MINIMUMS,
     **RESPONSE_MINIMUMS,
     'encoding/idlharness.any.html': 57,
 }
@@ -632,6 +644,8 @@ def main():
     suites.add_argument('--structured-clone', action='store_const', dest='selection',
                         const=STRUCTURED_CLONE_MINIMUMS,
                         help='run static window structured clone, transfer, and failure-ordering tests')
+    suites.add_argument('--offscreen', action='store_const', dest='selection', const=OFFSCREEN_MINIMUMS,
+                        help='run OffscreenCanvas construction, contexts, resize and transfers')
     suites.add_argument('--messaging', action='store_true',
                         help='run webmessaging and message-channels window .any.js tests')
     suites.add_argument('--response', action='store_const', dest='selection', const=RESPONSE_MINIMUMS,

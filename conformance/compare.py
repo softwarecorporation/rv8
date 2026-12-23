@@ -302,6 +302,82 @@ def structured_clone(evaluate, iterations=5000):
     return page_ms, elapsed
 
 
+def structured_transfer(evaluate, iterations=128):
+    script = '''(n => {
+        const size = 1024 * 1024, offset = 7, length = size - 16;
+        const buffer = new ArrayBuffer(size);
+        new Uint8Array(buffer).fill(0xa5);
+        const view = new Uint8Array(buffer, offset, length);
+        const shared = {view};
+        let source = {buffer, view, first: shared, second: shared};
+        source.self = source;
+        function mutate(graph, step) {
+            const bytes = new Uint8Array(graph.buffer);
+            bytes[0] = step & 255;
+            bytes[size - 1] = (step + 17) & 255;
+            graph.view[0] = (step + 37) & 255;
+            graph.first.view[length - 1] = (step + 71) & 255;
+        }
+        function check(graph, step) {
+            const bytes = new Uint8Array(graph.buffer);
+            if (!(graph.buffer instanceof ArrayBuffer) || graph.buffer.byteLength !== size ||
+                graph.self !== graph || graph.first !== graph.second ||
+                graph.first.view !== graph.view || !(graph.view instanceof Uint8Array) ||
+                graph.view.buffer !== graph.buffer || graph.view.byteOffset !== offset ||
+                graph.view.length !== length || graph.view.byteLength !== length ||
+                bytes[0] !== (step & 255) || bytes[size - 1] !== ((step + 17) & 255) ||
+                graph.view[0] !== ((step + 37) & 255) ||
+                bytes[offset] !== graph.view[0] ||
+                graph.view[length - 1] !== ((step + 71) & 255) ||
+                bytes[offset + length - 1] !== graph.view[length - 1] ||
+                bytes[offset - 1] !== 0xa5 || bytes[offset + length] !== 0xa5)
+                throw new Error('incorrect transfer graph or bytes at ' + step);
+        }
+        mutate(source, 0);
+        check(source, 0);
+        let calls = 0, detached = 0, checksum = 0;
+        const start = performance.now();
+        for (let k = 0; k < n; ++k) {
+            const copy = structuredClone(source, {transfer: [source.buffer]});
+            if (source.buffer.byteLength !== 0 || source.view.byteLength !== 0 ||
+                source.view.length !== 0 || source.view.byteOffset !== 0)
+                throw new Error('transfer did not detach source at ' + k);
+            let rejected = false;
+            try { new Uint8Array(source.buffer); }
+            catch (error) {
+                if (!(error instanceof TypeError)) throw error;
+                rejected = true;
+            }
+            if (!rejected) throw new Error('transferred source is not detached at ' + k);
+            ++detached;
+            if (copy === source || copy.buffer === source.buffer ||
+                copy.view === source.view || copy.first === source.first)
+                throw new Error('transfer reused source graph identity at ' + k);
+            check(copy, k);
+            mutate(copy, k + 1);
+            check(copy, k + 1);
+            const bytes = new Uint8Array(copy.buffer);
+            checksum += bytes[0] + bytes[size - 1] + copy.view[0] + copy.view[length - 1];
+            source = copy;
+            ++calls;
+        }
+        const elapsed = performance.now() - start;
+        check(source, n);
+        window.compareTransfer = source;
+        return JSON.stringify([elapsed, calls, detached, source.buffer.byteLength, checksum]);
+    })'''
+    start = time.perf_counter()
+    result = evaluate(f'{script}({iterations})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, calls, detached, size, checksum = json.loads(result)
+    expected = sum((step + delta) & 255 for step in range(1, iterations + 1)
+                   for delta in (0, 17, 37, 71))
+    if (calls != iterations or detached != iterations or size != 1024 * 1024
+            or checksum != expected or not page_ms >= 0):
+        raise RuntimeError(f'invalid structuredClone transfer: {result}')
+    return page_ms, elapsed
+
+
 def empty_responses(evaluate, iterations=2000):
     script = '''(n => {
         let checksum = 0;
@@ -1172,6 +1248,7 @@ def compare(runners, workload, rounds):
         'strings': ('100,000 DOM string reads', string_reads),
         'encoding': ('50,000 TextEncoder.encodeInto calls (offset views, UTF-8 boundaries)', encoding),
         'clone': ('5,000 structuredClone calls (cyclic graph, Date, Map, offset typed array)', structured_clone),
+        'transfer': ('128 structuredClone transfers of one 1 MiB ArrayBuffer through successive graphs', structured_transfer),
         'response': ('2,000 empty Response constructions and status/body reads', empty_responses),
         'urls': ('2,000 URL constructions and href/pathname/search/hash reads (no searchParams)', urls),
         'window-names': ('10,000 live window[name] reads over 100 unique div IDs', window_names),
@@ -1195,6 +1272,7 @@ def compare(runners, workload, rounds):
         'detached': ('1,000 unrelated style changes and detached image size reads', detached_reads),
     }[workload]
     warmup = {'encoding': '500 encodeInto calls', 'clone': '100 structuredClone calls',
+              'transfer': '8 transfers on a separate buffer, then release warmup graph',
               'response': '100 empty responses', 'urls': '100 URLs', 'images': '50 detached images',
               'window-names': '500 named reads, then remove warmup DOM and closure',
               'fragment-ids': '100 ID reads, then release warmup fragment closure',
@@ -1227,6 +1305,9 @@ def compare(runners, workload, rounds):
                     encoding(evaluate, 100)
                 elif workload == 'clone':
                     structured_clone(evaluate, 100)
+                elif workload == 'transfer':
+                    structured_transfer(evaluate, 8)
+                    evaluate('window.compareTransfer = null; "cleared"')
                 elif workload == 'response':
                     empty_responses(evaluate, 100)
                 elif workload == 'urls':
@@ -1316,6 +1397,8 @@ if __name__ == '__main__':
                            help='measure validated TextEncoder.encodeInto with offset views and UTF-8 boundaries')
     workloads.add_argument('--clone', dest='workload', action='store_const', const='clone',
                            help='measure validated structuredClone with cycles, shared references and copied buffers')
+    workloads.add_argument('--transfer', dest='workload', action='store_const', const='transfer',
+                           help='transfer one 1 MiB ArrayBuffer 128 times and validate detachment, graph identity and mutations')
     workloads.add_argument('--response', dest='workload', action='store_const', const='response',
                            help='measure empty Response creation and validate null body and status')
     workloads.add_argument('--urls', dest='workload', action='store_const', const='urls',

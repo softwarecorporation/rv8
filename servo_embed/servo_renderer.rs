@@ -412,6 +412,7 @@ impl ServoRenderer {
         preferences.network_https_proxy_uri.clear();
         preferences.viewport_meta_enabled = true;
         preferences.dom_composition_event_enabled = true;
+        preferences.dom_offscreen_canvas_enabled = true;
 
         let servo = ServoBuilder::default()
             .preferences(preferences)
@@ -1847,6 +1848,61 @@ mod tests {
             (
                 "(() => { const a = new ArrayBuffer(3); const obj = {a, view: new Uint8Array(a, 1), get late() { this.view[0] = 91; return this; }}; const b = structuredClone(obj, {transfer:[a]}); return [a.byteLength, b.late === b, b.a === b.view.buffer, b.view[0]].join(); })()",
                 "0,true,true,91",
+            ),
+            (
+                "(() => {
+                    const empty = new ArrayBuffer(0), a = new Uint8Array([11, 23]);
+                    const b = new Uint8Array([37, 41, 53]);
+                    const r = new ArrayBuffer(4, {maxByteLength: 16});
+                    const tracking = new Uint8Array(r, 2);
+                    tracking[0] = 67;
+                    const copy = structuredClone({a, tracking, empty, b, get nested() {
+                        const c = new Uint8Array([83]);
+                        return structuredClone(c, {transfer: [c.buffer]});
+                    }}, {transfer: [b.buffer, r, empty, a.buffer]});
+                    copy.tracking.buffer.resize(9);
+                    return [a.length, b.length, r.byteLength, empty.detached,
+                        copy.empty.detached, copy.a, copy.b, copy.tracking.length,
+                        copy.tracking[0], copy.nested[0]].join();
+                })()",
+                "0,0,0,true,false,11,23,37,41,53,7,67,83",
+            ),
+            (
+                "(() => {
+                    const marker = {}, canvas = new OffscreenCanvas({valueOf: () => 3.9}, '0x2');
+                    try { canvas.width = 2 ** 53; } catch (e) {
+                        if (!(e instanceof TypeError)) return false;
+                        try { canvas.height = {valueOf() { throw marker; }}; }
+                        catch (err) { return err === marker && canvas.width === 3 && canvas.height === 2; }
+                    }
+                    return false;
+                })()",
+                "true",
+            ),
+            (
+                "(() => {
+                    const source = new OffscreenCanvas(3, 2);
+                    const bytes = new Uint8Array([17]);
+                    const {canvas, data} = structuredClone({canvas: source, data: bytes},
+                        {transfer: [source, bytes.buffer]});
+                    const ctx = canvas.getContext('2d');
+                    ctx.fillStyle = '#ff0000';
+                    ctx.fillRect(1, 0, 1, 1);
+                    let error;
+                    try { structuredClone(canvas, {transfer: [canvas]}); }
+                    catch (e) { error = e.name; }
+                    const image = canvas.transferToImageBitmap();
+                    const moved = structuredClone(image, {transfer: [image]});
+                    const cleared = ctx.getImageData(1, 0, 1, 1).data[3];
+                    ctx.drawImage(moved, 0, 0);
+                    return [source.width, bytes.length, data[0], error, image.width,
+                        moved.width, moved.height, cleared, ctx.getImageData(1, 0, 1, 1).data].join();
+                })()",
+                "0,0,17,InvalidStateError,0,3,2,0,255,0,0,255",
+            ),
+            (
+                "(() => { const a = new ArrayBuffer(2); try { structuredClone(a, {transfer:[a,a]}); } catch (e) { return e.name === 'DataCloneError' && a.byteLength === 2; } })()",
+                "true",
             ),
             (
                 "(() => { const a = new ArrayBuffer(2); const err = {}; try { structuredClone({get fail() { throw err; }}, {transfer:[a]}); } catch (e) { return e === err && a.byteLength === 2; } })()",

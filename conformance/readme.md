@@ -72,6 +72,7 @@ python3 conformance/wpt.py --timeout 30 dom/nodes/Document-getElementById.html
 python3 conformance/wpt.py webidl/ecmascript-binding/class-string-interface.any.html
 python3 conformance/wpt.py --encoding
 python3 conformance/wpt.py --structured-clone
+python3 conformance/wpt.py --offscreen --timeout 30
 python3 conformance/wpt.py --messaging
 python3 conformance/wpt.py --urls
 python3 conformance/wpt.py --search-params
@@ -172,6 +173,9 @@ for invalid labels and single-byte fatal decoding. `--structured-clone` runs eig
 window pages for `structuredClone`, `MessageChannel`, window messaging and
 transfer errors. The pinned tests register 478 checks on each reference engine.
 The runner rejects incomplete reports, including a missing second port test.
+`--offscreen` runs 32 checks on five OffscreenCanvas pages, including 2D and
+WebGL contexts, resize, bitmap transfer and a round trip through a blob worker.
+The constructor and structured clone transfer-error pages also run in smoke.
 `--urls` runs 1,858 checks across 13 URLs for construction, origin, setters,
 static parsing and JSON serialization. The runner checks the variant list and
 each subset's minimum count so loading a fixture alone cannot pass a page.
@@ -256,6 +260,23 @@ and bytes written. The harness checks the resulting bytes and guards outside
 the write range before and after timing. Use `--clone` for 100 warmup and
 5,000 timed `structuredClone` calls. Each iteration checks a cycle, shared
 references, a Map, a Date and independent storage for an offset byte view.
+Use `--transfer` for eight warmup transfers on a separate buffer, followed by
+128 timed `structuredClone(graph, {transfer: [graph.buffer]})` calls. Each call
+moves the same 1 MiB ordinary `ArrayBuffer` into the next graph, with a cycle,
+an offset `Uint8Array` and a shared object that references that view.
+Every original buffer and view must detach, and constructing a new view on
+the detached buffer must throw `TypeError`. Each result must have new graph
+identities, preserve the cycle and shared references, and keep the buffer size
+and view bounds. Each transfer checks the previous mutations, then mutates
+and rechecks both buffer endpoints and both view endpoints through their aliases.
+Two bytes outside the view must remain unchanged. Python checks the transfer
+and detachment counts, final size and mutation checksum.
+Page time includes transfers, mutations and per-transfer validation, but
+excludes buffer allocation, initialization and the final graph check. Host time
+includes all of that work. Warmup releases its graph before warm RSS without
+forcing collection. Loaded RSS retains only the last result graph, not all 128
+graphs. Short page times may report zero.
+For example, run `python3 conformance/compare.py target/release/rv8-conformance-renderer --transfer --engines chromium webkit firefox`.
 Use `--response` for 100 warmup and 2,000 timed empty `Response` constructions.
 Each iteration checks the alternating status, `ok`, `bodyUsed` and null body.
 This isolates the cost of an unused stream and excludes network and body reads.
