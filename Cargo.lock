@@ -4541,6 +4541,7 @@ dependencies = [
 name = "js"
 version = "0.15.13"
 dependencies = [
+ "cc",
  "crossbeam-channel",
  "indexmap",
  "rustc-hash 2.1.2",

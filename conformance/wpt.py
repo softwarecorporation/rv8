@@ -796,6 +796,7 @@ SMOKE_MINIMUMS = {
     'webidl/ecmascript-binding/attributes-accessors-unique-function-objects.html': 1,
     'webidl/ecmascript-binding/constructors.html': 15,
     'webidl/ecmascript-binding/default-toJSON-cross-realm.html': 2,
+    'webidl/ecmascript-binding/global-object-implicit-this-value.any.html': 9,
     'webidl/ecmascript-binding/global-object-implicit-this-value-cross-realm.html': 6,
     'webidl/ecmascript-binding/has-instance.html': 3,
     'webidl/ecmascript-binding/invalid-this-value-cross-realm.html': 3,
@@ -918,6 +919,9 @@ COLLECTION_MINIMUMS = {
     'html/dom/elements/global-attributes/dataset-get.html': 10,
     'html/dom/elements/global-attributes/dataset-prototype.html': 2,
     'html/dom/elements/global-attributes/dataset-set.html': 11,
+    'html/infrastructure/common-dom-interfaces/collections/htmlallcollection.html': 41,
+    'html/infrastructure/common-dom-interfaces/collections/htmlallcollection-names.window.html': 3,
+    'html/obsolete/requirements-for-implementations/other-elements-attributes-and-apis/document-all.html': 2,
 }
 STORAGE_PROPERTY_MINIMUMS = {
     'webstorage/defineProperty.window.html': 12,
