@@ -216,6 +216,38 @@ def string_reads(evaluate):
     return page_ms, elapsed
 
 
+def parsed_attributes(evaluate, warmup=False):
+    if warmup:
+        evaluate('''(() => {
+            const container = document.createElement('div');
+            const prefixes = ['abc', 'éxÿ', '界😀'].map(s => s.repeat(340));
+            const values = Array.from({length: 8320}, (_, i) =>
+                prefixes[i % 3] + i.toString(16).padStart(4, '0'));
+            // Parse one block so none of the individual values crosses a DOM setter.
+            container.innerHTML = values.map(v => `<i data-value="${v}"></i>`).join('');
+            const nodes = Array.from(container.children);
+            if (nodes.length !== values.length) throw Error('unexpected element count');
+            window.readAttributes = (offset, count) => {
+                let units = 0;
+                const start = performance.now();
+                for (let i = offset; i < offset + count; ++i) {
+                    const actual = nodes[i].getAttribute('data-value');
+                    if (actual !== values[i]) throw Error('wrong attribute at ' + i);
+                    units += actual.length;
+                }
+                return JSON.stringify([performance.now() - start, units]);
+            };
+        })()''')
+    offset, count = (0, 128) if warmup else (128, 8192)
+    start = time.perf_counter()
+    result = evaluate(f'window.readAttributes({offset}, {count})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, units = json.loads(result)
+    if units != count * 1024 or not (page_ms > 0 or warmup and page_ms == 0):
+        raise RuntimeError(f'invalid parsed attribute reads: {result}')
+    return page_ms, elapsed
+
+
 def string_churn(evaluate, warmup=False):
     count = 128 if warmup else 16384
     start = time.perf_counter()
@@ -3293,6 +3325,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         'list-properties': ('50,000 distinct missing NodeList names and 50,000 length reads', list_properties),
         'live-length': ('250,000 live children.length reads with 500 mutations', live_lengths),
         'strings': ('100,000 DOM string reads', string_reads),
+        'parsed-attributes': ('8,192 checked reads of distinct 1,024-unit parsed ASCII, Latin-1 and wide attributes', parsed_attributes),
         'string-churn': ('16,384 distinct 1,024-unit Latin-1 attribute writes and checked reads', string_churn),
         'encoding': ('50,000 TextEncoder.encodeInto calls (offset views, UTF-8 boundaries)', encoding),
         'encoder-stream': ('32 sequential TextEncoderStream writes of 8 KiB ASCII (256 KiB), every byte and close checked', encoder_stream),
@@ -3403,6 +3436,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
               'computed-names': '2 enumerations on the same element',
               'css-style-churn': '20 distinct warmup blocks',
               'string-churn': '128 disjoint attribute values',
+              'parsed-attributes': 'parse 8,320 elements and read the first 128 attributes',
               'events': '50 Events',
               'listeners': '100 dispatches, then release warmup target, event and listeners',
               'input-events': '500 dispatches, then remove warmup form and release event and listeners',
@@ -3577,7 +3611,8 @@ def compare(runners, workload, rounds, cached_import_batches=1):
                 elif workload == 'text-writes':
                     text_writes(evaluate, 100)
                     evaluate('delete window.compareTextWrites')
-                elif workload in ('css-adoption', 'css-rule-scan', 'css-style-churn', 'computed-names', 'string-churn'):
+                elif workload in ('css-adoption', 'css-rule-scan', 'css-style-churn', 'computed-names',
+                                  'string-churn', 'parsed-attributes'):
                     measure(evaluate, warmup=True)
                 elif workload == 'listeners':
                     listeners(evaluate, 100)
@@ -3672,6 +3707,8 @@ if __name__ == '__main__':
                            help='read one live collection across alternating appends and removals')
     workloads.add_argument('--strings', dest='workload', action='store_const', const='strings',
                            help='measure repeated attribute and text reads on the warmup DOM')
+    workloads.add_argument('--parsed-attributes', dest='workload', action='store_const', const='parsed-attributes',
+                           help='read distinct parsed attribute values without timing the parser or setters')
     workloads.add_argument('--string-churn', dest='workload', action='store_const', const='string-churn',
                            help='replace and read back distinct Latin-1 values on one detached element')
     workloads.add_argument('--evaluations', dest='workload', action='store_const', const='evaluations',
