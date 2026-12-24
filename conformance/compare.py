@@ -222,6 +222,30 @@ def child_growth(evaluate):
     return page_ms, elapsed
 
 
+def child_reorder(evaluate):
+    start = time.perf_counter()
+    result = evaluate('''(() => {
+        const root = document.createElement('div');
+        const nodes = Array.from({length: 4096}, () => root.appendChild(document.createTextNode('x')));
+        const list = root.childNodes;
+        let matches = 0;
+        const start = performance.now();
+        for (let i = 1; i <= 1024; ++i) {
+            root.prepend(root.lastChild);
+            matches += list[4094] === nodes[4094 - i];
+        }
+        const elapsed = performance.now() - start;
+        for (let i = 4095; i >= 0; --i)
+            if (list[i] !== nodes[(i + 3072) % 4096]) throw Error('wrong reverse order');
+        return JSON.stringify([elapsed, matches]);
+    })()''')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, matches = json.loads(result)
+    if matches != 1024 or not page_ms >= 0:
+        raise RuntimeError(f'invalid reordered child list: {result}')
+    return page_ms, elapsed
+
+
 def live_lengths(evaluate):
     start = time.perf_counter()
     result = evaluate('''(() => {
@@ -2408,6 +2432,33 @@ def observer(evaluate, iterations=10000):
     return page_ms, elapsed
 
 
+def text_tail(evaluate):
+    start = time.perf_counter()
+    result = evaluate('''(() => {
+        const value = '😀'.repeat(32768) + 'AB';
+        const node = document.createTextNode(value);
+        const range = document.createRange();
+        range.setStart(node, value.length - 1);
+        range.setEnd(node, value.length);
+        let matches = 0;
+        const start = performance.now();
+        for (let i = 0; i < 200; ++i) {
+            node.insertData(value.length - 1, 'xy');
+            matches += range.endOffset === value.length + 2 && node.length === value.length + 2;
+            node.deleteData(value.length - 1, 2);
+            matches += range.endOffset === value.length && node.length === value.length;
+        }
+        const elapsed = performance.now() - start;
+        if (node.data !== value || range.toString() !== 'B') throw Error('wrong final text');
+        return JSON.stringify([elapsed, matches]);
+    })()''')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, matches = json.loads(result)
+    if matches != 400 or not page_ms >= 0:
+        raise RuntimeError(f'invalid text edits: {result}')
+    return page_ms, elapsed
+
+
 def text_lengths(evaluate, warmup=False):
     if warmup:
         evaluate('''(() => {
@@ -3576,6 +3627,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         'list-search': ('50,000 indexOf calls on a static NodeList, shadowing length halfway through', list_search),
         'list-properties': ('50,000 distinct missing NodeList names and 50,000 length reads', list_properties),
         'child-growth': ('4,096 appends with live childNodes tail, midpoint, bounds and length checks', child_growth),
+        'child-reorder': ('1,024 moves from last to first with penultimate child reads, reverse scan after timing', child_reorder),
         'live-length': ('250,000 live children.length reads with 500 mutations', live_lengths),
         'strings': ('100,000 DOM string reads', string_reads),
         'attribute-names': ('500,000 checked getAttribute calls: lowercase and alternating-case HTML hits, HTML misses, exact and wrong-case SVG names', attribute_names),
@@ -3619,6 +3671,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         'live-tags': ('20,000 alternating getElementsByTagName calls on one detached root with live mutation checks', live_tags),
         'observer': ('10,000 unrelated text data changes at depth 100 with a live detached MutationObserver', observer),
         'text-lengths': ('60,000 checked UTF-16 lengths across 600 replacements and 600 appends', text_lengths),
+        'text-tail': ('200 insertion and deletion pairs before the last character of 65,538 UTF-16 units with a live Range', text_tail),
         'text-siblings': ('32,768 checked textContent reads across 32 detached elements with 128 Text children each', text_siblings),
         'text-arguments': ('16,384 unique 1,024-unit ASCII, Latin-1 and wide data writes with numeric length checks on one detached Text node', text_arguments),
         'text-writes': ('15,000 data writes on distinct preallocated detached text nodes without ranges', text_writes),
@@ -3973,6 +4026,10 @@ if __name__ == '__main__':
                            help='alternate unique missing names and length on a static NodeList')
     workloads.add_argument('--child-growth', dest='workload', action='store_const', const='child-growth',
                            help='read a live childNodes list after each of 4,096 mixed text and element appends')
+    workloads.add_argument('--child-reorder', dest='workload', action='store_const', const='child-reorder',
+                           help='read the penultimate child after moving the last child to the front')
+    workloads.add_argument('--text-tail', dest='workload', action='store_const', const='text-tail',
+                           help='edit an ASCII suffix after non-BMP characters and check live range offsets')
     workloads.add_argument('--live-length', dest='workload', action='store_const', const='live-length',
                            help='read one live collection across alternating appends and removals')
     workloads.add_argument('--strings', dest='workload', action='store_const', const='strings',
