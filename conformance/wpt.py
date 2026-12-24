@@ -1,10 +1,12 @@
-"""Run static WPT testharness pages in fresh RV8 renderer processes."""
+"""Run pinned WPT testharness pages in fresh RV8 renderer processes."""
 
 import argparse
+import http.client
 import json
 import mimetypes
 import os
 import re
+import runpy
 import subprocess
 import threading
 import time
@@ -14,7 +16,11 @@ from html import escape
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import parse_qs, quote, unquote, urlsplit
+
+# Match pinned tools/wptserve/wptserve/server.py: header-values sends 253 fields.
+http.client._MAXHEADERS = max(http.client._MAXHEADERS, 512)
 
 ROOT = Path(__file__).resolve().parents[1]
 WPT = (ROOT / 'third_party/servo/tests/wpt/tests').resolve()
@@ -64,6 +70,22 @@ RESPONSE_MINIMUMS = {
     'fetch/api/response/response-stream-disturbed-6.any.html': 5,
     'fetch/api/response/response-stream-disturbed-by-pipe.any.html': 2,
     'fetch/api/response/response-stream-with-broken-then.any.html': 6,
+}
+# All pinned Headers window pages; the original inspect-headers.py handles echoes.
+# headers-no-cors registers 19 more tests after loading its static JSON fixture.
+HEADER_MINIMUMS = {
+    'fetch/api/headers/header-setcookie.any.html': 24,
+    'fetch/api/headers/header-values-normalize.any.html': 62,
+    'fetch/api/headers/header-values.any.html': 8,
+    'fetch/api/headers/headers-basic.any.html': 23,
+    'fetch/api/headers/headers-casing.any.html': 4,
+    'fetch/api/headers/headers-combine.any.html': 6,
+    'fetch/api/headers/headers-errors.any.html': 18,
+    'fetch/api/headers/headers-forbidden-override.any.html': 90,
+    'fetch/api/headers/headers-no-cors.any.html': 27,
+    'fetch/api/headers/headers-normalize.any.html': 3,
+    'fetch/api/headers/headers-record.any.html': 13,
+    'fetch/api/headers/headers-structure.any.html': 8,
 }
 # A module that never loads can silently skip registering its tests.
 SEARCH_PARAMS_CONSTRUCTOR = 'url/urlsearchparams-constructor.any.html'
@@ -509,6 +531,7 @@ PAGE_MINIMUMS = {
     **STRUCTURED_CLONE_MINIMUMS,
     **OFFSCREEN_MINIMUMS,
     **RESPONSE_MINIMUMS,
+    **HEADER_MINIMUMS,
     'encoding/idlharness.any.html': 57,
 }
 
@@ -651,9 +674,64 @@ class WPTServer(ThreadingHTTPServer):
     request_queue_size = 256
 
 
+class FixtureQuery(dict):
+    # The pinned fixture uses the first value, including blank query parameters.
+    first = dict.__getitem__
+
+
+class FixtureHeaders:
+    def __init__(self, headers):
+        self.headers = headers
+
+    def __iter__(self):
+        return iter(dict.fromkeys(name.lower().encode('latin-1') for name in self.headers))
+
+    def __contains__(self, name):
+        return name.decode('latin-1') in self.headers
+
+    def get(self, name, default=None):
+        values = self.headers.get_all(name.decode('latin-1'))
+        return b', '.join(value.encode('latin-1') for value in values) if values else default
+
+
 class Handler(BaseHTTPRequestHandler):
+    def inspect_headers(self):
+        query = parse_qs(urlsplit(self.path).query, keep_blank_values=True, encoding='latin-1')
+        if 'headers' not in query:
+            self.send_error(400)
+            return
+        request = SimpleNamespace(
+            GET=FixtureQuery((key.encode('latin-1'), values[0].encode('latin-1'))
+                             for key, values in query.items()),
+            headers=FixtureHeaders(self.headers))
+        # Only this fixed, pinned fixture is executable; the URL never selects code.
+        fixture = runpy.run_path(str(WPT / 'fetch/api/resources/inspect-headers.py'))
+        headers, body = fixture['main'](request, None)
+        if any(b'\r' in field or b'\n' in field for pair in headers for field in pair):
+            self.send_error(400)
+            return
+        self.send_response(200)
+        for key, value in headers:
+            self.send_header(key.decode('latin-1'), value.decode('latin-1'))
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        if self.command != 'HEAD':
+            self.wfile.write(body)
+
+    def do_POST(self):
+        if urlsplit(self.path).path != '/fetch/api/resources/inspect-headers.py':
+            self.send_error(501)
+            return
+        self.inspect_headers()
+
+    do_HEAD = do_POST
+    do_OPTIONS = do_POST
+
     def do_GET(self):
         url = urlsplit(self.path)
+        if url.path == '/fetch/api/resources/inspect-headers.py':
+            self.inspect_headers()
+            return
         name = unquote(url.path).lstrip('/')
         body = self.server.generated.get(name)
         content_type = mimetypes.guess_type(name)[0] or 'application/octet-stream'
@@ -876,6 +954,8 @@ def main():
                         help='run webmessaging and message-channels window .any.js tests')
     suites.add_argument('--response', action='store_const', dest='selection', const=RESPONSE_MINIMUMS,
                         help='run Fetch Response window tests with static fixtures')
+    suites.add_argument('--headers', action='store_const', dest='selection', const=HEADER_MINIMUMS,
+                        help='run all Fetch Headers window tests with the pinned header echo fixture')
     suites.add_argument('--search-params', action='store_const', dest='selection', const=SEARCH_PARAMS_MINIMUMS,
                         help='run URLSearchParams window tests and URL integration')
     suites.add_argument('--urls', action='store_const', dest='selection', const=URL_MINIMUMS,

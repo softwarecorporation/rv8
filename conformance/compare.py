@@ -548,6 +548,70 @@ def stream_write(evaluate, chunks=5000):
     raise TimeoutError(f'stream writer did not finish {chunks} writes and close')
 
 
+def header_iteration(evaluate, passes=100):
+    # Mutate a separate header list between next() calls, outside both timers.
+    if evaluate('''(() => {
+        const headers = new Headers([
+            ['i', 'last'], ['g', 'delete'], ['e', 'old'], ['c', 'first'], ['a', 'start']
+        ]);
+        const iterator = headers.entries();
+        function expect(name, value) {
+            const step = iterator.next();
+            if (step.done || step.value[0] !== name || step.value[1] !== value)
+                throw new Error('incorrect live Headers entry for ' + name);
+        }
+        expect('a', 'start');
+        headers.append('b', 'inserted');
+        expect('b', 'inserted');
+        headers.append('C', 'second');
+        expect('c', 'first, second');
+        headers.set('e', 'replacement');
+        expect('e', 'replacement');
+        headers.delete('g');
+        expect('i', 'last');
+        const end = iterator.next();
+        if (!end.done || end.value !== undefined)
+            throw new Error('live Headers iterator did not finish');
+        return 'passed';
+    })()''') != 'passed':
+        raise RuntimeError('Headers mutation control did not pass')
+
+    script = '''(n => {
+        const headers = new Headers();
+        const names = [], values = [];
+        for (let i = 0; i < 64; ++i) {
+            names.push('x-header-' + (i < 10 ? '0' : '') + i);
+            values.push('first-' + i + ', second-' + i);
+        }
+        for (let i = 63; i >= 0; --i) {
+            headers.append(names[i], 'first-' + i);
+            headers.append(names[i].toUpperCase(), 'second-' + i);
+        }
+        let count = 0, checksum = 0;
+        const start = performance.now();
+        for (let pass = 0; pass < n; ++pass) {
+            let index = 0;
+            for (const [name, value] of headers) {
+                if (index >= 64 || name !== names[index] || value !== values[index])
+                    throw new Error('incorrect Headers order or combined value at ' + pass + ':' + index);
+                checksum += index;
+                ++index;
+                ++count;
+            }
+            if (index !== 64) throw new Error('incorrect Headers entry count at ' + pass);
+        }
+        return JSON.stringify([performance.now() - start, count, checksum]);
+    })'''
+    start = time.perf_counter()
+    result = evaluate(f'{script}({passes})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, count, checksum = json.loads(result)
+    if (count != passes * 64 or checksum != passes * 64 * 63 // 2
+            or not page_ms >= 0 or (passes == 100 and page_ms == 0)):
+        raise RuntimeError(f'invalid Headers iteration: {result}')
+    return page_ms, elapsed
+
+
 def structured_clone(evaluate, iterations=5000):
     script = r'''(n => {
         const buffer = new ArrayBuffer(16);
@@ -2019,6 +2083,7 @@ def compare(runners, workload, rounds):
         'stream-read': ('20,000 checked integer reads from 200 prefilled default ReadableStreams, through close; enqueue excluded from page timing', partial(stream_queue, time_reads=True)),
         'stream-pipe': ('5,000 ordered integers piped from one prefilled default ReadableStream to a WritableStream, stalling one Promise microtask every 100 chunks; count, close and released locks checked', stream_pipe),
         'stream-write': ('5,000 sequential awaited public writer.write(i) calls and close on one default WritableStream; FIFO, checksum and terminal locks checked; separate rejection-identity control outside both timers', stream_write),
+        'header-iteration': ('100 passes over 64 reverse-inserted distinct ASCII Headers names with duplicate values; sorted names and combined values checked on every pass; separate live-mutation control outside both timers', header_iteration),
         'clone': ('5,000 structuredClone calls (cyclic graph, Date, Map, offset typed array)', structured_clone),
         'transfer': ('128 structuredClone transfers of one 1 MiB ArrayBuffer through successive graphs', structured_transfer),
         'response': ('2,000 empty Response constructions and status/body reads', empty_responses),
@@ -2062,6 +2127,7 @@ def compare(runners, workload, rounds):
               'stream-read': '10 separate streams x 100 reads, fully consumed and closed',
               'stream-pipe': '100 chunks on a separate pipe, fully consumed and closed',
               'stream-write': '100 writes on a separate sink, fully closed and checked',
+              'header-iteration': '10 checked passes over a separate header list',
               'transfer': '8 transfers on a separate buffer, then release warmup graph',
               'response': '100 empty responses', 'urls': '100 URLs', 'images': '50 detached images',
               'response-read': '8 chunks on a separate stream, fully consumed and checked',
@@ -2105,6 +2171,8 @@ def compare(runners, workload, rounds):
         page_label, host_label = 'page pipe through close and lock release', 'host including setup, checks and polls'
     elif workload == 'stream-write':
         page_label, host_label = 'page awaited writes and close', 'host including setup, checks and polls, excluding rejection control'
+    elif workload == 'header-iteration':
+        page_label, host_label = 'page iteration and checks', 'host including setup and checks, excluding mutation control'
     elif workload == 'response-read':
         page_label, host_label = 'page arrayBuffer consumption', 'host including setup, verification and polls'
     elif workload in ('srcset', 'srcset-short'):
@@ -2128,6 +2196,8 @@ def compare(runners, workload, rounds):
                     stream_pipe(evaluate, 100)
                 elif workload == 'stream-write':
                     stream_write(evaluate, 100)
+                elif workload == 'header-iteration':
+                    header_iteration(evaluate, 10)
                 elif workload == 'clone':
                     structured_clone(evaluate, 100)
                 elif workload == 'transfer':
@@ -2260,6 +2330,8 @@ if __name__ == '__main__':
                            help='pipe 5,000 prefilled integers to a WritableStream with a Promise microtask stall every 100 chunks, checking order, count, close and released locks')
     workloads.add_argument('--stream-write', dest='workload', action='store_const', const='stream-write',
                            help='await 5,000 public writer.write(i) calls and close, checking FIFO, checksum, terminal locks and a separate untimed rejection-identity control')
+    workloads.add_argument('--header-iteration', dest='workload', action='store_const', const='header-iteration',
+                           help='iterate 100 times over 64 reverse-inserted ASCII Headers names, checking sorted order and combined duplicate values; append/set/delete between next calls checked outside both timers')
     workloads.add_argument('--clone', dest='workload', action='store_const', const='clone',
                            help='measure validated structuredClone with cycles, shared references and copied buffers')
     workloads.add_argument('--transfer', dest='workload', action='store_const', const='transfer',
