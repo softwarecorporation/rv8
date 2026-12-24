@@ -170,9 +170,11 @@ excludes substituted cross-origin tests and generated navigation scripts.
 `--webidl` selects such HTML files and window `.any.js` tests at the top level
 of `webidl/ecmascript-binding`, excluding `.https.` files. `--encoding` runs
 top-level HTTP `encoding/*.any.js` window pages, including the declared subsets
-for invalid labels and single-byte fatal decoding. `--structured-clone` runs eight
-window pages for `structuredClone`, `MessageChannel`, window messaging and
-transfer errors. The pinned tests register 478 checks on each reference engine.
+for invalid labels and single-byte fatal decoding. `--structured-clone` runs ten
+window pages (484 checks) for `structuredClone`, `MessageChannel`, window
+messaging, transfer errors and shared memory. The two `.https.any.js` scripts
+run on loopback HTTP without COOP or COEP. They check a non-isolated Window
+and blocking waits, not TLS, isolated agent clusters or worker behavior.
 The runner rejects incomplete reports, including a missing second port test.
 `--offscreen` runs 32 checks on five OffscreenCanvas pages, including 2D and
 WebGL contexts, resize, bitmap transfer and a round trip through a blob worker.

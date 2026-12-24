@@ -28,6 +28,8 @@ STRUCTURED_CLONE_MINIMUMS = {
     'html/infrastructure/safe-passing-of-structured-data/messagechannel.any.html': 152,
     'html/infrastructure/safe-passing-of-structured-data/window-postmessage.window.html': 152,
     'html/infrastructure/safe-passing-of-structured-data/transfer-errors.window.html': 17,
+    'html/infrastructure/safe-passing-of-structured-data/shared-array-buffers/no-coop-coep.https.any.html': 5,
+    'html/webappapis/scripting/processing-model-2/integration-with-the-javascript-agent-formalism/requires-failure.https.any.html': 1,
     'webmessaging/Channel_postMessage_clone_port_error.any.html': 1,
     'webmessaging/Channel_postMessage_DataCloneErr.any.html': 1,
 }
