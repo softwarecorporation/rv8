@@ -1348,7 +1348,7 @@ def indexed_db(evaluate, count=256, *, mode='cursor'):
         function pattern(key, offset) {
             return (key * 17 + offset * 31 + (offset >> 8) * 13) & 255;
         }
-        const payloads = ['names', 'metadata', 'index'].includes(mode) ? [] : Array.from({length: n}, (_, i) => {
+        const payloads = ['names', 'metadata', 'index', 'writers'].includes(mode) ? [] : Array.from({length: n}, (_, i) => {
             if (mode === 'cursor') return String(i).padEnd(8192, 'x');
             if (mode === 'values') {
                 const items = [i, i * 3 + 1, 'item-' + i];
@@ -1476,7 +1476,7 @@ def indexed_db(evaluate, count=256, *, mode='cursor'):
                 // Insert the smallest primary key for each tag last.
                 for (let i = n - 1; i >= 0; --i) store.add({tag: i % (n / 4)}, i + 1);
             } else if (mode !== 'put')
-                for (let i = 0; i < n; ++i) store.add({payload: payloads[i]}, i);
+                payloads.forEach((payload, i) => store.add({payload}, i));
         };
         opening.onsuccess = () => {
             db = opening.result;
@@ -1528,6 +1528,20 @@ def indexed_db(evaluate, count=256, *, mode='cursor'):
         window.runCursor = () => {
             window.cursorResult = 'pending';
             const start = performance.now();
+            if (mode === 'writers') {
+                let completed = 0;
+                for (let i = 0; i < n; ++i) {
+                    const writer = db.transaction('records', 'readwrite');
+                    writer.onabort = () => fail(writer.error || 'writer aborted');
+                    writer.oncomplete = () => {
+                        if (window.cursorResult !== 'pending') return;
+                        if (i !== completed) return fail(`expected writer ${completed}, got ${i}`);
+                        if (++completed === n)
+                            window.cursorResult = JSON.stringify([performance.now() - start, completed]);
+                    };
+                }
+                return 'started';
+            }
             const tx = db.transaction('records', mode === 'put' ? 'readwrite' : 'readonly');
             const store = tx.objectStore('records');
             tx.onabort = () => fail(tx.error || 'cursor transaction aborted');
@@ -1681,7 +1695,8 @@ def indexed_db(evaluate, count=256, *, mode='cursor'):
         if result != 'ready':
             raise RuntimeError(f'IndexedDB setup failed: {result}')
         phase = {'cursor': 'cursor walks', 'put': 'puts', 'keys': 'key reads', 'index': 'index key reads',
-                 'values': 'value reads', 'names': 'store name reads', 'metadata': 'metadata reads'}[mode]
+                 'values': 'value reads', 'names': 'store name reads', 'metadata': 'metadata reads',
+                 'writers': 'queued writers'}[mode]
         start = time.perf_counter()
         result = evaluate('window.runCursor()') if mode == 'names' else run('window.runCursor()', phase)
         elapsed = (time.perf_counter() - start) * 1000
@@ -3067,6 +3082,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         'idb-values': ('32 sequential getAll calls over 128 small nested objects in one readonly transaction through completion; every field, alias and clone identity checked on every call, setup and deletion outside both timers', partial(indexed_db, count=128, mode='values')),
         'idb-names': ('4,096 objectStoreNames reads over 64 stores, checking length and one rotating name per read; UTF-16 order and create, rename and delete snapshots checked outside both timers', partial(indexed_db, count=4096, mode='names')),
         'idb-metadata': ('256 serial readonly transactions through completion, checking store identity and two index definitions on every transaction', partial(indexed_db, mode='metadata')),
+        'idb-writers': ('512 empty readwrite transactions queued together on one store, checking every completion in creation order', partial(indexed_db, count=512, mode='writers')),
         'idb-index': ('512 sequential IDBIndex.getKey calls in one readonly transaction through completion; three passes over 128 tags with four records each, then 128 misses; lowest primary key or undefined checked on every call', partial(indexed_db, count=512, mode='index')),
         'response': ('2,000 empty Response constructions and status/body reads', empty_responses),
         'response-read': ('Response.arrayBuffer() consumes 1,024 offset Uint8Array chunks of 8 KiB (8 MiB), every byte checked after page timing', response_read),
@@ -3126,6 +3142,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
               'idb-values': '32 checked calls over a separate 16-record database, then delete it',
               'idb-names': '256 checked reads over a separate 64-store database, then delete it',
               'idb-metadata': '16 checked transactions on a separate database, then delete it',
+              'idb-writers': '32 ordered writers on a separate database, then delete it',
               'idb-index': '32 checked calls over a separate 32-record database, then delete it',
               'response': '100 empty responses', 'urls': '100 URLs', 'images': '50 detached images',
               'response-read': '8 chunks on a separate stream, fully consumed and checked',
@@ -3205,6 +3222,8 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         page_label, host_label = 'page store name reads and checks', 'host excluding setup and deletion'
     elif workload == 'idb-metadata':
         page_label, host_label = 'page metadata checks through completion', 'host including polls, excluding setup and deletion'
+    elif workload == 'idb-writers':
+        page_label, host_label = 'page enqueue through final writer completion', 'host including polls, excluding setup and deletion'
     elif workload == 'idb-index':
         page_label, host_label = 'page index key reads and checks through transaction completion', 'host including polls, excluding setup and deletion'
     elif workload == 'response-read':
@@ -3265,6 +3284,8 @@ def compare(runners, workload, rounds, cached_import_batches=1):
                     indexed_db(evaluate, 256, mode='names')
                 elif workload == 'idb-metadata':
                     indexed_db(evaluate, 16, mode='metadata')
+                elif workload == 'idb-writers':
+                    indexed_db(evaluate, 32, mode='writers')
                 elif workload == 'idb-index':
                     indexed_db(evaluate, 32, mode='index')
                 elif workload == 'response':
@@ -3434,6 +3455,8 @@ if __name__ == '__main__':
                            help='read objectStoreNames 4,096 times over 64 stores; check UTF-16 order and schema snapshots outside both timers')
     workloads.add_argument('--idb-metadata', dest='workload', action='store_const', const='idb-metadata',
                            help='check store and index metadata in 256 serial readonly transactions through completion')
+    workloads.add_argument('--idb-writers', dest='workload', action='store_const', const='idb-writers',
+                           help='queue 512 empty writers on one store and check every completion in order')
     workloads.add_argument('--idb-index', dest='workload', action='store_const', const='idb-index',
                            help='check 512 sequential IDBIndex.getKey calls with duplicate tags and misses through transaction completion; setup and deletion outside both timers')
     workloads.add_argument('--response', dest='workload', action='store_const', const='response',

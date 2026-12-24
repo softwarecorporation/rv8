@@ -162,6 +162,8 @@ seeds four records per tag in descending primary key order. It calls
 `IDBIndex.getKey()` three times for each of 128 tags and once for each of 128
 missing tags, checking the lowest primary key or `undefined`. Both timers
 include readonly transaction completion but exclude seeding and deletion.
+`--idb-writers` queues 512 empty readwrite transactions on one store and
+checks every completion in creation order. This measures scheduling, not write throughput.
 RSS snapshots include setup and verification.
 Rebuild with `--features servo-render` before running the ordinary renderer again.
 
