@@ -6,7 +6,7 @@ batch, or --cached-import-batches batches in the same session for --cached-impor
 Repeated import batches each create a fresh graph; reported times are batch totals.
 Neither timer includes launch or top-level navigation. The page timer measures
 synchronous page work except for stream consumption, Blob reads, imports, worker transfers,
-IndexedDB cursor walks, puts and key reads, srcset decode and iframe navigation.
+IndexedDB cursor walks, puts, key and value reads, srcset decode and iframe navigation.
 Neither measures paint. The host timer includes automation and any polling.
 RSS is a snapshot, not peak or private memory. It counts shared pages more
 than once and compares a standalone RV8 renderer with a whole headless browser.
@@ -1350,6 +1350,10 @@ def indexed_db(evaluate, count=256, *, mode='cursor'):
         }
         const payloads = Array.from({length: n}, (_, i) => {
             if (mode === 'cursor') return String(i).padEnd(8192, 'x');
+            if (mode === 'values') {
+                const items = [i, i * 3 + 1, 'item-' + i];
+                return {index: i, items, nested: {label: 'row-' + i, alias: items}};
+            }
             const buffer = new ArrayBuffer(65536);
             const bytes = new Uint8Array(buffer);
             for (let j = 0; j < bytes.length; ++j) bytes[j] = pattern(i, j);
@@ -1452,22 +1456,47 @@ def indexed_db(evaluate, count=256, *, mode='cursor'):
                 next();
                 return 'started';
             }
-            if (mode === 'keys') {
+            if (mode === 'keys' || mode === 'values') {
+                const keys = mode === 'keys';
+                // Detect reuse even across nonconsecutive reads without retaining old batches.
+                const seen = keys ? null : new WeakSet();
                 let completed = 0;
                 tx.oncomplete = () => {
                     window.cursorResult = JSON.stringify([performance.now() - start, completed]);
                 };
                 function next() {
-                    const request = store.getAllKeys();
+                    const request = keys ? store.getAllKeys() : store.getAll();
                     request.onsuccess = () => {
                         try {
-                            const keys = request.result;
-                            if (!Array.isArray(keys) || keys.length !== n)
-                                throw new Error('incorrect getAllKeys count at call ' + completed);
-                            for (let i = 0; i < n; ++i)
-                                if (keys[i] !== i)
-                                    throw new Error('incorrect getAllKeys key at ' + completed + ':' + i);
-                            if (++completed < 64) next();
+                            const rows = request.result;
+                            if (!Array.isArray(rows) || rows.length !== n)
+                                throw new Error('incorrect ' + mode + ' count at call ' + completed);
+                            if (keys) {
+                                for (let i = 0; i < n; ++i)
+                                    if (rows[i] !== i)
+                                        throw new Error('incorrect getAllKeys key at ' + completed + ':' + i);
+                            } else {
+                                if (rows !== request.result || seen.has(rows))
+                                    throw new Error('incorrect getAll identity at call ' + completed);
+                                seen.add(rows);
+                                for (let i = 0; i < n; ++i) {
+                                    const row = rows[i], value = row.payload;
+                                    const {index, items, nested} = value;
+                                    if (index !== i || nested.label !== 'row-' + i ||
+                                        !Array.isArray(items) || items.length !== 3 ||
+                                        items[0] !== i || items[1] !== i * 3 + 1 ||
+                                        items[2] !== 'item-' + i || nested.alias !== items ||
+                                        value === payloads[i] || nested === payloads[i].nested ||
+                                        items === payloads[i].items)
+                                        throw new Error('incorrect getAll value at ' + completed + ':' + i);
+                                    for (const object of [row, value, nested, items]) {
+                                        if (seen.has(object))
+                                            throw new Error('reused getAll object at ' + completed + ':' + i);
+                                        seen.add(object);
+                                    }
+                                }
+                            }
+                            if (++completed < (keys ? 64 : 32)) next();
                         } catch (error) {
                             fail(error);
                             tx.onabort = () => {};
@@ -1532,14 +1561,14 @@ def indexed_db(evaluate, count=256, *, mode='cursor'):
         result = run(f'{script}({count}, {json.dumps(mode)})', 'setup')
         if result != 'ready':
             raise RuntimeError(f'IndexedDB setup failed: {result}')
-        phase = {'cursor': 'cursor walks', 'put': 'puts', 'keys': 'key reads'}[mode]
+        phase = {'cursor': 'cursor walks', 'put': 'puts', 'keys': 'key reads', 'values': 'value reads'}[mode]
         start = time.perf_counter()
         result = run('window.runCursor()', phase)
         elapsed = (time.perf_counter() - start) * 1000
         if not result.startswith('['):
             raise RuntimeError(f'IndexedDB {phase} failed: {result}')
         page_ms, seen = json.loads(result)
-        if seen != (64 if mode == 'keys' else count) or not page_ms >= 0:
+        if seen != {'keys': 64, 'values': 32}.get(mode, count) or not page_ms >= 0:
             raise RuntimeError(f'invalid IndexedDB {phase}: {result}')
         if mode == 'put':
             result = run('window.verifyPuts()', 'put verification')
@@ -2915,6 +2944,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         'idb-cursor': ('256 IndexedDB records with 8 KiB ASCII payloads, ascending keys then descending values; order, identity, payloads and null completion checked', indexed_db),
         'idb-put': ('128 success-chained out-of-line key puts of objects with aliased 64 KiB Uint8Arrays in one transaction through completion; every stored byte and alias checked outside both timers, then delete database', partial(indexed_db, count=128, mode='put')),
         'idb-keys': ('64 sequential getAllKeys calls over 128 preseeded records with 64 KiB value payloads in one readonly transaction through completion; every key checked on every call, setup and deletion outside both timers', partial(indexed_db, count=128, mode='keys')),
+        'idb-values': ('32 sequential getAll calls over 128 small nested objects in one readonly transaction through completion; every field, alias and clone identity checked on every call, setup and deletion outside both timers', partial(indexed_db, count=128, mode='values')),
         'response': ('2,000 empty Response constructions and status/body reads', empty_responses),
         'response-read': ('Response.arrayBuffer() consumes 1,024 offset Uint8Array chunks of 8 KiB (8 MiB), every byte checked after page timing', response_read),
         'urls': ('2,000 URL constructions and href/pathname/search/hash reads (no searchParams)', urls),
@@ -2970,6 +3000,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
               'idb-cursor': 'both walks over a separate 16-record database, then delete it',
               'idb-put': '8 puts in a separate database, fully verified and deleted',
               'idb-keys': '64 checked calls over a separate 16-record database, then delete it',
+              'idb-values': '32 checked calls over a separate 16-record database, then delete it',
               'response': '100 empty responses', 'urls': '100 URLs', 'images': '50 detached images',
               'response-read': '8 chunks on a separate stream, fully consumed and checked',
               'window-names': '500 named reads, then remove warmup DOM and closure',
@@ -3042,6 +3073,8 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         page_label, host_label = 'page puts through transaction completion', 'host including polls, excluding setup, verification and deletion'
     elif workload == 'idb-keys':
         page_label, host_label = 'page key reads and checks through transaction completion', 'host including polls, excluding setup and deletion'
+    elif workload == 'idb-values':
+        page_label, host_label = 'page value reads and checks through transaction completion', 'host including polls, excluding setup and deletion'
     elif workload == 'response-read':
         page_label, host_label = 'page arrayBuffer consumption', 'host including setup, verification and polls'
     elif workload in ('srcset', 'srcset-short'):
@@ -3094,6 +3127,8 @@ def compare(runners, workload, rounds, cached_import_batches=1):
                     indexed_db(evaluate, 8, mode='put')
                 elif workload == 'idb-keys':
                     indexed_db(evaluate, 16, mode='keys')
+                elif workload == 'idb-values':
+                    indexed_db(evaluate, 16, mode='values')
                 elif workload == 'response':
                     empty_responses(evaluate, 100)
                 elif workload == 'response-read':
@@ -3255,6 +3290,8 @@ if __name__ == '__main__':
                            help='queue 128 success-chained out-of-line key puts of 64 KiB aliased typed array objects in one transaction through completion; setup, stored byte/alias verification and deletion outside both timers')
     workloads.add_argument('--idb-keys', dest='workload', action='store_const', const='idb-keys',
                            help='make 64 sequential getAllKeys calls on 128 preseeded records with 64 KiB value payloads, checking every key each time; setup and deletion outside both timers')
+    workloads.add_argument('--idb-values', dest='workload', action='store_const', const='idb-values',
+                           help='make 32 sequential getAll calls on 128 nested objects, checking fields, aliases and independent clones each time; setup and deletion outside both timers')
     workloads.add_argument('--response', dest='workload', action='store_const', const='response',
                            help='measure empty Response creation and validate null body and status')
     workloads.add_argument('--response-read', dest='workload', action='store_const', const='response-read',
@@ -3335,7 +3372,7 @@ if __name__ == '__main__':
                      'createEvent("TouchEvent") and WebKit returns null TouchLists')
     print('RV8:', args.binary)
     with ExitStack() as stack:
-        url = stack.enter_context(frame_server()) if args.workload in ('frames', 'idb-cursor', 'idb-put', 'idb-keys') else URL
+        url = stack.enter_context(frame_server()) if args.workload in ('frames', 'idb-cursor', 'idb-put', 'idb-keys', 'idb-values') else URL
         runners = {'RV8': lambda: rv8(args.binary, url)}
         if args.baseline:
             print('Baseline:', args.baseline)

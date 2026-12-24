@@ -148,8 +148,9 @@ to compare ascending key-only and descending value walks. The timers exclude
 seeding and deletion. Use `--idb-put` instead to time 128 writes of 64 KiB
 objects through transaction completion. A separate read checks every byte and
 view alias. Use `--idb-keys` for 64 sequential `getAllKeys()` calls over 128
-records with 64 KiB payloads. Each call checks every key in order. RSS snapshots
-include setup and verification for all three workloads.
+records with 64 KiB payloads. Each call checks every key in order. `--idb-values`
+reads 128 nested objects 32 times, checking aliases within each clone and
+independence across rows and calls. RSS snapshots include setup and verification.
 Rebuild with `--features servo-render` before running the ordinary renderer again.
 
 Generated pages also receive static `Cross-Origin-Opener-Policy` and
