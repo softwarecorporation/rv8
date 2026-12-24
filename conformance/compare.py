@@ -252,6 +252,31 @@ def collection_names(evaluate):
     return page_ms, elapsed
 
 
+def registry_names(evaluate):
+    start = time.perf_counter()
+    result = evaluate('''(() => {
+        const types = Array.from({length: 1024}, (_, i) => {
+            const type = class extends HTMLElement {};
+            customElements.define('x-widget-' + i, type);
+            return type;
+        });
+        const unknown = class extends HTMLElement {};
+        let matches = 0;
+        const start = performance.now();
+        for (let i = 0; i < 32768; ++i) {
+            const index = i & 1023;
+            if (customElements.getName(types[index]) === 'x-widget-' + index &&
+                customElements.getName(unknown) === null) ++matches;
+        }
+        return JSON.stringify([performance.now() - start, matches]);
+    })()''')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, matches = json.loads(result)
+    if matches != 32768 or not page_ms > 0:
+        raise RuntimeError(f'invalid registry lookups: {result}')
+    return page_ms, elapsed
+
+
 def registry_parse(evaluate):
     evaluate('''(() => {
         for (let i = 0; i < 1024; ++i)
@@ -3784,6 +3809,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         'range-text': ('8,192 whole-node Range bounds on a 4,096-character uppercase line', range_text),
         'range-prefix': ('8,192 Range bounds for the first 32 of 4,096 uppercase characters', partial(range_text, length=32)),
         'registry-parse': ('parse 12,288 built-in elements after registering 1,024 custom elements outside timing', registry_parse),
+        'registry-names': ('32,768 getName hit/miss pairs; round trip includes 1,024 custom element definitions', registry_names),
         'child-reorder': ('1,024 moves from last to first with penultimate child reads, reverse scan after timing', child_reorder),
         'live-length': ('250,000 live children.length reads with 500 mutations', live_lengths),
         'strings': ('100,000 DOM string reads', string_reads),
@@ -4195,6 +4221,8 @@ if __name__ == '__main__':
                            help='read a short selection at the start of a long uppercase line')
     workloads.add_argument('--registry-parse', dest='workload', action='store_const', const='registry-parse',
                            help='parse ordinary HTML after populating the custom element registry')
+    workloads.add_argument('--registry-names', dest='workload', action='store_const', const='registry-names',
+                           help='look up registered and unknown custom element constructors')
     workloads.add_argument('--child-reorder', dest='workload', action='store_const', const='child-reorder',
                            help='read the penultimate child after moving the last child to the front')
     workloads.add_argument('--text-tail', dest='workload', action='store_const', const='text-tail',
