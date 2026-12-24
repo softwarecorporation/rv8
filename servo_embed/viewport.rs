@@ -231,17 +231,10 @@ fn viewport_thread(
             Ok(ViewportCmd::Read(reply)) => {
                 // A read waits for a load that is pending, so that it reads the
                 // page the host asked for and not the one it replaces.
-                while pending.is_some() {
-                    match renderer.poll_navigation() {
-                        Some(result) => {
-                            let Some(url) = pending.take() else {
-                                break;
-                            };
-                            finish_navigation(&mut renderer, &errors, &snap, url, result);
-                            changed = true;
-                        }
-                        None => std::thread::sleep(Duration::from_millis(1)),
-                    }
+                if let Some(url) = pending.take() {
+                    let result = renderer.wait_for_navigation();
+                    finish_navigation(&mut renderer, &errors, &snap, url, result);
+                    changed = true;
                 }
                 let result = renderer.read_page();
                 if let Err(error) = &result {

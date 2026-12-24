@@ -342,9 +342,11 @@ impl RenderingContext for NativeSurfaceRenderingContext {
     }
 }
 
+const FRAME_TIMEOUT_SECS: u64 = if cfg!(test) { 10 } else { 45 };
+
 pub struct ServoRenderer {
     servo: Servo,
-    evaluation_wake: mpsc::Receiver<()>,
+    servo_wake: mpsc::Receiver<()>,
     rendering_context: Rc<dyn RenderingContext>,
     #[cfg(all(target_os = "macos", feature = "servo-render"))]
     native_surface: Option<Rc<NativeSurfaceRenderingContext>>,
@@ -415,8 +417,8 @@ impl ServoRenderer {
         preferences.dom_offscreen_canvas_enabled = true;
 
         // One pending wake covers every message until the next spin. Keep the
-        // outer host's notifications independent while a script is in flight.
-        let (notify, evaluation_wake) = mpsc::sync_channel(1);
+        // outer host's notifications independent during synchronous waits.
+        let (notify, servo_wake) = mpsc::sync_channel(1);
         let servo = ServoBuilder::default()
             .preferences(preferences)
             .event_loop_waker(Box::new(EventLoopWakerImpl(Arc::new(move || {
@@ -432,7 +434,7 @@ impl ServoRenderer {
 
         let renderer = ServoRenderer {
             servo,
-            evaluation_wake,
+            servo_wake,
             rendering_context,
             #[cfg(all(target_os = "macos", feature = "servo-render"))]
             native_surface,
@@ -462,11 +464,21 @@ impl ServoRenderer {
     /// finish, in the same web view.
     pub fn navigate(&mut self, url: &str) -> Result<(), String> {
         self.start_navigation(url)?;
+        self.wait_for_navigation()
+    }
+
+    pub(super) fn wait_for_navigation(&mut self) -> Result<(), String> {
+        let started = self.navigation_started.ok_or("no pending navigation")?;
         loop {
-            match self.poll_navigation() {
-                Some(result) => return result,
-                None => std::thread::sleep(Duration::from_millis(1)),
+            if let Some(result) = self.poll_navigation() {
+                return result;
             }
+            let (since, seconds) = match self.loaded_at {
+                Some(loaded) => (loaded, FRAME_TIMEOUT_SECS),
+                None => (started, load_timeout_secs()),
+            };
+            let remaining = Duration::from_secs(seconds).saturating_sub(since.elapsed());
+            let _ = self.servo_wake.recv_timeout(remaining);
         }
     }
 
@@ -540,11 +552,10 @@ impl ServoRenderer {
             self.navigation_started = None;
             return Some(Ok(()));
         }
-        let frame_timeout_secs = if cfg!(test) { 10 } else { 45 };
-        if self.loaded_at.is_some_and(|at| at.elapsed() >= Duration::from_secs(frame_timeout_secs)) {
+        if self.loaded_at.is_some_and(|at| at.elapsed() >= Duration::from_secs(FRAME_TIMEOUT_SECS)) {
             self.navigation_started = None;
             return Some(Err(format!(
-                "no frame arrived within {frame_timeout_secs} seconds"
+                "no frame arrived within {FRAME_TIMEOUT_SECS} seconds"
             )));
         }
         None
@@ -567,12 +578,11 @@ impl ServoRenderer {
         )
         .map_err(|_| format!("load did not finish within {load_timeout_secs} seconds"))?;
         webview.paint();
-        let frame_timeout_secs = if cfg!(test) { 10 } else { 45 };
         self.pump_until(
             || flags.frame_ready.load(Ordering::Relaxed),
-            Duration::from_secs(frame_timeout_secs),
+            Duration::from_secs(FRAME_TIMEOUT_SECS),
         )
-        .map_err(|_| format!("no frame arrived within {frame_timeout_secs} seconds"))
+        .map_err(|_| format!("no frame arrived within {FRAME_TIMEOUT_SECS} seconds"))
     }
 
     /// How many tabs are open. The first tab has the number 0.
@@ -908,7 +918,7 @@ impl ServoRenderer {
                 return Err("JavaScript evaluation failed: channel disconnected".to_string());
             }
             let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() || self.evaluation_wake.recv_timeout(remaining).is_err() {
+            if remaining.is_zero() || self.servo_wake.recv_timeout(remaining).is_err() {
                 return Err("JavaScript evaluation timed out".to_string());
             }
         }
@@ -958,21 +968,24 @@ impl ServoRenderer {
 
     fn pump_until(&self, done: impl Fn() -> bool, timeout: Duration) -> Result<(), String> {
         let deadline = Instant::now() + timeout;
-        while Instant::now() < deadline {
+        while !done() {
+            self.tick();
             if done() {
-                return Ok(());
+                break;
             }
-            self.servo.spin_event_loop();
-            thread::sleep(Duration::from_millis(1));
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() || self.servo_wake.recv_timeout(remaining).is_err() {
+                return Err("Servo navigation timed out".to_string());
+            }
         }
-        Err("Servo navigation timed out".to_string())
+        Ok(())
     }
 
     fn pump_for(&self, duration: Duration) {
         let deadline = Instant::now() + duration;
         while Instant::now() < deadline {
-            self.servo.spin_event_loop();
-            thread::sleep(Duration::from_millis(1));
+            self.tick();
+            let _ = self.servo_wake.recv_timeout(deadline.saturating_duration_since(Instant::now()));
         }
     }
 
