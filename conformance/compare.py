@@ -391,6 +391,69 @@ def stream_queue(evaluate, iterations=200, *, time_reads=False):
     raise TimeoutError(f'stream queue did not finish {iterations} streams')
 
 
+def stream_pipe(evaluate, chunks=5000):
+    script = '''(n => {
+        window.streamPipeResult = 'pending';
+        (async () => {
+            // Prefill outside the pipe timer, with the default stream strategy.
+            const source = new ReadableStream({start(controller) {
+                for (let i = 0; i < n; ++i) controller.enqueue(i);
+                controller.close();
+            }});
+            let count = 0, checksum = 0, closes = 0, stalls = 0, stalled = false;
+            const sink = new WritableStream({
+                write(value) {
+                    if (stalled || closes !== 0 || value !== count)
+                        throw new Error('incorrect piped chunk or overlapping write at ' + count);
+                    ++count;
+                    checksum += value;
+                    if (count % 100 === 0) {
+                        stalled = true;
+                        return Promise.resolve().then(() => {
+                            stalled = false;
+                            ++stalls;
+                        });
+                    }
+                },
+                close() {
+                    if (stalled || count !== n || closes !== 0)
+                        throw new Error('pipe closed before all writes settled');
+                    ++closes;
+                }
+            });
+            if (source.locked || sink.locked)
+                throw new Error('pipe streams initially locked');
+            const start = performance.now();
+            const completion = source.pipeTo(sink);
+            if (!source.locked || !sink.locked)
+                throw new Error('pipe did not acquire both locks');
+            await completion;
+            const elapsed = performance.now() - start;
+            if (source.locked || sink.locked || stalled || count !== n || closes !== 1 ||
+                stalls !== Math.floor(n / 100) || checksum !== n * (n - 1) / 2)
+                throw new Error('incorrect pipe completion, close or released locks');
+            window.streamPipeResult = JSON.stringify([elapsed, count, checksum, closes, stalls]);
+        })().catch(error => { window.streamPipeResult = JSON.stringify(String(error)); });
+        return 'started';
+    })'''
+    start = time.perf_counter()
+    if evaluate(f'{script}({chunks})') != 'started':
+        raise RuntimeError('stream pipe batch did not start')
+    while time.perf_counter() - start < 15:
+        result = evaluate('window.streamPipeResult')
+        if result != 'pending':
+            elapsed = (time.perf_counter() - start) * 1000
+            data = json.loads(result)
+            if (not isinstance(data, list) or len(data) != 5 or not data[0] >= 0
+                    or (chunks == 5000 and data[0] == 0)
+                    or data[1:] != [chunks, chunks * (chunks - 1) // 2, 1, chunks // 100]):
+                raise RuntimeError(f'invalid ReadableStream pipe: {result}')
+            evaluate('delete window.streamPipeResult')
+            return data[0], elapsed
+        time.sleep(0.005)
+    raise TimeoutError(f'stream pipe did not finish {chunks} chunks')
+
+
 def structured_clone(evaluate, iterations=5000):
     script = r'''(n => {
         const buffer = new ArrayBuffer(16);
@@ -1860,6 +1923,7 @@ def compare(runners, workload, rounds):
         'encoder-stream': ('32 sequential TextEncoderStream writes of 8 KiB ASCII (256 KiB), every byte and close checked', encoder_stream),
         'stream-queue': ('200 default ReadableStreams x 100 integer enqueues, desiredSize and close checked; consumption and checksum after page timing', stream_queue),
         'stream-read': ('20,000 checked integer reads from 200 prefilled default ReadableStreams, through close; enqueue excluded from page timing', partial(stream_queue, time_reads=True)),
+        'stream-pipe': ('5,000 ordered integers piped from one prefilled default ReadableStream to a WritableStream, stalling one Promise microtask every 100 chunks; count, close and released locks checked', stream_pipe),
         'clone': ('5,000 structuredClone calls (cyclic graph, Date, Map, offset typed array)', structured_clone),
         'transfer': ('128 structuredClone transfers of one 1 MiB ArrayBuffer through successive graphs', structured_transfer),
         'response': ('2,000 empty Response constructions and status/body reads', empty_responses),
@@ -1901,6 +1965,7 @@ def compare(runners, workload, rounds):
               'encoder-stream': '2 writes on a separate stream, fully consumed and closed',
               'stream-queue': '10 separate streams x 100 enqueues, fully consumed and closed',
               'stream-read': '10 separate streams x 100 reads, fully consumed and closed',
+              'stream-pipe': '100 chunks on a separate pipe, fully consumed and closed',
               'transfer': '8 transfers on a separate buffer, then release warmup graph',
               'response': '100 empty responses', 'urls': '100 URLs', 'images': '50 detached images',
               'response-read': '8 chunks on a separate stream, fully consumed and checked',
@@ -1940,6 +2005,8 @@ def compare(runners, workload, rounds):
         page_label, host_label = 'page enqueue and close', 'host including consumption and polls'
     elif workload == 'stream-read':
         page_label, host_label = 'page consumption and close', 'host including enqueue and polls'
+    elif workload == 'stream-pipe':
+        page_label, host_label = 'page pipe through close and lock release', 'host including setup, checks and polls'
     elif workload == 'response-read':
         page_label, host_label = 'page arrayBuffer consumption', 'host including setup, verification and polls'
     elif workload in ('srcset', 'srcset-short'):
@@ -1959,6 +2026,8 @@ def compare(runners, workload, rounds):
                     encoder_stream(evaluate, 2)
                 elif workload in ('stream-queue', 'stream-read'):
                     measure(evaluate, 10)
+                elif workload == 'stream-pipe':
+                    stream_pipe(evaluate, 100)
                 elif workload == 'clone':
                     structured_clone(evaluate, 100)
                 elif workload == 'transfer':
@@ -2087,6 +2156,8 @@ if __name__ == '__main__':
                            help='enqueue 100 integers into each of 200 default ReadableStreams, validating desiredSize, close and consumed checksum')
     workloads.add_argument('--stream-read', dest='workload', action='store_const', const='stream-read',
                            help='consume and check 20,000 integers from 200 prefilled default ReadableStreams through close, excluding enqueue from page timing')
+    workloads.add_argument('--stream-pipe', dest='workload', action='store_const', const='stream-pipe',
+                           help='pipe 5,000 prefilled integers to a WritableStream with a Promise microtask stall every 100 chunks, checking order, count, close and released locks')
     workloads.add_argument('--clone', dest='workload', action='store_const', const='clone',
                            help='measure validated structuredClone with cycles, shared references and copied buffers')
     workloads.add_argument('--transfer', dest='workload', action='store_const', const='transfer',
