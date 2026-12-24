@@ -252,6 +252,34 @@ def collection_names(evaluate):
     return page_ms, elapsed
 
 
+def registry_upgrades(evaluate):
+    evaluate('''(() => {
+        document.body.innerHTML = '<div></div>'.repeat(8192) + '<x-late-511></x-late-511>';
+        return true;
+    })()''')
+    start = time.perf_counter()
+    result = evaluate('''(() => {
+        const root = document.body;
+        const candidate = root.lastElementChild;
+        let upgrades = 0;
+        const start = performance.now();
+        for (let i = 0; i < 1024; ++i) {
+            customElements.define('x-late-' + i, class extends HTMLElement {
+                constructor() { super(); ++upgrades; }
+            });
+        }
+        const elapsed = performance.now() - start;
+        return JSON.stringify([elapsed, root.childElementCount, upgrades,
+            candidate instanceof customElements.get('x-late-511'),
+            !!customElements.get('x-late-1023')]);
+    })()''')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, *checks = json.loads(result)
+    if checks != [8193, 1, True, True] or not page_ms > 0:
+        raise RuntimeError(f'invalid late upgrades: {result}')
+    return page_ms, elapsed
+
+
 def registry_names(evaluate):
     start = time.perf_counter()
     result = evaluate('''(() => {
@@ -3810,6 +3838,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         'range-prefix': ('8,192 Range bounds for the first 32 of 4,096 uppercase characters', partial(range_text, length=32)),
         'registry-parse': ('parse 12,288 built-in elements after registering 1,024 custom elements outside timing', registry_parse),
         'registry-names': ('32,768 getName hit/miss pairs; round trip includes 1,024 custom element definitions', registry_names),
+        'registry-upgrades': ('register 1,024 definitions with one pending upgrade after 8,192 ordinary elements', registry_upgrades),
         'child-reorder': ('1,024 moves from last to first with penultimate child reads, reverse scan after timing', child_reorder),
         'live-length': ('250,000 live children.length reads with 500 mutations', live_lengths),
         'strings': ('100,000 DOM string reads', string_reads),
@@ -4223,6 +4252,8 @@ if __name__ == '__main__':
                            help='parse ordinary HTML after populating the custom element registry')
     workloads.add_argument('--registry-names', dest='workload', action='store_const', const='registry-names',
                            help='look up registered and unknown custom element constructors')
+    workloads.add_argument('--registry-upgrades', dest='workload', action='store_const', const='registry-upgrades',
+                           help='register custom elements after parsing a large document')
     workloads.add_argument('--child-reorder', dest='workload', action='store_const', const='child-reorder',
                            help='read the penultimate child after moving the last child to the front')
     workloads.add_argument('--text-tail', dest='workload', action='store_const', const='text-tail',
