@@ -1177,6 +1177,33 @@ def textarea_values(evaluate, iterations=200):
     return page_ms, elapsed
 
 
+def fractional(evaluate, iterations=250000, *, offset=0):
+    result = evaluate('''(() => {
+        const rect = new DOMRect();
+        window.compareFractional = (n, offset) => {
+            let sum = 0;
+            const start = performance.now();
+            for (let i = 0; i < n; ++i) {
+                rect.x = offset + i + 0.25;
+                sum += rect.x;
+            }
+            const elapsed = performance.now() - start;
+            return JSON.stringify([elapsed, sum, rect.x]);
+        };
+        return 'ready';
+    })()''')
+    if result != 'ready':
+        raise RuntimeError(f'fractional setup failed: {result}')
+    start = time.perf_counter()
+    result = evaluate(f'window.compareFractional({iterations}, {offset})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, total, last = json.loads(result)
+    expected = iterations * (offset + 0.25) + iterations * (iterations - 1) // 2
+    if total != expected or last != offset + iterations - 1 + 0.25 or not page_ms >= 0:
+        raise RuntimeError(f'invalid fractional batch: {result}')
+    return page_ms, elapsed
+
+
 def file_labels(evaluate, iterations=100, count=100):
     # Connect empty file controls outside both timers; never assign files or value.
     result = evaluate('''(count => {
@@ -1539,6 +1566,7 @@ def compare(runners, workload, rounds):
         'file-controls': ('2,000 file inputs appended after reading files, identity checked after page timing', partial(file_lists, connect=True)),
         'form-values': ('200,000 value assignments on 200 connected text/password inputs (90% same, 10% changed), checks after page timing', form_values),
         'textarea-values': ('200 equal 64 KiB LF multiline value writes on one detached textarea', textarea_values),
+        'fractional': ('250,000 distinct fractional DOMRect.x writes and reads', fractional),
         'file-labels': ('10,000 changing multiple assignments on 100 connected empty file inputs, per-toggle readback and final identity checks', file_labels),
         'drag-files': ('256 DataTransfer.files metadata reads for a 128 KiB file', drag_files),
         'handlers': ('5,000 detached buttons with onclick attributes, 1,000 direct handler calls', handlers),
@@ -1567,6 +1595,7 @@ def compare(runners, workload, rounds):
               'file-controls': '50 connected file inputs, then clear the container and references',
               'form-values': '400 value writes, then clear warmup controls and closure',
               'textarea-values': '10 equal writes, then release warmup textarea and closure',
+              'fractional': '5,000 disjoint warmup values, then release warmup rectangle and closure',
               'file-labels': '400 toggles, then clear warmup controls and closure',
               'drag-files': '8 reads on a separate drag data store',
               'handlers': '50 detached buttons and 10 direct handler calls',
@@ -1629,6 +1658,9 @@ def compare(runners, workload, rounds):
                 elif workload == 'textarea-values':
                     textarea_values(evaluate, 10)
                     evaluate('delete window.compareTextareaValues')
+                elif workload == 'fractional':
+                    fractional(evaluate, 5000, offset=250000)
+                    evaluate('delete window.compareFractional')
                 elif workload == 'file-labels':
                     file_labels(evaluate, 4)
                     evaluate("document.querySelector('main').textContent = ''; delete window.compareFileLabels")
@@ -1735,6 +1767,8 @@ if __name__ == '__main__':
                            help='assign connected text/password values 200,000 times, 90%% unchanged, checking selection and dirty flags')
     workloads.add_argument('--textarea-values', dest='workload', action='store_const', const='textarea-values',
                            help='repeat 200 equal 64 KiB multiline textarea writes, checking selection, normalization and dirty state')
+    workloads.add_argument('--fractional', dest='workload', action='store_const', const='fractional',
+                           help='write and read 250,000 distinct DOMRect.x values ending in .25, checking the sum and final value')
     workloads.add_argument('--file-labels', dest='workload', action='store_const', const='file-labels',
                            help='toggle multiple 10,000 times on 100 connected empty file inputs and check flags and FileList identity')
     workloads.add_argument('--drag-files', dest='workload', action='store_const', const='drag-files',

@@ -68,6 +68,8 @@ RESPONSE_MINIMUMS = {
 # A module that never loads can silently skip registering its tests.
 SEARCH_PARAMS_CONSTRUCTOR = 'url/urlsearchparams-constructor.any.html'
 SMOKE_MINIMUMS = {
+    'FileAPI/blob/Blob-slice.any.html': 150,
+    'html/canvas/element/path-objects/2d.path.lineTo.nonfinite.details.html': 1,
     'FileAPI/filelist-section/filelist.html': 7,
     'clipboard-apis/data-transfer-file-list-change-reference-updates.html': 1,
     'clipboard-apis/dataTransfer-clearData.html': 1,
@@ -330,7 +332,7 @@ INPUT_MINIMUMS = {
         ('the-input-element/input-valueasdate-typeerror', 4),
         ('the-input-element/pattern_attribute', 4),
         ('the-input-element/pattern_attribute_v_flag', 3),
-        ('constraints/form-validation-validity-patternMismatch', 85),
+        ('constraints/input-number-validity-dynamic-value-no-change', 1),
         ('the-textarea-element/value-defaultValue-textContent', 12),
         ('the-input-element/valueMode', 40),
         ('the-input-element/reset', 6),
@@ -341,6 +343,15 @@ INPUT_MINIMUMS = {
         ('textfieldselection/selection-start-end-extra', 11),
         ('textfieldselection/textfieldselection-setRangeText', 88),
     )},
+    **{f'html/semantics/forms/constraints/form-validation-validity-{name}.html': count
+       for name, count in {
+           'badInput': 11, 'customError': 8, 'patternMismatch': 85,
+           'rangeOverflow-weekmonth': 19, 'rangeOverflow': 49,
+           'rangeUnderflow-weekmonth': 19, 'rangeUnderflow': 47,
+           'stepMismatch': 28, 'tooLong': 63, 'tooShort': 63, 'typeMismatch': 11,
+           'valid-weekmonth': 8, 'valid': 35, 'valueMissing-weekmonth': 19,
+           'valueMissing': 78,
+       }.items()},
     'html/semantics/forms/the-input-element/files.html':
         SMOKE_MINIMUMS['html/semantics/forms/the-input-element/files.html'],
     'FileAPI/filelist-section/filelist.html':
@@ -703,7 +714,7 @@ def main():
     suites.add_argument('--storage-properties', action='store_const', dest='selection', const=STORAGE_PROPERTY_MINIMUMS,
                         help='run Web Storage property access tests for localStorage and sessionStorage')
     suites.add_argument('--inputs', action='store_const', dest='selection', const=INPUT_MINIMUMS,
-                        help='run input type, date, pattern, reset, selection and FileList tests')
+                        help='run input type, date, validity, reset, selection and FileList tests')
     parser.add_argument('--timeout', type=int, help='override page budget (default 20s, 120s for long WPT pages)')
     parser.add_argument('--max-rss-mib', type=int, help='sampled RV8 renderer RSS budget (default 768 MiB)')
     args = parser.parse_args()

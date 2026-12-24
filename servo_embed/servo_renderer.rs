@@ -1835,6 +1835,31 @@ mod tests {
             ),
             (
                 "(() => {
+                    const rect = new DOMRect();
+                    const sentinel = {};
+                    try { rect.x = { valueOf() { throw sentinel; } }; return false; }
+                    catch (e) { if (e !== sentinel) return false; }
+                    for (const value of [Symbol(), 1n]) {
+                        try { rect.x = value; return false; }
+                        catch (e) { if (!(e instanceof TypeError)) return false; }
+                    }
+                    for (const value of [-0, Number.MIN_VALUE, -1.25, NaN, Infinity]) {
+                        rect.x = value;
+                        if (!Object.is(rect.x, value)) return false;
+                    }
+                    const input = document.createElement('input');
+                    input.maxLength = 2 ** 48 + 7;
+                    if (input.maxLength !== 7) return false;
+                    input.type = 'number';
+                    input.min = '-0.1'; input.step = '0.2'; input.value = '0.3';
+                    if (input.validity.stepMismatch) return false;
+                    input.value = '0.30000000000000004';
+                    return input.validity.stepMismatch;
+                })()",
+                "true",
+            ),
+            (
+                "(() => {
                     const input = document.createElement('input');
                     input.type = 'file';
                     input.required = true;
