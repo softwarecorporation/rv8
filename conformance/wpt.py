@@ -175,6 +175,9 @@ IMPORT_MAP_MINIMUMS = {
         'no-referencing-script-integrity': 1,
         'no-referencing-script-integrity-valid': 1,
         'not-overridden/dynamic': 2,
+        'not-overridden/external-script-bare-descendent': 3,
+        'not-overridden/external-script-descendent-with-scope': 1,
+        'not-overridden/external-script-descendent': 1,
         'not-overridden/prefix': 2,
         'not-overridden/script-descendent': 1,
         'not-overridden/url-resolution-conflict': 1,
@@ -880,11 +883,13 @@ class Handler(BaseHTTPRequestHandler):
             body = local_file(name).read_bytes().replace(b'{{GET[name]}}', params['name'][0].encode('ascii'))
         elif name == 'import-maps/resources/importer.sub.js':
             params = parse_qs(url.query, keep_blank_values=True)
-            if (set(params) != {'pipe', 'name'} or params['name'] != ['../resources/log.sub.js?name=A']
-                    or params['pipe'] not in (['trickle(d0.5)'], ['trickle(d1)'])):
+            delays = {(): 0, ('trickle(d0.5)',): 0.5, ('trickle(d1)',): 1}
+            pipe = tuple(params.pop('pipe', []))
+            if (set(params) != {'name'} or pipe not in delays or
+                    params['name'] not in (['a'], ['foo/bar'], ['../resources/log.sub.js?name=A'])):
                 self.send_error(400)
                 return
-            delay = 0.5 if params['pipe'] == ['trickle(d0.5)'] else 1
+            delay = delays[pipe]
             body = local_file(name).read_bytes().replace(b'{{GET[name]}}', params['name'][0].encode('ascii'))
         elif name.startswith('import-maps/') and ('.sub.' in name or 'pipe' in parse_qs(url.query, keep_blank_values=True)):
             # Unsupported substitutions and delays must fail, not silently serve

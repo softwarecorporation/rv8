@@ -938,6 +938,66 @@ def import_map_resolve(evaluate, warmup=False):
     return data[0], elapsed
 
 
+def module_url_resolve(evaluate, warmup=False):
+    calls, prefix = (320, 'warm-') if warmup else (20000, 'module-')
+    script = '''((calls, prefix) => {
+        window.moduleUrlReady = 'pending';
+        const root = 'https://module-url.invalid/' + 'long-directory/'.repeat(64);
+        const base = document.createElement('base');
+        base.href = root + 'src/main.js';
+        document.head.appendChild(base);
+        const names = Array.from({length: calls}, (_, i) => '../lib/' + prefix + i + '.js');
+        const expected = Array.from({length: calls}, (_, i) => root + 'lib/' + prefix + i + '.js');
+        const module = document.createElement('script');
+        module.type = 'module';
+        module.onerror = () => { window.moduleUrlReady = 'module error'; };
+        module.textContent = `window.resolveModuleUrl = name => import.meta.resolve(name);
+                              window.moduleUrlReady = 'ready';`;
+        document.head.appendChild(module);
+        window.compareModuleUrl = () => {
+            const resolve = window.resolveModuleUrl;
+            let checked = 0;
+            const start = performance.now();
+            for (; checked < calls; ++checked) {
+                const actual = resolve(names[checked]);
+                if (actual !== expected[checked])
+                    throw new Error('incorrect resolved URL at ' + checked + ': ' + actual);
+            }
+            return JSON.stringify([performance.now() - start, checked]);
+        };
+        window.clearModuleUrl = () => {
+            names.length = expected.length = 0;
+            module.remove();
+            base.remove();
+            delete window.compareModuleUrl;
+            delete window.resolveModuleUrl;
+            delete window.moduleUrlReady;
+            delete window.clearModuleUrl;
+        };
+        return 'started';
+    })'''
+    if evaluate(f'{script}({calls}, {json.dumps(prefix)})') != 'started':
+        raise RuntimeError('module URL resolve setup did not start')
+    deadline = time.perf_counter() + 30
+    while time.perf_counter() < deadline:
+        result = evaluate('window.moduleUrlReady')
+        if result == 'ready':
+            break
+        if result != 'pending':
+            raise RuntimeError(f'module URL resolve setup failed: {result}')
+        time.sleep(0.005)
+    else:
+        raise TimeoutError('module URL resolve module did not become ready')
+    start = time.perf_counter()
+    result = evaluate('window.compareModuleUrl()')
+    elapsed = (time.perf_counter() - start) * 1000
+    evaluate('window.clearModuleUrl(); "cleared"')
+    page_ms, checked = json.loads(result)
+    if checked != calls or not page_ms >= 0:
+        raise RuntimeError(f'invalid module URL resolve: {result}')
+    return page_ms, elapsed
+
+
 def blob_range(evaluate, reads=64):
     script = '''(n => {
         window.blobRangeResult = 'pending';
@@ -2481,6 +2541,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         'blob-text': ('100 sequential awaited text() reads from one pre-created 64 KiB Blob with UTF-8 BOM, non-ASCII scalars and malformed bytes; full output checked on every read', blob_text),
         'cached-imports': ('1000 awaited imports of a loaded nine-module graph; check namespace identity, live exports and single evaluation', cached_imports),
         'import-map-resolve': ('10,240 import.meta.resolve calls rotating over 1,024 distinct bare import-map keys; every full URL checked, no fetches', import_map_resolve),
+        'module-url-resolve': ('20,000 unique relative import.meta.resolve calls from a long base; every full URL checked, no map or fetches', module_url_resolve),
         'blob-range': ('64 sequential awaited fetch Range and arrayBuffer reads of distinct 4 KiB ranges from one pre-created 8 MiB Blob URL; status, lengths, Content-Range and every byte checked outside page timing; URL revoked in finally', blob_range),
         'clone': ('5,000 structuredClone calls (cyclic graph, Date, Map, offset typed array)', structured_clone),
         'transfer': ('128 structuredClone transfers of one 1 MiB ArrayBuffer through successive graphs', structured_transfer),
@@ -2531,6 +2592,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
               'blob-text': '8 reads from a separate 64 KiB Blob, fully checked and released',
               'cached-imports': '20 imports of a separate nine-module graph',
               'import-map-resolve': '320 checked resolutions over 32 disjoint warmup keys in the same map; map/module setup outside both timers',
+              'module-url-resolve': '320 disjoint relative URLs; module, inputs and expected URLs prepared outside both timers and released before RSS snapshots',
               'blob-range': '4 reads from a separate 8 MiB Blob URL, fully checked and revoked',
               'transfer': '8 transfers on a separate buffer, then release warmup graph',
               'response': '100 empty responses', 'urls': '100 URLs', 'images': '50 detached images',
@@ -2591,6 +2653,8 @@ def compare(runners, workload, rounds, cached_import_batches=1):
             page_label, host_label = 'total ' + page_label, 'total ' + host_label
     elif workload == 'import-map-resolve':
         page_label, host_label = 'page resolution and checks', 'host excluding map/module setup'
+    elif workload == 'module-url-resolve':
+        page_label, host_label = 'page resolution and checks', 'host excluding setup and cleanup'
     elif workload == 'blob-range':
         page_label, host_label = 'page awaited Range fetch and arrayBuffer reads', 'host including setup, verification, revocation and polls'
     elif workload == 'response-read':
@@ -2626,8 +2690,8 @@ def compare(runners, workload, rounds, cached_import_batches=1):
                     blob_text(evaluate, 8)
                 elif workload == 'cached-imports':
                     cached_imports(evaluate, 20)
-                elif workload == 'import-map-resolve':
-                    import_map_resolve(evaluate, warmup=True)
+                elif workload in ('import-map-resolve', 'module-url-resolve'):
+                    measure(evaluate, warmup=True)
                 elif workload == 'blob-range':
                     blob_range(evaluate, 4)
                 elif workload == 'clone':
@@ -2778,6 +2842,8 @@ if __name__ == '__main__':
                            help='reimport a loaded module graph and verify live bindings and namespace identity')
     workloads.add_argument('--import-map-resolve', dest='workload', action='store_const', const='import-map-resolve',
                            help='resolve 1,024 fresh bare import-map keys 10 times each in an inline module, checking every URL; map/module setup outside both timers, no fetches')
+    workloads.add_argument('--module-url-resolve', dest='workload', action='store_const', const='module-url-resolve',
+                           help='resolve 20,000 unique relative specifiers from a long inline module base, checking every URL; no import map or fetches')
     workloads.add_argument('--blob-range', dest='workload', action='store_const', const='blob-range',
                            help='await 64 fetch Range and arrayBuffer reads of distinct 4 KiB ranges from one pre-created 8 MiB Blob URL; check status, lengths, Content-Range and bytes outside page timing, then revoke in finally')
     workloads.add_argument('--clone', dest='workload', action='store_const', const='clone',
