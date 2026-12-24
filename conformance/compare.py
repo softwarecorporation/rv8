@@ -730,6 +730,72 @@ def blob_text(evaluate, reads=100):
     raise TimeoutError(f'Blob text did not finish {reads} checked reads')
 
 
+def blob_range(evaluate, reads=64):
+    script = '''(n => {
+        window.blobRangeResult = 'pending';
+        (async () => {
+            const size = 8 * 1024 * 1024, length = 4096;
+            const source = new Uint8Array(size);
+            function expected(offset) {
+                return ((offset * 31) ^ (offset >>> 8) ^ ((offset >>> 16) * 17) ^ 0xa5) & 255;
+            }
+            for (let i = 0; i < size; ++i) source[i] = expected(i);
+            const blob = new Blob([source]);
+            const offsets = Array.from({length: n}, (_, k) => 4099 + k * 120013);
+            const requests = offsets.map(offset => ({headers: {
+                Range: 'bytes=' + offset + '-' + (offset + length - 1)
+            }}));
+            const responses = new Array(n), buffers = new Array(n);
+            const url = URL.createObjectURL(blob);
+            let elapsed;
+            try {
+                const start = performance.now();
+                for (let k = 0; k < n; ++k) {
+                    responses[k] = await fetch(url, requests[k]);
+                    buffers[k] = await responses[k].arrayBuffer();
+                }
+                elapsed = performance.now() - start;
+                // Metadata and every consumed byte are checked outside page timing.
+                if (blob.size !== size)
+                    throw new Error('incorrect Blob range source size');
+                for (let k = 0; k < n; ++k) {
+                    const response = responses[k], buffer = buffers[k];
+                    const range = 'bytes ' + offsets[k] + '-' + (offsets[k] + length - 1) + '/' + size;
+                    if (response.status !== 206 || response.headers.get('Content-Length') !== String(length)
+                            || response.headers.get('Content-Range') !== range
+                            || !(buffer instanceof ArrayBuffer) || buffer.byteLength !== length)
+                        throw new Error('incorrect Blob range status, length or Content-Range at ' + k);
+                    const bytes = new Uint8Array(buffer);
+                    for (let i = 0; i < length; ++i) {
+                        if (bytes[i] !== expected(offsets[k] + i))
+                            throw new Error('incorrect Blob range byte at ' + k + ':' + i);
+                    }
+                }
+            } finally {
+                URL.revokeObjectURL(url);
+            }
+            window.blobRangeResult = JSON.stringify([elapsed, n, n * length, size]);
+        })().catch(error => { window.blobRangeResult = JSON.stringify(String(error)); });
+        return 'started';
+    })'''
+    start = time.perf_counter()
+    if evaluate(f'{script}({reads})') != 'started':
+        raise RuntimeError('Blob range batch did not start')
+    while time.perf_counter() - start < 15:
+        result = evaluate('window.blobRangeResult')
+        if result != 'pending':
+            elapsed = (time.perf_counter() - start) * 1000
+            evaluate('delete window.blobRangeResult')
+            data = json.loads(result)
+            if (not isinstance(data, list) or len(data) != 4 or not data[0] >= 0
+                    or (reads == 64 and data[0] == 0)
+                    or data[1:] != [reads, reads * 4096, 8 * 1024 * 1024]):
+                raise RuntimeError(f'invalid Blob range reads: {result}')
+            return data[0], elapsed
+        time.sleep(0.005)
+    raise TimeoutError(f'Blob range did not finish {reads} checked reads')
+
+
 def structured_clone(evaluate, iterations=5000):
     script = r'''(n => {
         const buffer = new ArrayBuffer(16);
@@ -2204,6 +2270,7 @@ def compare(runners, workload, rounds):
         'header-iteration': ('100 passes over 64 reverse-inserted distinct ASCII Headers names with duplicate values; sorted names and combined values checked on every pass; separate live-mutation control outside both timers', header_iteration),
         'blob-slices': ('128 sequential arrayBuffer reads of distinct 4 KiB slices from one pre-created 8 MiB Blob, alternating direct and nested offsets; every byte and source/result mutation isolation checked outside page timing', blob_slices),
         'blob-text': ('100 sequential awaited text() reads from one pre-created 64 KiB Blob with UTF-8 BOM, non-ASCII scalars and malformed bytes; full output checked on every read', blob_text),
+        'blob-range': ('64 sequential awaited fetch Range and arrayBuffer reads of distinct 4 KiB ranges from one pre-created 8 MiB Blob URL; status, lengths, Content-Range and every byte checked outside page timing; URL revoked in finally', blob_range),
         'clone': ('5,000 structuredClone calls (cyclic graph, Date, Map, offset typed array)', structured_clone),
         'transfer': ('128 structuredClone transfers of one 1 MiB ArrayBuffer through successive graphs', structured_transfer),
         'response': ('2,000 empty Response constructions and status/body reads', empty_responses),
@@ -2250,6 +2317,7 @@ def compare(runners, workload, rounds):
               'header-iteration': '10 checked passes over a separate header list',
               'blob-slices': '8 reads from a separate 8 MiB Blob, fully checked and released',
               'blob-text': '8 reads from a separate 64 KiB Blob, fully checked and released',
+              'blob-range': '4 reads from a separate 8 MiB Blob URL, fully checked and revoked',
               'transfer': '8 transfers on a separate buffer, then release warmup graph',
               'response': '100 empty responses', 'urls': '100 URLs', 'images': '50 detached images',
               'response-read': '8 chunks on a separate stream, fully consumed and checked',
@@ -2299,6 +2367,8 @@ def compare(runners, workload, rounds):
         page_label, host_label = 'page slice and awaited arrayBuffer reads', 'host including setup, verification and polls'
     elif workload == 'blob-text':
         page_label, host_label = 'page awaited text reads and checks', 'host including setup, checks and polls'
+    elif workload == 'blob-range':
+        page_label, host_label = 'page awaited Range fetch and arrayBuffer reads', 'host including setup, verification, revocation and polls'
     elif workload == 'response-read':
         page_label, host_label = 'page arrayBuffer consumption', 'host including setup, verification and polls'
     elif workload in ('srcset', 'srcset-short'):
@@ -2328,6 +2398,8 @@ def compare(runners, workload, rounds):
                     blob_slices(evaluate, 8)
                 elif workload == 'blob-text':
                     blob_text(evaluate, 8)
+                elif workload == 'blob-range':
+                    blob_range(evaluate, 4)
                 elif workload == 'clone':
                     structured_clone(evaluate, 100)
                 elif workload == 'transfer':
@@ -2466,6 +2538,8 @@ if __name__ == '__main__':
                            help='read 128 distinct 4 KiB direct/nested slices from one pre-created 8 MiB Blob; verify every byte and mutation isolation outside page timing')
     workloads.add_argument('--blob-text', dest='workload', action='store_const', const='blob-text',
                            help='await 100 text() reads from one 64 KiB Blob with UTF-8 BOM, non-ASCII and malformed bytes, checking the full output each time')
+    workloads.add_argument('--blob-range', dest='workload', action='store_const', const='blob-range',
+                           help='await 64 fetch Range and arrayBuffer reads of distinct 4 KiB ranges from one pre-created 8 MiB Blob URL; check status, lengths, Content-Range and bytes outside page timing, then revoke in finally')
     workloads.add_argument('--clone', dest='workload', action='store_const', const='clone',
                            help='measure validated structuredClone with cycles, shared references and copied buffers')
     workloads.add_argument('--transfer', dest='workload', action='store_const', const='transfer',

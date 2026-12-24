@@ -3342,6 +3342,35 @@ mod tests {
     }
 
     #[test]
+    fn blob_url_ranges_and_claims_are_local_to_the_slice() -> Result<(), String> {
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate("data:text/html,<body></body>")?;
+        renderer.evaluate_script_sync(
+            r#"(async () => {
+                const parent = new Blob(['0123456789'], {type:'text/plain'});
+                const part = parent.slice(2, 8, 'application/x-slice');
+                const url = URL.createObjectURL(part);
+                const other = URL.createObjectURL(part);
+                if (url === other) throw Error('reused URL');
+                const req = new Request(url, {headers:{Range:'bytes=1-3'}});
+                URL.revokeObjectURL(url);
+                const response = await fetch(req.clone());
+                const fresh = await fetch(url).then(() => 'accepted', () => 'rejected');
+                const sibling = await (await fetch(other)).text();
+                URL.revokeObjectURL(other);
+                window.sliceURL = [response.status, response.headers.get('Content-Range'),
+                    response.headers.get('Content-Type'), await response.text(), fresh, sibling].join('|');
+            })().catch(error => window.sliceURL = String(error))"#,
+        )?;
+        wait_for_page_value(
+            &mut renderer,
+            "window.sliceURL",
+            "206|bytes 1-3/6|application/x-slice|345|rejected|234567",
+            "independent slice URLs and revoked Request claim",
+        )
+    }
+
+    #[test]
     fn terminal_stream_reads_release_iterator_locks_synchronously() -> Result<(), String> {
         let mut renderer = ServoRenderer::new(800, 600)?;
         renderer.navigate("data:text/html,<body></body>")?;

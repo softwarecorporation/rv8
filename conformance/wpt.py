@@ -71,6 +71,12 @@ RESPONSE_MINIMUMS = {
     'fetch/api/response/response-stream-disturbed-by-pipe.any.html': 2,
     'fetch/api/response/response-stream-with-broken-then.any.html': 6,
 }
+BLOB_URL_MINIMUMS = {
+    'fetch/range/blob.any.html': 27,
+    'FileAPI/url/url-format.any.html': 6,
+    'FileAPI/url/url-with-fetch.any.html': 16,
+    'FileAPI/url/url-with-xhr.any.html': 14,
+}
 # All pinned Headers window pages; the original inspect-headers.py handles echoes.
 # headers-no-cors registers 19 more tests after loading its static JSON fixture.
 HEADER_MINIMUMS = {
@@ -540,6 +546,7 @@ PAGE_MINIMUMS = {
     **OFFSCREEN_MINIMUMS,
     **RESPONSE_MINIMUMS,
     **HEADER_MINIMUMS,
+    **BLOB_URL_MINIMUMS,
     'encoding/idlharness.any.html': 57,
 }
 
@@ -964,6 +971,8 @@ def main():
                         help='run Fetch Response window tests with static fixtures')
     suites.add_argument('--headers', action='store_const', dest='selection', const=HEADER_MINIMUMS,
                         help='run all Fetch Headers window tests with the pinned header echo fixture')
+    suites.add_argument('--blob-urls', action='store_const', dest='selection', const=BLOB_URL_MINIMUMS,
+                        help='run Blob URL formatting, Fetch ranges, and Fetch and XHR lifetime tests')
     suites.add_argument('--search-params', action='store_const', dest='selection', const=SEARCH_PARAMS_MINIMUMS,
                         help='run URLSearchParams window tests and URL integration')
     suites.add_argument('--urls', action='store_const', dest='selection', const=URL_MINIMUMS,
