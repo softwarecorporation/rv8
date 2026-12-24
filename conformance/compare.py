@@ -2,7 +2,9 @@
 
 Reference engines need Python Playwright. Use --baseline for RV8 alone. Each sample
 starts a fresh process, opens one 800x600 page, warms it up and measures one
-batch. Neither timer includes launch or top-level navigation. The page timer measures
+batch, or --cached-import-batches batches in the same session for --cached-imports.
+Repeated import batches each create a fresh graph; reported times are batch totals.
+Neither timer includes launch or top-level navigation. The page timer measures
 synchronous page work except for stream consumption, Blob reads, imports, srcset decode and iframe navigation.
 Neither measures paint. The host timer includes automation and any polling.
 RSS is a snapshot, not peak or private memory. It counts shared pages more
@@ -2390,7 +2392,7 @@ def frames(evaluate, count=50):
     raise TimeoutError('iframe load sequence did not finish')
 
 
-def compare(runners, workload, rounds):
+def compare(runners, workload, rounds, cached_import_batches=1):
     samples = {name: [] for name in runners}
     label, measure = {
         'rows': (f'{ROWS} rows', lambda evaluate: batch(evaluate, ROWS)),
@@ -2489,6 +2491,8 @@ def compare(runners, workload, rounds):
               'srcset': '10 warmup images', 'srcset-short': '10 warmup images',
               'collections': '50 NodeLists', 'detached': '50 style changes and size reads'}.get(
         workload, '500 warmup rows')
+    if workload == 'cached-imports' and cached_import_batches > 1:
+        label = f'{cached_import_batches} batches in one session, each: {label}'
     print(f'{label}, {warmup}')
     page_label, host_label = 'page', 'round trip'
     if workload == 'evaluations':
@@ -2513,6 +2517,8 @@ def compare(runners, workload, rounds):
         page_label, host_label = 'page awaited text reads and checks', 'host including setup, checks and polls'
     elif workload == 'cached-imports':
         page_label, host_label = 'page cached imports and checks', 'host including graph creation and polls'
+        if cached_import_batches > 1:
+            page_label, host_label = 'total ' + page_label, 'total ' + host_label
     elif workload == 'blob-range':
         page_label, host_label = 'page awaited Range fetch and arrayBuffer reads', 'host including setup, verification, revocation and polls'
     elif workload == 'response-read':
@@ -2636,7 +2642,11 @@ def compare(runners, workload, rounds):
                 time.sleep(0.5)
                 if pid is not None:
                     before, _ = tree_rss(pid)
-                page, trip = measure(evaluate)
+                page, trip = 0, 0
+                for _ in range(cached_import_batches if workload == 'cached-imports' else 1):
+                    batch_page, batch_trip = measure(evaluate)
+                    page += batch_page
+                    trip += batch_trip
                 time.sleep(0.5)
                 sample = (page, trip)
                 line = f'{name} {i+1}: {page_label} {page:.2f} ms, {host_label} {trip:.2f} ms'
@@ -2765,7 +2775,14 @@ if __name__ == '__main__':
     targets.add_argument('--engines', nargs='+', choices=['chromium', 'webkit', 'firefox'],
                          default=['chromium'])
     targets.add_argument('--baseline', help='compare with another RV8 binary in ten alternating pairs')
+    parser.add_argument('--cached-import-batches', type=int, default=1,
+                        help='repeat --cached-imports batches in one session after one warmup '
+                             '(default: 1); report total times and final RSS')
     args = parser.parse_args()
+    if args.cached_import_batches < 1:
+        parser.error('--cached-import-batches must be positive')
+    if args.cached_import_batches != 1 and args.workload != 'cached-imports':
+        parser.error('--cached-import-batches requires --cached-imports')
     if args.workload == 'touch-lists' and not args.baseline:
         parser.error('--touch-lists requires --baseline; desktop Chromium and Firefox reject '
                      'createEvent("TouchEvent") and WebKit returns null TouchLists')
@@ -2776,11 +2793,11 @@ if __name__ == '__main__':
         if args.baseline:
             print('Baseline:', args.baseline)
             runners['Baseline'] = lambda: rv8(args.baseline, url)
-            compare(runners, args.workload, 10)
+            compare(runners, args.workload, 10, args.cached_import_batches)
         else:
             from playwright.sync_api import sync_playwright
 
             driver = stack.enter_context(sync_playwright())
             for name in args.engines:
                 runners[name] = lambda engine=getattr(driver, name): reference(engine, url)
-            compare(runners, args.workload, 5)
+            compare(runners, args.workload, 5, args.cached_import_batches)
