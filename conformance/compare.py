@@ -5,7 +5,8 @@ starts a fresh process, opens one 800x600 page, warms it up and measures one
 batch, or --cached-import-batches batches in the same session for --cached-imports.
 Repeated import batches each create a fresh graph; reported times are batch totals.
 Neither timer includes launch or top-level navigation. The page timer measures
-synchronous page work except for stream consumption, Blob reads, imports, worker transfers, srcset decode and iframe navigation.
+synchronous page work except for stream consumption, Blob reads, imports, worker transfers,
+IndexedDB cursor walks, srcset decode and iframe navigation.
 Neither measures paint. The host timer includes automation and any polling.
 RSS is a snapshot, not peak or private memory. It counts shared pages more
 than once and compares a standalone RV8 renderer with a whole headless browser.
@@ -1339,6 +1340,110 @@ def worker_transfer(evaluate, iterations=64):
     finally:
         evaluate('window.workerTransferCleanup?.(); "cleared"')
     return data[0], (time.perf_counter() - start) * 1000
+
+
+def idb_cursor(evaluate, count=256):
+    script = '''(n => {
+        const name = 'compare-cursor-' + Math.random();
+        const payloads = Array.from({length: n}, (_, i) => String(i).padEnd(8192, 'x'));
+        let db;
+        window.cursorResult = 'pending';
+        const fail = error => { window.cursorResult = String(error); };
+        window.cleanupCursor = () => {
+            window.cursorCleanup = 'pending';
+            if (db) db.close();
+            else opening.onsuccess = () => opening.result.close();
+            const removal = indexedDB.deleteDatabase(name);
+            removal.onerror = () => { window.cursorCleanup = String(removal.error); };
+            removal.onsuccess = () => { window.cursorCleanup = 'deleted'; };
+            delete window.runCursor;
+            delete window.cleanupCursor;
+            return 'started';
+        };
+        const opening = indexedDB.open(name, 1);
+        opening.onerror = () => fail(opening.error);
+        opening.onupgradeneeded = () => {
+            const store = opening.result.createObjectStore('records');
+            for (let i = 0; i < n; ++i) store.add({payload: payloads[i]}, i);
+        };
+        opening.onsuccess = () => {
+            db = opening.result;
+            window.cursorResult = 'ready';
+        };
+        window.runCursor = () => {
+            window.cursorResult = 'pending';
+            const start = performance.now();
+            const tx = db.transaction('records');
+            const store = tx.objectStore('records');
+            tx.onabort = () => fail(tx.error || 'cursor transaction aborted');
+            function walk(keys) {
+                const request = keys ? store.openKeyCursor() : store.openCursor(null, 'prev');
+                let seen = 0, first, previous;
+                request.onsuccess = event => {
+                    try {
+                        const cursor = request.result;
+                        if (event.target !== request)
+                            throw new Error('incorrect cursor request');
+                        if (seen === n) {
+                            if (cursor !== null) throw new Error('missing null cursor result');
+                            if (keys) walk(false);
+                            else window.cursorResult = JSON.stringify([performance.now() - start, seen]);
+                            return;
+                        }
+                        const expected = keys ? seen : n - 1 - seen;
+                        if (!seen) first = cursor;
+                        if (!cursor || cursor !== first || cursor.request !== request ||
+                            cursor.source !== store || cursor.direction !== (keys ? 'next' : 'prev') ||
+                            cursor.key !== expected || cursor.primaryKey !== expected)
+                            throw new Error('incorrect cursor at key ' + expected);
+                        if (keys) {
+                            if ('value' in cursor) throw new Error('key cursor exposed value');
+                        } else {
+                            const value = cursor.value;
+                            if (value === previous || value !== cursor.value || value.payload !== payloads[expected])
+                                throw new Error('incorrect cursor value at key ' + expected);
+                            previous = value;
+                        }
+                        ++seen;
+                        cursor.continue();
+                    } catch (error) { fail(error); }
+                };
+            }
+            walk(true);
+            return 'started';
+        };
+        return 'started';
+    })'''
+
+    def run(expression, phase, status='window.cursorResult'):
+        if evaluate(expression) != 'started':
+            raise RuntimeError(f'IndexedDB {phase} did not start')
+        deadline = time.perf_counter() + 30
+        while time.perf_counter() < deadline:
+            result = evaluate(status)
+            if result != 'pending':
+                return result
+            time.sleep(0.005)
+        raise TimeoutError(f'IndexedDB {phase} timed out')
+
+    try:
+        result = run(f'{script}({count})', 'setup')
+        if result != 'ready':
+            raise RuntimeError(f'IndexedDB setup failed: {result}')
+        start = time.perf_counter()
+        result = run('window.runCursor()', 'cursor walks')
+        elapsed = (time.perf_counter() - start) * 1000
+        if not result.startswith('['):
+            raise RuntimeError(f'IndexedDB cursor walks failed: {result}')
+        page_ms, seen = json.loads(result)
+        if seen != count or not page_ms >= 0:
+            raise RuntimeError(f'invalid IndexedDB cursor walks: {result}')
+        return page_ms, elapsed
+    finally:
+        result = run('window.cleanupCursor()', 'cleanup', 'window.cursorCleanup')
+        evaluate('delete window.cursorResult; delete window.cursorCleanup')
+        if result != 'deleted':
+            raise RuntimeError(f'IndexedDB cleanup failed: {result}')
 
 
 def empty_responses(evaluate, iterations=2000):
@@ -2700,6 +2805,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         'clone': ('5,000 structuredClone calls (cyclic graph, Date, Map, offset typed array)', structured_clone),
         'transfer': ('128 structuredClone transfers of one 1 MiB ArrayBuffer through successive graphs', structured_transfer),
         'worker-transfer': ('64 sequential worker round trips of one 1 MiB ArrayBuffer, checking detachment, aliased view and mutations', worker_transfer),
+        'idb-cursor': ('256 IndexedDB records with 8 KiB ASCII payloads, ascending keys then descending values; order, identity, payloads and null completion checked', idb_cursor),
         'response': ('2,000 empty Response constructions and status/body reads', empty_responses),
         'response-read': ('Response.arrayBuffer() consumes 1,024 offset Uint8Array chunks of 8 KiB (8 MiB), every byte checked after page timing', response_read),
         'urls': ('2,000 URL constructions and href/pathname/search/hash reads (no searchParams)', urls),
@@ -2752,6 +2858,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
               'blob-range': '4 reads from a separate 8 MiB Blob URL, fully checked and revoked',
               'transfer': '8 transfers on a separate buffer, then release warmup graph',
               'worker-transfer': '4 round trips on a separate worker and buffer, then terminate and revoke',
+              'idb-cursor': 'both walks over a separate 16-record database, then delete it',
               'response': '100 empty responses', 'urls': '100 URLs', 'images': '50 detached images',
               'response-read': '8 chunks on a separate stream, fully consumed and checked',
               'window-names': '500 named reads, then remove warmup DOM and closure',
@@ -2818,6 +2925,8 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         page_label, host_label = 'page awaited Range fetch and arrayBuffer reads', 'host including setup, verification, revocation and polls'
     elif workload == 'worker-transfer':
         page_label, host_label = 'page through last reply', 'host including startup, verification, cleanup and polls'
+    elif workload == 'idb-cursor':
+        page_label, host_label = 'page both walks and checks', 'host including polls, excluding setup and deletion'
     elif workload == 'response-read':
         page_label, host_label = 'page arrayBuffer consumption', 'host including setup, verification and polls'
     elif workload in ('srcset', 'srcset-short'):
@@ -2864,6 +2973,8 @@ def compare(runners, workload, rounds, cached_import_batches=1):
                     evaluate('window.compareTransfer = null; "cleared"')
                 elif workload == 'worker-transfer':
                     worker_transfer(evaluate, 4)
+                elif workload == 'idb-cursor':
+                    idb_cursor(evaluate, 16)
                 elif workload == 'response':
                     empty_responses(evaluate, 100)
                 elif workload == 'response-read':
@@ -3019,6 +3130,8 @@ if __name__ == '__main__':
                            help='transfer one 1 MiB ArrayBuffer 128 times and validate detachment, graph identity and mutations')
     workloads.add_argument('--worker-transfer', dest='workload', action='store_const', const='worker-transfer',
                            help='transfer one 1 MiB ArrayBuffer through 64 sequential worker round trips, checking detachment, aliased view and data')
+    workloads.add_argument('--idb-cursor', dest='workload', action='store_const', const='idb-cursor',
+                           help='walk 256 IndexedDB records of 8 KiB with openKeyCursor ascending and openCursor descending; setup and deletion outside both timers')
     workloads.add_argument('--response', dest='workload', action='store_const', const='response',
                            help='measure empty Response creation and validate null body and status')
     workloads.add_argument('--response-read', dest='workload', action='store_const', const='response-read',
@@ -3099,7 +3212,7 @@ if __name__ == '__main__':
                      'createEvent("TouchEvent") and WebKit returns null TouchLists')
     print('RV8:', args.binary)
     with ExitStack() as stack:
-        url = stack.enter_context(frame_server()) if args.workload == 'frames' else URL
+        url = stack.enter_context(frame_server()) if args.workload in ('frames', 'idb-cursor') else URL
         runners = {'RV8': lambda: rv8(args.binary, url)}
         if args.baseline:
             print('Baseline:', args.baseline)

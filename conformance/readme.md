@@ -139,10 +139,13 @@ python3 conformance/wpt.py --renderer target/release/rv8-indexeddb --indexeddb
 python3 conformance/wpt.py --reference chromium --indexeddb
 ```
 
-The suite checks transaction timing, valid and invalid keys, binary views and
-all six structured clone variants. It does not establish persistent storage,
-cursor or index support. Rebuild with `--features servo-render` before running
-the ordinary renderer again.
+The suite checks transaction timing, keys and key generators, binary views,
+object-store cursor movement and all six structured clone variants. It does
+not establish persistence or index support. Run `python3 conformance/compare.py
+target/release/rv8-indexeddb --idb-cursor --engines chromium webkit firefox`
+to compare ascending key-only and descending value walks. The timers exclude
+seeding and deletion. RSS snapshots include both the setup and the walks.
+Rebuild with `--features servo-render` before running the ordinary renderer again.
 
 Generated pages also receive static `Cross-Origin-Opener-Policy` and
 `Cross-Origin-Embedder-Policy` headers from the test's `.any.js.headers` file,
