@@ -1,13 +1,14 @@
 //! In-process Servo WebView + software GL readback for host embedders.
 
-use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
+#[cfg(all(target_os = "macos", feature = "servo-render"))]
+use std::cell::RefCell;
 
 #[cfg(all(target_os = "macos", feature = "servo-render"))]
 use core_foundation::base::TCFType;
@@ -53,18 +54,18 @@ struct TabFlags {
     frame_ready: Arc<AtomicBool>,
     load_complete: Arc<AtomicBool>,
     head_parsed: Arc<AtomicBool>,
-    handled: HandledEvents,
+    pending_input: Cell<Option<InputEventId>>,
     hidden: Cell<bool>,
     playing: Cell<bool>,
 }
 
 impl TabFlags {
-    fn new(handled: HandledEvents) -> Self {
+    fn new() -> Self {
         Self {
             frame_ready: Arc::new(AtomicBool::new(false)),
             load_complete: Arc::new(AtomicBool::new(false)),
             head_parsed: Arc::new(AtomicBool::new(false)),
-            handled,
+            pending_input: Cell::new(None),
             hidden: Cell::new(false),
             playing: Cell::new(false),
         }
@@ -83,9 +84,6 @@ struct ExtraTab {
     /// refused at once until the tab navigates again.
     last_load_failed: bool,
 }
-
-/// The input events the pages of a renderer have handled, by their ids.
-type HandledEvents = Rc<RefCell<HashSet<InputEventId>>>;
 
 impl WebViewDelegate for TabFlags {
     fn notify_new_frame_ready(&self, webview: WebView) {
@@ -131,7 +129,9 @@ impl WebViewDelegate for TabFlags {
         event_id: InputEventId,
         _result: InputEventResult,
     ) {
-        self.handled.borrow_mut().insert(event_id);
+        if self.pending_input.get() == Some(event_id) {
+            self.pending_input.set(None);
+        }
     }
 }
 
@@ -364,7 +364,6 @@ pub struct ServoRenderer {
     frame_ready: Arc<AtomicBool>,
     load_complete: Arc<AtomicBool>,
     head_parsed: Arc<AtomicBool>,
-    handled: HandledEvents,
     last_capture: Instant,
 }
 
@@ -426,8 +425,7 @@ impl ServoRenderer {
             }))))
             .build();
 
-        let handled: HandledEvents = Default::default();
-        let delegate = Rc::new(TabFlags::new(handled.clone()));
+        let delegate = Rc::new(TabFlags::new());
         let frame_ready = delegate.frame_ready.clone();
         let load_complete = delegate.load_complete.clone();
         let head_parsed = delegate.head_parsed.clone();
@@ -450,7 +448,6 @@ impl ServoRenderer {
             frame_ready,
             load_complete,
             head_parsed,
-            handled,
             last_capture: Instant::now(),
         };
         Ok(renderer)
@@ -588,7 +585,7 @@ impl ServoRenderer {
     /// the engine's cookies and storage.
     pub fn open_tab(&mut self, url: &str) -> Result<usize, String> {
         let parsed = Url::parse(url).map_err(|e| format!("invalid URL: {e}"))?;
-        let flags = Rc::new(TabFlags::new(self.handled.clone()));
+        let flags = Rc::new(TabFlags::new());
         let webview = WebViewBuilder::new(&self.servo, self.rendering_context.clone())
             .delegate(flags.clone())
             .url(parsed)
@@ -762,17 +759,13 @@ impl ServoRenderer {
         let point = WebViewPoint::Device(DevicePoint::new(x, y));
         if let Some(webview) = &self.webview {
             webview.notify_input_event(InputEvent::MouseMove(MouseMoveEvent::new(point)));
-            let mut pressed = None;
-            for action in [MouseButtonAction::Down, MouseButtonAction::Up] {
-                pressed = Some(webview.notify_input_event(InputEvent::MouseButton(
-                    MouseButtonEvent::new(action, MouseButton::Left, point),
-                )));
-            }
-            self.frame_ready.store(true, Ordering::Relaxed);
-            self.tick();
-            if let Some(pressed) = pressed {
-                self.wait_for_input(pressed);
-            }
+            let button = |action| {
+                webview.notify_input_event(InputEvent::MouseButton(MouseButtonEvent::new(
+                    action, MouseButton::Left, point,
+                )))
+            };
+            button(MouseButtonAction::Down);
+            self.wait_for_input(webview, button(MouseButtonAction::Up));
         }
     }
 
@@ -781,13 +774,14 @@ impl ServoRenderer {
     /// passed to it is not answered at once: what the page shows was read
     /// before the key arrived, and a second key was sent for the same purpose.
     /// A page that does not handle the event in time is left be.
-    fn wait_for_input(&self, id: InputEventId) {
-        if let Some(webview) = &self.webview {
-            webview.paint();
-        }
-        let handled = || self.handled.borrow().contains(&id);
-        let _ = self.pump_until(handled, Duration::from_secs(3));
-        self.handled.borrow_mut().remove(&id);
+    fn wait_for_input(&self, webview: &WebView, id: InputEventId) {
+        let pending = &self.delegate.pending_input;
+        pending.set(Some(id));
+        self.frame_ready.store(true, Ordering::Relaxed);
+        self.tick();
+        webview.paint();
+        let _ = self.pump_until(|| pending.get().is_none(), Duration::from_secs(3));
+        pending.set(None);
     }
 
     /// Reads what the page draws now: each control and heading with its role,
@@ -841,9 +835,7 @@ impl ServoRenderer {
         use embedder_traits::{InputEvent, KeyboardEvent};
         if let Some(webview) = &self.webview {
             let pressed = webview.notify_input_event(InputEvent::Keyboard(KeyboardEvent::new(event)));
-            self.frame_ready.store(true, Ordering::Relaxed);
-            self.tick();
-            self.wait_for_input(pressed);
+            self.wait_for_input(webview, pressed);
         }
     }
 
@@ -1435,6 +1427,16 @@ mod tests {
             "2028-02-29|false",
             "a script assignment replaces the previous date segments",
         )?;
+        renderer.evaluate_script_sync("window.clicks = 0; box.onclick = e => { if (e.isTrusted) clicks++ }")?;
+        for x in 1..=10 {
+            renderer.handle_mouse_move(x as f32, 20.);
+            renderer.handle_mouse_click_at(x as f32, 20.);
+            expect_page_value(
+                renderer.evaluate_script_sync("window.clicks")?,
+                &x.to_string(),
+                "a move or button-down acknowledgement cannot finish a click",
+            )?;
+        }
         Ok(())
     }
 
