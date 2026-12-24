@@ -4011,6 +4011,27 @@ mod tests {
     }
 
     #[test]
+    fn custom_document_timelines_follow_animation_frames() -> Result<(), String> {
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate("data:text/html,<body></body>")?;
+        renderer.evaluate_script_sync(
+            r#"(() => {
+                const lag = new DocumentTimeline({originTime: 123.5});
+                const lead = new DocumentTimeline({originTime: -9.25});
+                const matches = time => time === document.timeline.currentTime &&
+                    lag.currentTime === time - 123.5 && lead.currentTime === time + 9.25;
+                requestAnimationFrame(first => {
+                    const initial = matches(first);
+                    requestAnimationFrame(second => {
+                        window.framesMatched = initial && second > first && matches(second);
+                    });
+                });
+            })()"#,
+        )?;
+        wait_for_page_value(&mut renderer, "window.framesMatched", "true", "timeline offsets")
+    }
+
+    #[test]
     fn retained_search_params_follow_href_replacement() -> Result<(), String> {
         let mut renderer = ServoRenderer::new(800, 600)?;
         renderer.navigate("data:text/html,<body></body>")?;
