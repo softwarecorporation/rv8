@@ -1786,6 +1786,32 @@ mod tests {
             (
                 "(() => {
                     const input = document.createElement('input');
+                    input.type = 'time';
+                    const NativeDate = Date;
+                    const date = new NativeDate(1700000000001);
+                    date.valueOf = () => { throw Error('unexpected coercion'); };
+                    try {
+                        window.Date = () => { throw Error('unexpected constructor'); };
+                        input.valueAsDate = date;
+                        const result = input.valueAsDate;
+                        if (!(result instanceof NativeDate) || result.getTime() !== 80000001) return false;
+                        input.valueAsDate = new NativeDate(10000);
+                        if (input.value !== '00:00:10' || input.valueAsNumber !== 10000) return false;
+                        input.valueAsNumber = 20100;
+                        if (input.value !== '00:00:20.1') return false;
+                        input.value = '00:00:1';
+                        if (input.valueAsDate !== null) return false;
+                        try { input.valueAsDate = Object.create(NativeDate.prototype); return false; }
+                        catch (e) { if (!(e instanceof TypeError)) return false; }
+                        input.valueAsDate = new NativeDate(NaN);
+                        return input.value === '' && input.valueAsDate === null;
+                    } finally { window.Date = NativeDate; }
+                })()",
+                "true",
+            ),
+            (
+                "(() => {
+                    const input = document.createElement('input');
                     input.type = 'file';
                     input.required = true;
                     document.body.append(input);

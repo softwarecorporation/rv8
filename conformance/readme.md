@@ -239,10 +239,10 @@ It does not cover quotas, persistence or storage events across windows.
 
 ### Input controls
 
-`--inputs` runs 621 checks on 12 unmodified upstream HTML pages in the pinned
+`--inputs` runs 696 checks on 20 unmodified upstream HTML pages in the pinned
 WPT checkout. `INPUT_MINIMUMS` lists each page and its minimum report size.
 This optional suite does not change the default smoke selection. It covers
-input type transitions and value sanitization, dirty values, form reset,
+type transitions, `valueAsDate`, newline sanitization, textarea child text, form reset,
 text selection and `setRangeText()`, and empty or shared FileLists.
 The selection and file tests include detached inputs. The reset integration
 page uses a detached form, and the selection pages also cover textareas.
