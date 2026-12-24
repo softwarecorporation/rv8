@@ -1348,7 +1348,7 @@ def indexed_db(evaluate, count=256, *, mode='cursor'):
         function pattern(key, offset) {
             return (key * 17 + offset * 31 + (offset >> 8) * 13) & 255;
         }
-        const payloads = ['names', 'index-names', 'metadata', 'index', 'writers'].includes(mode) ? [] : Array.from({length: n}, (_, i) => {
+        const payloads = ['names', 'index-names', 'metadata', 'index', 'writers', 'compound'].includes(mode) ? [] : Array.from({length: n}, (_, i) => {
             if (mode === 'cursor') return String(i).padEnd(8192, 'x');
             if (mode === 'values') {
                 const items = [i, i * 3 + 1, 'item-' + i];
@@ -1476,6 +1476,11 @@ def indexed_db(evaluate, count=256, *, mode='cursor'):
             return 'started';
         }
         opening.onupgradeneeded = () => {
+            if (mode === 'compound') {
+                const store = opening.result.createObjectStore('records', {keyPath: 'id'});
+                store.createIndex('byTagId', ['tag', 'id']);
+                return;
+            }
             const store = opening.result.createObjectStore('records');
             if (mode === 'index') {
                 store.createIndex('byTag', 'tag');
@@ -1493,9 +1498,30 @@ def indexed_db(evaluate, count=256, *, mode='cursor'):
             // Mutate the sources only after the write transaction has completed.
             for (const value of payloads) new Uint8Array(value.buffer).fill(0);
             const tx = db.transaction('records');
-            const request = tx.objectStore('records').openCursor();
-            let seen = 0, finished = false;
             tx.onabort = () => fail(tx.error || 'put verification aborted');
+            const store = tx.objectStore('records');
+            if (mode === 'compound') {
+                const keys = store.index('byTagId').getAllKeys(), rows = store.getAll();
+                tx.oncomplete = () => {
+                    try {
+                        const ordered = keys.result, values = rows.result;
+                        if (ordered.length !== n || values.length !== n) return fail('wrong compound count');
+                        let offset = 0;
+                        for (let tag = 0; tag < 16; ++tag) {
+                            for (let id = tag; id < n; id += 16) {
+                                if (ordered[offset++] !== id) return fail('wrong index order at id ' + id);
+                                const row = values[id];
+                                if (row.id !== id || row.tag !== tag || row.value !== id * 3)
+                                    return fail('wrong stored record at id ' + id);
+                            }
+                        }
+                        window.cursorResult = JSON.stringify([offset, values.length]);
+                    } catch (error) { fail(error); }
+                };
+                return 'started';
+            }
+            const request = store.openCursor();
+            let seen = 0, finished = false;
             tx.oncomplete = () => {
                 if (!finished || seen !== n) fail('incorrect stored record count');
                 else window.cursorResult = JSON.stringify([seen, seen * 65536]);
@@ -1548,28 +1574,32 @@ def indexed_db(evaluate, count=256, *, mode='cursor'):
                 }
                 return 'started';
             }
-            const tx = db.transaction('records', mode === 'put' ? 'readwrite' : 'readonly');
+            const writing = mode === 'put' || mode === 'compound';
+            const tx = db.transaction('records', writing ? 'readwrite' : 'readonly');
             const store = tx.objectStore('records');
             tx.onabort = () => fail(tx.error || 'cursor transaction aborted');
-            if (mode === 'put') {
+            if (writing) {
                 let completed = 0;
+                tx.onerror = () => fail(tx.error || 'put error');
                 tx.oncomplete = () => {
+                    if (window.cursorResult !== 'pending') return;
                     window.cursorResult = JSON.stringify([performance.now() - start, completed]);
                 };
-                function next() {
-                    const key = completed;
-                    const request = store.put(payloads[key], key);
+                function put(id) {
+                    const request = mode === 'compound' ? store.put({id, tag: id % 16, value: id * 3}) : store.put(payloads[id], id);
                     request.onsuccess = () => {
-                        if (request.result !== key) {
-                            fail('incorrect put result at key ' + key);
+                        if (request.result !== id) {
+                            fail('incorrect put result at key ' + id);
                             tx.onabort = () => {};
                             tx.abort();
                             return;
                         }
-                        if (++completed < n) next();
+                        if (++completed < n && mode === 'put') put(completed);
                     };
                 }
-                next();
+                if (mode === 'compound') {
+                    for (let id = 0; id < n; ++id) put(id);
+                } else put(0);
                 return 'started';
             }
             if (mode === 'index') {
@@ -1702,7 +1732,7 @@ def indexed_db(evaluate, count=256, *, mode='cursor'):
             raise RuntimeError(f'IndexedDB setup failed: {result}')
         phase = {'cursor': 'cursor walks', 'put': 'puts', 'keys': 'key reads', 'index': 'index key reads',
                  'values': 'value reads', 'names': 'store name reads', 'index-names': 'index name reads',
-                 'metadata': 'metadata reads',
+                 'metadata': 'metadata reads', 'compound': 'compound index puts',
                  'writers': 'queued writers'}[mode]
         start = time.perf_counter()
         result = evaluate('window.runCursor()') if mode in ('names', 'index-names') else run('window.runCursor()', phase)
@@ -1712,9 +1742,10 @@ def indexed_db(evaluate, count=256, *, mode='cursor'):
         page_ms, seen = json.loads(result)
         if seen != {'keys': 64, 'values': 32}.get(mode, count) or not page_ms >= 0:
             raise RuntimeError(f'invalid IndexedDB {phase}: {result}')
-        if mode == 'put':
+        if mode in ('put', 'compound'):
             result = run('window.verifyPuts()', 'put verification')
-            if not result.startswith('[') or json.loads(result) != [count, count * 65536]:
+            expected = [count, count * 65536] if mode == 'put' else [count, count]
+            if not result.startswith('[') or json.loads(result) != expected:
                 raise RuntimeError(f'IndexedDB put verification failed: {result}')
         return page_ms, elapsed
     finally:
@@ -3085,6 +3116,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         'worker-transfer': ('64 sequential worker round trips of one 1 MiB ArrayBuffer, checking detachment, aliased view and mutations', worker_transfer),
         'idb-cursor': ('256 IndexedDB records with 8 KiB ASCII payloads, ascending keys then descending values; order, identity, payloads and null completion checked', indexed_db),
         'idb-put': ('128 success-chained out-of-line key puts of objects with aliased 64 KiB Uint8Arrays in one transaction through completion; every stored byte and alias checked outside both timers, then delete database', partial(indexed_db, count=128, mode='put')),
+        'idb-compound': ('4,096 queued puts with inline id and numeric [tag, id] index through transaction completion; every returned key checked, index order and stored values verified outside both timers', partial(indexed_db, count=4096, mode='compound')),
         'idb-keys': ('64 sequential getAllKeys calls over 128 preseeded records with 64 KiB value payloads in one readonly transaction through completion; every key checked on every call, setup and deletion outside both timers', partial(indexed_db, count=128, mode='keys')),
         'idb-values': ('32 sequential getAll calls over 128 small nested objects in one readonly transaction through completion; every field, alias and clone identity checked on every call, setup and deletion outside both timers', partial(indexed_db, count=128, mode='values')),
         'idb-names': ('4,096 objectStoreNames reads over 64 stores, checking length and one rotating name per read; UTF-16 order and create, rename and delete snapshots checked outside both timers', partial(indexed_db, count=4096, mode='names')),
@@ -3146,6 +3178,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
               'worker-transfer': '4 round trips on a separate worker and buffer, then terminate and revoke',
               'idb-cursor': 'both walks over a separate 16-record database, then delete it',
               'idb-put': '8 puts in a separate database, fully verified and deleted',
+              'idb-compound': '32 puts in a separate database, fully verified and deleted',
               'idb-keys': '64 checked calls over a separate 16-record database, then delete it',
               'idb-values': '32 checked calls over a separate 16-record database, then delete it',
               'idb-names': '256 checked reads over a separate 64-store database, then delete it',
@@ -3221,7 +3254,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         page_label, host_label = 'page through last reply', 'host including startup, verification, cleanup and polls'
     elif workload == 'idb-cursor':
         page_label, host_label = 'page both walks and checks', 'host including polls, excluding setup and deletion'
-    elif workload == 'idb-put':
+    elif workload in ('idb-put', 'idb-compound'):
         page_label, host_label = 'page puts through transaction completion', 'host including polls, excluding setup, verification and deletion'
     elif workload == 'idb-keys':
         page_label, host_label = 'page key reads and checks through transaction completion', 'host including polls, excluding setup and deletion'
@@ -3287,6 +3320,8 @@ def compare(runners, workload, rounds, cached_import_batches=1):
                     indexed_db(evaluate, 16)
                 elif workload == 'idb-put':
                     indexed_db(evaluate, 8, mode='put')
+                elif workload == 'idb-compound':
+                    indexed_db(evaluate, 32, mode='compound')
                 elif workload == 'idb-keys':
                     indexed_db(evaluate, 16, mode='keys')
                 elif workload == 'idb-values':
@@ -3460,6 +3495,8 @@ if __name__ == '__main__':
                            help='walk 256 IndexedDB records of 8 KiB with openKeyCursor ascending and openCursor descending; setup and deletion outside both timers')
     workloads.add_argument('--idb-put', dest='workload', action='store_const', const='idb-put',
                            help='queue 128 success-chained out-of-line key puts of 64 KiB aliased typed array objects in one transaction through completion; setup, stored byte/alias verification and deletion outside both timers')
+    workloads.add_argument('--idb-compound', dest='workload', action='store_const', const='idb-compound',
+                           help='queue 4,096 puts with inline id and numeric [tag, id] index through transaction completion; verify order and values outside both timers')
     workloads.add_argument('--idb-keys', dest='workload', action='store_const', const='idb-keys',
                            help='make 64 sequential getAllKeys calls on 128 preseeded records with 64 KiB value payloads, checking every key each time; setup and deletion outside both timers')
     workloads.add_argument('--idb-values', dest='workload', action='store_const', const='idb-values',

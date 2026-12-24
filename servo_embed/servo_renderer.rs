@@ -3600,9 +3600,12 @@ mod tests {
                     const store = seed.result.createObjectStore('rows', {
                         keyPath: 'meta.id', autoIncrement: true
                     });
+                    store.createIndex('inline', ['tags', 'meta.id']);
                     for (let n = 1; n <= 260; n++) {
                         store.add({n, tags: ['shared', 'shared', 261 - n]});
                     }
+                    store.add({});
+                    store.add({tags: [null]});
                 };
                 seed.onsuccess = () => {
                     seed.result.close();
@@ -3610,6 +3613,7 @@ mod tests {
                     upgrade.onupgradeneeded = () => {
                         const store = upgrade.transaction.objectStore('rows');
                         store.createIndex('byTag', 'tags', {multiEntry: true});
+                        store.createIndex('backfilled', ['tags', 'meta.id']);
                     };
                     upgrade.onsuccess = () => {
                         upgrade.result.close();
@@ -3622,9 +3626,14 @@ mod tests {
                             const first = index.getKey('shared');
                             const keys = [133, 132, 5, 4, 1].map(tag => index.getKey(tag));
                             const last = index.get(1);
+                            const compound = ['inline', 'backfilled'].flatMap(name => {
+                                const idx = store.index(name);
+                                return [idx.count(), idx.getKey([['shared', 'shared', 4], 257])];
+                            });
                             store.transaction.oncomplete = () => {
                                 window.rows = [total.result, shared.result, first.result,
                                     ...keys.map(r => r.result), last.result.meta.id, last.result.n,
+                                    ...compound.map(r => r.result),
                                     first.source === index, last.source === index].join('|');
                                 db.close();
                             };
@@ -3636,7 +3645,7 @@ mod tests {
         wait_for_page_value(
             &mut renderer,
             "window.rows",
-            "520|260|1|128|129|256|257|260|260|260|true|true",
+            "520|260|1|128|129|256|257|260|260|260|260|257|260|257|true|true",
             "backfilled index entries, generated keys and request sources after reopen",
         )
     }

@@ -151,7 +151,12 @@ target/release/rv8-indexeddb --idb-cursor --engines chromium webkit firefox`
 to compare ascending key-only and descending value walks. The timers exclude
 seeding and deletion. Use `--idb-put` instead to time 128 writes of 64 KiB
 objects through transaction completion. A separate read checks every byte and
-view alias. Use `--idb-keys` for 64 sequential `getAllKeys()` calls over 128
+view alias. `--idb-compound` queues 4,096 puts in one transaction with an inline
+`id` key and a numeric `['tag', 'id']` index. It checks each returned key and
+times through transaction completion. A separate read checks every primary key
+in index order and every stored field (`id`, `tag = id % 16`, `value = id * 3`).
+Both timers exclude the 32-put warmup, setup, readback and database deletion.
+Use `--idb-keys` for 64 sequential `getAllKeys()` calls over 128
 records with 64 KiB payloads. Each call checks every key in order. `--idb-values`
 reads 128 nested objects 32 times, checking aliases within each clone and
 independence across rows and calls. `--idb-names` reads 64 sorted store names
