@@ -1125,6 +1125,58 @@ def form_values(evaluate, iterations=1000, count=200):
     return page_ms, elapsed
 
 
+def textarea_values(evaluate, iterations=200):
+    # Seed via defaultValue so the first equal write must set the dirty flag.
+    result = evaluate(r'''(() => {
+        const value = ('x'.repeat(63) + '\n').repeat(1024);
+        const area = document.createElement('textarea');
+        area.defaultValue = value;
+        area.setSelectionRange(61, 67, 'backward');
+        const preserved = t => t.selectionStart === 61 && t.selectionEnd === 67 &&
+                               t.selectionDirection === 'backward';
+        if (area.value !== value || !preserved(area))
+            throw new Error('incorrect textarea setup');
+
+        // Exercise normalization and changed writes separately from the timed control.
+        const control = document.createElement('textarea');
+        control.defaultValue = 'clean';
+        control.defaultValue = value;
+        if (control.value !== value) throw new Error('clean textarea did not update');
+        control.setSelectionRange(61, 67, 'backward');
+        control.value = value.replaceAll('\n', '\r\n');
+        if (control.value !== value || !preserved(control))
+            throw new Error('CRLF textarea write changed the API value or selection');
+        const changed = value.slice(0, -1) + 'y';
+        control.value = changed;
+        if (control.value !== changed || control.selectionStart !== changed.length ||
+            control.selectionEnd !== changed.length)
+            throw new Error('changed textarea write did not update value and cursor');
+
+        window.compareTextareaValues = n => {
+            let writes = 0;
+            const start = performance.now();
+            for (; writes < n; ++writes) area.value = value;
+            const elapsed = performance.now() - start;
+            if (area.value !== value || !preserved(area))
+                throw new Error('equal textarea write changed the value or selection');
+            area.defaultValue = 'new default';
+            if (area.defaultValue !== 'new default' || area.value !== value)
+                throw new Error('equal textarea write did not set the dirty flag');
+            return JSON.stringify([elapsed, writes, value.length]);
+        };
+        return 'ready';
+    })()''')
+    if result != 'ready':
+        raise RuntimeError(f'textarea values setup failed: {result}')
+    start = time.perf_counter()
+    result = evaluate(f'window.compareTextareaValues({iterations})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, writes, size = json.loads(result)
+    if writes != iterations or size != 65536 or not page_ms >= 0:
+        raise RuntimeError(f'invalid textarea values batch: {result}')
+    return page_ms, elapsed
+
+
 def file_labels(evaluate, iterations=100, count=100):
     # Connect empty file controls outside both timers; never assign files or value.
     result = evaluate('''(count => {
@@ -1486,6 +1538,7 @@ def compare(runners, workload, rounds):
         'file-lists': ('2,000 detached file inputs and first files reads, empty FileLists checked after page timing', file_lists),
         'file-controls': ('2,000 file inputs appended after reading files, identity checked after page timing', partial(file_lists, connect=True)),
         'form-values': ('200,000 value assignments on 200 connected text/password inputs (90% same, 10% changed), checks after page timing', form_values),
+        'textarea-values': ('200 equal 64 KiB LF multiline value writes on one detached textarea', textarea_values),
         'file-labels': ('10,000 changing multiple assignments on 100 connected empty file inputs, per-toggle readback and final identity checks', file_labels),
         'drag-files': ('256 DataTransfer.files metadata reads for a 128 KiB file', drag_files),
         'handlers': ('5,000 detached buttons with onclick attributes, 1,000 direct handler calls', handlers),
@@ -1513,6 +1566,7 @@ def compare(runners, workload, rounds):
               'file-lists': '50 file inputs, then release warmup inputs and lists',
               'file-controls': '50 connected file inputs, then clear the container and references',
               'form-values': '400 value writes, then clear warmup controls and closure',
+              'textarea-values': '10 equal writes, then release warmup textarea and closure',
               'file-labels': '400 toggles, then clear warmup controls and closure',
               'drag-files': '8 reads on a separate drag data store',
               'handlers': '50 detached buttons and 10 direct handler calls',
@@ -1572,6 +1626,9 @@ def compare(runners, workload, rounds):
                 elif workload == 'form-values':
                     form_values(evaluate, 20, 20)
                     evaluate("document.querySelector('main').textContent = ''; delete window.compareFormValues")
+                elif workload == 'textarea-values':
+                    textarea_values(evaluate, 10)
+                    evaluate('delete window.compareTextareaValues')
                 elif workload == 'file-labels':
                     file_labels(evaluate, 4)
                     evaluate("document.querySelector('main').textContent = ''; delete window.compareFileLabels")
@@ -1676,6 +1733,8 @@ if __name__ == '__main__':
                            help='repeat --file-lists with insertion into the document inside the timer')
     workloads.add_argument('--form-values', dest='workload', action='store_const', const='form-values',
                            help='assign connected text/password values 200,000 times, 90%% unchanged, checking selection and dirty flags')
+    workloads.add_argument('--textarea-values', dest='workload', action='store_const', const='textarea-values',
+                           help='repeat 200 equal 64 KiB multiline textarea writes, checking selection, normalization and dirty state')
     workloads.add_argument('--file-labels', dest='workload', action='store_const', const='file-labels',
                            help='toggle multiple 10,000 times on 100 connected empty file inputs and check flags and FileList identity')
     workloads.add_argument('--drag-files', dest='workload', action='store_const', const='drag-files',

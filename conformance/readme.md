@@ -239,10 +239,11 @@ It does not cover quotas, persistence or storage events across windows.
 
 ### Input controls
 
-`--inputs` runs 696 checks on 20 unmodified upstream HTML pages in the pinned
+`--inputs` runs 788 checks on 23 unmodified upstream HTML pages in the pinned
 WPT checkout. `INPUT_MINIMUMS` lists each page and its minimum report size.
 This optional suite does not change the default smoke selection. It covers
-type transitions, `valueAsDate`, newline sanitization, textarea child text, form reset,
+type transitions, `valueAsDate`, Unicode Sets patterns, multiple email addresses,
+newline sanitization, textarea child text, form reset,
 text selection and `setRangeText()`, and empty or shared FileLists.
 The selection and file tests include detached inputs. The reset integration
 page uses a detached form, and the selection pages also cover textareas.
@@ -432,6 +433,12 @@ receive their current value and must preserve their backward selection. After
 timing, the harness checks cursor positions, values and the dirty value flag
 against two untouched controls. Host time includes these checks. Both timers
 exclude setup, but the RSS change includes the controls. Warmup uses 400 writes.
+
+`--textarea-values` assigns the same 64 KiB multiline string to a detached
+textarea 200 times. The harness checks that a backward selection survives,
+that the first write sets the dirty flag, and that a changed last character
+moves the caret. Setup also checks that CRLF and LF yield the same API value.
+Only the equal writes count toward page time. Warmup uses ten writes.
 
 `--file-labels` toggles `.multiple` 10,000 times across 100 connected empty
 file inputs. All inputs start with `multiple` false. Each of 100 passes sets

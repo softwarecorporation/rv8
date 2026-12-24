@@ -1812,6 +1812,30 @@ mod tests {
             (
                 "(() => {
                     const input = document.createElement('input');
+                    input.value = 'abc';
+                    const validity = input.validity;
+                    const original = RegExp.prototype.exec;
+                    /(sentinel)/.exec('sentinel');
+                    try {
+                        RegExp.prototype.exec = () => { throw Error('unexpected page regex'); };
+                        input.pattern = '(abc)';
+                        if (validity.patternMismatch || RegExp.$1 !== 'sentinel') return false;
+                        input.pattern = '';
+                        if (!validity.patternMismatch) return false;
+                        input.pattern = 'a)(b';
+                        if (validity.patternMismatch) return false;
+                        input.pattern = 'abc|def';
+                        input.value = 'abcdef';
+                        if (!validity.patternMismatch) return false;
+                        input.removeAttribute('pattern');
+                        return !validity.patternMismatch;
+                    } finally { RegExp.prototype.exec = original; }
+                })()",
+                "true",
+            ),
+            (
+                "(() => {
+                    const input = document.createElement('input');
                     input.type = 'file';
                     input.required = true;
                     document.body.append(input);

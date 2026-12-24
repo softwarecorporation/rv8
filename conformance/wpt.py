@@ -328,6 +328,9 @@ INPUT_MINIMUMS = {
         ('the-input-element/input-valueasdate-invalidstateerr', 1),
         ('the-input-element/input-valueasdate-stepping', 4),
         ('the-input-element/input-valueasdate-typeerror', 4),
+        ('the-input-element/pattern_attribute', 4),
+        ('the-input-element/pattern_attribute_v_flag', 3),
+        ('constraints/form-validation-validity-patternMismatch', 85),
         ('the-textarea-element/value-defaultValue-textContent', 12),
         ('the-input-element/valueMode', 40),
         ('the-input-element/reset', 6),
@@ -700,7 +703,7 @@ def main():
     suites.add_argument('--storage-properties', action='store_const', dest='selection', const=STORAGE_PROPERTY_MINIMUMS,
                         help='run Web Storage property access tests for localStorage and sessionStorage')
     suites.add_argument('--inputs', action='store_const', dest='selection', const=INPUT_MINIMUMS,
-                        help='run static input type changes, reset, selection and FileList tests')
+                        help='run input type, date, pattern, reset, selection and FileList tests')
     parser.add_argument('--timeout', type=int, help='override page budget (default 20s, 120s for long WPT pages)')
     parser.add_argument('--max-rss-mib', type=int, help='sampled RV8 renderer RSS budget (default 768 MiB)')
     args = parser.parse_args()
