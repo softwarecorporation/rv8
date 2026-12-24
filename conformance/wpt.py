@@ -602,6 +602,10 @@ SMOKE_MINIMUMS = {
     'css/cssom-view/MediaQueryList-change-event-matches-value.html': 1,
     'css/cssom-view/matchMedia.html': 10,
     'css/cssom-view/matchMedia-display-none-iframe.html': 2,
+    'css/cssom-view/range-bounding-client-rect-with-display-contents.html': 1,
+    'css/cssom-view/range-bounding-client-rect-with-nested-text.html': 1,
+    'css/cssom-view/range-client-rects-boundaries.html': 3,
+    'css/cssom-view/range-client-rects-surrogate-indexing.html': 1,
     'css/cssom/computed-style-set-property.html': 5,
     'css/cssom/getComputedStyle-detached-subtree.html': 6,
     'css/cssom/getComputedStyle-display-none-001.html': 2,
@@ -1583,8 +1587,10 @@ def main():
                         help='run dom/nodes HTML pages that include the WPT reporter')
     suites.add_argument('--ranges', action='store_const', dest='selection', const=RANGE_MINIMUMS,
                         help='run pinned DOM Range and StaticRange pages, including both shadow modes')
-    suites.add_argument('--cssom', action='store_true',
+    suites.add_argument('--cssom', action='store_const', const='css/cssom',
                         help='run top-level static HTTP css/cssom testharness pages and window scripts')
+    suites.add_argument('--cssom-view', action='store_const', dest='cssom', const='css/cssom-view',
+                        help='run top-level static HTTP CSSOM View testharness pages and window scripts')
     suites.add_argument('--events', action='store_true',
                         help='run static HTTP DOM event testharness pages and window scripts')
     suites.add_argument('--handlers', action='store_true',
@@ -1678,7 +1684,7 @@ def main():
         if args.encoding:
             directory = 'encoding'
         elif args.cssom:
-            directory = 'css/cssom'
+            directory = args.cssom
         elif args.events:
             directory = 'dom/events'
         elif args.handlers:

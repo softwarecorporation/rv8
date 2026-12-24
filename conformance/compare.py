@@ -252,6 +252,43 @@ def collection_names(evaluate):
     return page_ms, elapsed
 
 
+def collapsed_ranges(evaluate):
+    start = time.perf_counter()
+    result = evaluate('''(() => {
+        const root = document.createElement('div');
+        root.style.display = 'contents';
+        for (let i = 0; i < 512; ++i) {
+            const child = document.createElement('span');
+            child.hidden = true;
+            root.appendChild(child);
+        }
+        document.body.appendChild(root);
+        const range = document.createRange();
+        const box = document.createElement('div');
+        box.style.cssText = 'width:31px;height:17px';
+        root.prepend(box);
+        range.selectNode(box);
+        const control = range.getBoundingClientRect();
+        box.remove();
+        document.body.offsetHeight;
+        let empty = 0;
+        const start = performance.now();
+        for (let i = 0; i < 8192; ++i) {
+            range.setStart(root, i & 511);
+            range.collapse(true);
+            empty += range.getClientRects().length === 0;
+        }
+        const elapsed = performance.now() - start;
+        root.remove();
+        return JSON.stringify([elapsed, empty, control.width, control.height]);
+    })()''')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, empty, width, height = json.loads(result)
+    if (empty, width, height) != (8192, 31, 17) or not page_ms > 0:
+        raise RuntimeError(f'invalid collapsed range geometry: {result}')
+    return page_ms, elapsed
+
+
 def child_reorder(evaluate):
     start = time.perf_counter()
     result = evaluate('''(() => {
@@ -3658,6 +3695,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         'list-properties': ('50,000 distinct missing NodeList names and 50,000 length reads', list_properties),
         'child-growth': ('4,096 appends with live childNodes tail, midpoint, bounds and length checks', child_growth),
         'collection-names': ('32,768 namedItem hits and misses on 1,024 live children with 32 ID changes', collection_names),
+        'collapsed-ranges': ('8,192 collapsed element Range geometry reads among 512 hidden siblings', collapsed_ranges),
         'child-reorder': ('1,024 moves from last to first with penultimate child reads, reverse scan after timing', child_reorder),
         'live-length': ('250,000 live children.length reads with 500 mutations', live_lengths),
         'strings': ('100,000 DOM string reads', string_reads),
@@ -4059,6 +4097,8 @@ if __name__ == '__main__':
                            help='read a live childNodes list after each of 4,096 mixed text and element appends')
     workloads.add_argument('--collection-names', dest='workload', action='store_const', const='collection-names',
                            help='check namedItem hits and misses on live children while changing the last ID')
+    workloads.add_argument('--collapsed-ranges', dest='workload', action='store_const', const='collapsed-ranges',
+                           help='check collapsed range geometry among 512 hidden siblings')
     workloads.add_argument('--child-reorder', dest='workload', action='store_const', const='child-reorder',
                            help='read the penultimate child after moving the last child to the front')
     workloads.add_argument('--text-tail', dest='workload', action='store_const', const='text-tail',
