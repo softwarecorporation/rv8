@@ -652,6 +652,8 @@ SMOKE_MINIMUMS = {
     'css/cssom/cssom-fontfacerule-constructors.html': 2,
     'css/cssom/cssstyledeclaration-cssfontrule.tentative.html': 1,
     'css/cssom/property-accessors.html': 9,
+    'css/cssom/getComputedStyle-insets-sticky.html': 252,
+    'css/cssom/getComputedStyle-insets-sticky-container-for-abspos.html': 252,
     'css/cssom/insertRule-across-context.html': 2,
     'css/cssom/insertRule-charset-no-index.html': 2,
     'css/cssom/insertRule-import-no-index.html': 2,

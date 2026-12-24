@@ -4382,6 +4382,35 @@ mod tests {
     }
 
     #[test]
+    fn sticky_insets_follow_the_scroller_content_edges() -> Result<(), String> {
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate("data:text/html,<body></body>")?;
+        let result = renderer.evaluate_script_sync(r#"(() => {
+            const outer = document.body.appendChild(document.createElement('div'));
+            outer.style.cssText = 'width:200px;height:100px;padding:10px 20px 30px 40px;overflow:hidden;border:3px solid';
+            outer.innerHTML = '<div style="width:700px;height:800px"><div style="position:sticky;top:50%;left:50%;width:10px;height:10px"></div></div>';
+            const child = outer.firstChild.firstChild;
+            const check = (top, left, y, x) => {
+                const style = getComputedStyle(child);
+                const a = outer.getBoundingClientRect(), b = child.getBoundingClientRect();
+                return style.top === `${top}px` && style.left === `${left}px` &&
+                    b.top - a.top === y && b.left - a.left === x;
+            };
+            if (!check(50, 100, 63, 143)) return 'initial';
+            outer.scrollTop = 90;
+            outer.scrollLeft = 140;
+            if (!check(50, 100, 63, 143)) return 'scroll';
+            outer.style.padding = '1px 2px';
+            if (!check(50, 100, 54, 105)) return 'padding';
+            outer.style.height = '160px';
+            outer.style.width = '240px';
+            return check(80, 120, 84, 125) ? 'ok' : 'resize';
+        })()"#)?;
+        assert_eq!(result, "ok");
+        Ok(())
+    }
+
+    #[test]
     fn text_edits_preserve_utf16_boundaries_and_observer_values() -> Result<(), String> {
         let mut renderer = ServoRenderer::new(800, 600)?;
         renderer.navigate("data:text/html,<body></body>")?;
