@@ -252,6 +252,30 @@ def collection_names(evaluate):
     return page_ms, elapsed
 
 
+def registry_parse(evaluate):
+    evaluate('''(() => {
+        for (let i = 0; i < 1024; ++i)
+            customElements.define('x-widget-' + i, class extends HTMLElement {});
+        return true;
+    })()''')
+    start = time.perf_counter()
+    result = evaluate('''(() => {
+        const root = document.createElement('main');
+        const markup = '<section><div><b>label</b></div></section>'.repeat(4096);
+        const start = performance.now();
+        root.innerHTML = markup;
+        const elapsed = performance.now() - start;
+        return JSON.stringify([elapsed, root.childElementCount,
+            root.querySelectorAll('section > div > b').length, root.textContent === 'label'.repeat(4096),
+            !!customElements.get('x-widget-1023')]);
+    })()''')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, *checks = json.loads(result)
+    if checks != [4096, 4096, True, True] or not page_ms > 0:
+        raise RuntimeError(f'invalid registry parse: {result}')
+    return page_ms, elapsed
+
+
 def range_text(evaluate, *, length=4096):
     start = time.perf_counter()
     result = evaluate('''(length => {
@@ -3759,6 +3783,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         'range-bounds': ('100 shrinking Range bounding boxes across 512 rendered text rows', range_bounds),
         'range-text': ('8,192 whole-node Range bounds on a 4,096-character uppercase line', range_text),
         'range-prefix': ('8,192 Range bounds for the first 32 of 4,096 uppercase characters', partial(range_text, length=32)),
+        'registry-parse': ('parse 12,288 built-in elements after registering 1,024 custom elements outside timing', registry_parse),
         'child-reorder': ('1,024 moves from last to first with penultimate child reads, reverse scan after timing', child_reorder),
         'live-length': ('250,000 live children.length reads with 500 mutations', live_lengths),
         'strings': ('100,000 DOM string reads', string_reads),
@@ -4168,6 +4193,8 @@ if __name__ == '__main__':
                            help='read whole-node Range bounds on a long uppercase line')
     workloads.add_argument('--range-prefix', dest='workload', action='store_const', const='range-prefix',
                            help='read a short selection at the start of a long uppercase line')
+    workloads.add_argument('--registry-parse', dest='workload', action='store_const', const='registry-parse',
+                           help='parse ordinary HTML after populating the custom element registry')
     workloads.add_argument('--child-reorder', dest='workload', action='store_const', const='child-reorder',
                            help='read the penultimate child after moving the last child to the front')
     workloads.add_argument('--text-tail', dest='workload', action='store_const', const='text-tail',
