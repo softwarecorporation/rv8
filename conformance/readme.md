@@ -174,8 +174,9 @@ excludes substituted cross-origin tests and generated navigation scripts.
 of `webidl/ecmascript-binding`, excluding `.https.` files. `--encoding` runs
 top-level HTTP `encoding/*.any.js` window pages, including the declared subsets
 for invalid labels and single-byte fatal decoding. `--encoding-streams` runs
-114 checks on 11 window pages for chunk conversion, split characters, error
-identity, byte order marks and backpressure. It excludes workers and realm tests.
+130 checks on 13 window pages for chunk conversion, split characters, error
+identity, byte order marks, backpressure and cross-frame or detached realms.
+It excludes workers and the separate stringification crash test.
 `--structured-clone` runs ten
 window pages (484 checks) for `structuredClone`, `MessageChannel`, window
 messaging, transfer errors and shared memory. The two `.https.any.js` scripts
@@ -285,6 +286,11 @@ read returns `undefined` and each subsequent `length` read returns 500.
 Use `--live-length` to append and remove one child 250 times. After each
 mutation, 500 reads of the same `children` collection must return 501 or 500
 as appropriate. Page time includes all 500 mutations and 250,000 reads.
+Use `--encoder-stream` for 32 sequential 8 KiB ASCII writes after warming up
+on a separate two-write stream. Each write has one pending read. Page timing
+includes checking every byte and waiting for both ends to close. Host timing
+also includes polling. Neither timer measures peak memory.
+
 Use `--encoding` for 500 warmup and 50,000 measured `TextEncoder.encodeInto`
 calls instead of rows. Five offset views fit the entire string or truncate it
 at and inside UTF-8 scalar boundaries. Each call checks the UTF-16 units read

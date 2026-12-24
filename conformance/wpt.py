@@ -78,7 +78,9 @@ ENCODING_STREAM_MINIMUMS = {
     'encoding/streams/decode-utf8.any.html': 12,
     'encoding/streams/encode-bad-chunks.any.html': 6,
     'encoding/streams/encode-utf8.any.html': 19,
+    'encoding/streams/invalid-realm.window.html': 4,
     'encoding/streams/readable-writable-properties.any.html': 2,
+    'encoding/streams/realms.window.html': 12,
 }
 
 SMOKE_MINIMUMS = {
@@ -863,7 +865,7 @@ def main():
                 except ValueError as error:
                     parser.error(str(error))
                 continue
-        if Path(page).is_absolute() or not page.endswith('.html') or not local_file(page):
+        if Path(page).is_absolute() or not page.endswith(('.html', '.htm')) or not local_file(page):
             parser.error(f'expected a local WPT HTML file or .any.html/.window.html URL: {page}')
         pages.append(page)
     if args.selection is URL_MINIMUMS and sorted(pages) != sorted(URL_MINIMUMS):

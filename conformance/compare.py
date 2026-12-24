@@ -3,7 +3,7 @@
 Reference engines need Python Playwright. Use --baseline for RV8 alone. Each sample
 starts a fresh process, opens one 800x600 page, warms it up and measures one
 batch. Neither timer includes launch or top-level navigation. The page timer measures
-synchronous page work except for srcset decode and iframe navigation workloads.
+synchronous page work except for encoder streams, srcset decode and iframe navigation.
 Neither measures paint. The host timer includes automation and any polling.
 RSS is a snapshot, not peak or private memory. It counts shared pages more
 than once and compares a standalone RV8 renderer with a whole headless browser.
@@ -252,6 +252,66 @@ def encoding(evaluate, iterations=10000):
             or not page_ms >= 0 or (iterations == 10000 and page_ms == 0)):
         raise RuntimeError(f'invalid TextEncoder.encodeInto: {result}')
     return page_ms, elapsed
+
+
+def encoder_stream(evaluate, iterations=32):
+    script = '''(n => {
+        window.encoderStreamResult = 'pending';
+        const source = 'A'.repeat(8192);
+        const stream = new TextEncoderStream();
+        const writer = stream.writable.getWriter();
+        const reader = stream.readable.getReader();
+        let writes = 0, chunks = 0, bytes = 0;
+        const start = performance.now();
+        (async () => {
+            for (let k = 0; k < n; ++k) {
+                // One pending read/write pair bounds queues even on older renderers.
+                const pending = reader.read();
+                await writer.write(source);
+                ++writes;
+                const chunk = await pending;
+                if (chunk.done !== false || !(chunk.value instanceof Uint8Array) ||
+                    chunk.value.length !== source.length)
+                    throw new Error('incorrect encoder stream chunk at ' + k);
+                for (let i = 0; i < chunk.value.length; ++i) {
+                    if (chunk.value[i] !== 65)
+                        throw new Error('incorrect encoder stream byte at ' + k + ':' + i);
+                }
+                ++chunks;
+                bytes += chunk.value.length;
+            }
+            const closing = writer.close();
+            const end = await reader.read();
+            if (end.done !== true || end.value !== undefined)
+                throw new Error('encoder stream emitted data on close');
+            await closing;
+            await writer.closed;
+            await reader.closed;
+            const again = await reader.read();
+            if (again.done !== true || again.value !== undefined)
+                throw new Error('encoder stream did not stay closed');
+            const elapsed = performance.now() - start;
+            writer.releaseLock();
+            reader.releaseLock();
+            window.encoderStreamResult = JSON.stringify([elapsed, writes, chunks, bytes]);
+        })().catch(error => { window.encoderStreamResult = JSON.stringify(String(error)); });
+        return 'started';
+    })'''
+    start = time.perf_counter()
+    if evaluate(f'{script}({iterations})') != 'started':
+        raise RuntimeError('encoder stream batch did not start')
+    while time.perf_counter() - start < 15:
+        result = evaluate('window.encoderStreamResult')
+        if result != 'pending':
+            elapsed = (time.perf_counter() - start) * 1000
+            data = json.loads(result)
+            if (not isinstance(data, list) or len(data) != 4 or not data[0] >= 0
+                    or data[1:] != [iterations, iterations, iterations * 8192]):
+                raise RuntimeError(f'invalid TextEncoderStream batch: {result}')
+            evaluate('delete window.encoderStreamResult')
+            return data[0], elapsed
+        time.sleep(0.005)
+    raise TimeoutError(f'encoder stream did not finish {iterations} writes')
 
 
 def structured_clone(evaluate, iterations=5000):
@@ -1659,6 +1719,7 @@ def compare(runners, workload, rounds):
         'live-length': ('250,000 live children.length reads with 500 mutations', live_lengths),
         'strings': ('100,000 DOM string reads', string_reads),
         'encoding': ('50,000 TextEncoder.encodeInto calls (offset views, UTF-8 boundaries)', encoding),
+        'encoder-stream': ('32 sequential TextEncoderStream writes of 8 KiB ASCII (256 KiB), every byte and close checked', encoder_stream),
         'clone': ('5,000 structuredClone calls (cyclic graph, Date, Map, offset typed array)', structured_clone),
         'transfer': ('128 structuredClone transfers of one 1 MiB ArrayBuffer through successive graphs', structured_transfer),
         'response': ('2,000 empty Response constructions and status/body reads', empty_responses),
@@ -1695,6 +1756,7 @@ def compare(runners, workload, rounds):
         'detached': ('1,000 unrelated style changes and detached image size reads', detached_reads),
     }[workload]
     warmup = {'encoding': '500 encodeInto calls', 'clone': '100 structuredClone calls',
+              'encoder-stream': '2 writes on a separate stream, fully consumed and closed',
               'transfer': '8 transfers on a separate buffer, then release warmup graph',
               'response': '100 empty responses', 'urls': '100 URLs', 'images': '50 detached images',
               'window-names': '500 named reads, then remove warmup DOM and closure',
@@ -1725,7 +1787,9 @@ def compare(runners, workload, rounds):
         workload, '500 warmup rows')
     print(f'{label}, {warmup}')
     page_label, host_label = 'page', 'round trip'
-    if workload in ('srcset', 'srcset-short'):
+    if workload == 'encoder-stream':
+        page_label, host_label = 'page through consumption and close', 'host including polls'
+    elif workload in ('srcset', 'srcset-short'):
         page_label, host_label = 'page through decode', 'host including polls'
     elif workload == 'frames':
         page_label, host_label = 'page through last load', 'host including polls and removal'
@@ -1736,6 +1800,8 @@ def compare(runners, workload, rounds):
             with runners[name]() as (pid, evaluate):
                 if workload == 'encoding':
                     encoding(evaluate, 100)
+                elif workload == 'encoder-stream':
+                    encoder_stream(evaluate, 2)
                 elif workload == 'clone':
                     structured_clone(evaluate, 100)
                 elif workload == 'transfer':
@@ -1854,6 +1920,8 @@ if __name__ == '__main__':
                            help='measure repeated attribute and text reads on the warmup DOM')
     workloads.add_argument('--encoding', dest='workload', action='store_const', const='encoding',
                            help='measure validated TextEncoder.encodeInto with offset views and UTF-8 boundaries')
+    workloads.add_argument('--encoder-stream', dest='workload', action='store_const', const='encoder-stream',
+                           help='write and consume 32 sequential 8 KiB ASCII chunks through TextEncoderStream, validating every byte and close')
     workloads.add_argument('--clone', dest='workload', action='store_const', const='clone',
                            help='measure validated structuredClone with cycles, shared references and copied buffers')
     workloads.add_argument('--transfer', dest='workload', action='store_const', const='transfer',
