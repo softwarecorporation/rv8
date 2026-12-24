@@ -307,6 +307,72 @@ def manual_slots(evaluate, warmup=False):
     return page_ms, elapsed
 
 
+def shadow_insert(evaluate, warmup=False):
+    insertions = 8 if warmup else 256
+    start = time.perf_counter()
+    result = evaluate('''(insertions => {
+        const host = document.createElement('div');
+        document.querySelector('main').appendChild(host);
+        try {
+            const shadow = host.attachShadow({mode: 'open'});
+            const internal = Array.from({length: 512}, () =>
+                shadow.appendChild(document.createElement('div')));
+            const slots = Array.from({length: 16}, (_, i) => {
+                const slot = document.createElement('slot');
+                slot.name = 'slot-' + i;
+                return shadow.appendChild(slot);
+            });
+            const light = Array.from({length: 128}, (_, i) => {
+                const node = document.createElement('span');
+                node.slot = 'slot-' + (i % slots.length);
+                return host.appendChild(node);
+            });
+            function checkAssignments() {
+                let assigned = 0;
+                for (let i = 0; i < slots.length; ++i) {
+                    const actual = slots[i].assignedNodes();
+                    if (actual.length !== 8) throw Error('wrong assigned count at slot ' + i);
+                    for (let j = 0; j < actual.length; ++j) {
+                        const expected = light[i + j * slots.length];
+                        if (actual[j] !== expected || expected.assignedSlot !== slots[i])
+                            throw Error('wrong assignment identity or order at slot ' + i);
+                    }
+                    assigned += actual.length;
+                }
+                return assigned;
+            }
+            checkAssignments();
+            const nodes = Array.from({length: insertions}, () => document.createElement('span'));
+            const container = internal[0];
+            const start = performance.now();
+            for (const node of nodes) container.appendChild(node);
+            const elapsed = performance.now() - start;
+            const inserted = container.childNodes;
+            if (inserted.length !== insertions) throw Error('wrong inserted count');
+            for (let i = 0; i < nodes.length; ++i)
+                if (inserted[i] !== nodes[i] || nodes[i].parentNode !== container ||
+                    nodes[i].assignedSlot !== null)
+                    throw Error('wrong inserted identity, order or parent at ' + i);
+            for (let i = 0; i < internal.length; ++i)
+                if (shadow.childNodes[i] !== internal[i]) throw Error('changed internal identity or order');
+            for (let i = 0; i < slots.length; ++i)
+                if (shadow.childNodes[internal.length + i] !== slots[i]) throw Error('changed slot identity or order');
+            for (let i = 0; i < light.length; ++i)
+                if (host.childNodes[i] !== light[i]) throw Error('changed light child identity or order');
+            return JSON.stringify([elapsed, inserted.length, shadow.childNodes.length,
+                host.childNodes.length, checkAssignments()]);
+        } finally {
+            host.remove();
+        }
+    })(''' + str(insertions) + ')')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, *checks = json.loads(result)
+    # Some reference browsers round the whole insertion loop to one clock tick or less.
+    if checks != [insertions, 528, 128, 128] or not page_ms >= 0:
+        raise RuntimeError(f'invalid shadow insertion: {result}')
+    return page_ms, elapsed
+
+
 def registry_upgrades(evaluate):
     evaluate('''(() => {
         document.body.innerHTML = '<div></div>'.repeat(8192) + '<x-late-511></x-late-511>';
@@ -3895,6 +3961,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         'registry-names': ('32,768 getName hit/miss pairs; round trip includes 1,024 custom element definitions', registry_names),
         'registry-upgrades': ('register 1,024 definitions with one pending upgrade after 8,192 ordinary elements', registry_upgrades),
         'manual-slots': ('4,096 manual assign calls alternating four Element/Text nodes between two slots among 512 populated unrelated slots; counts, identities and final order checked after page timing', manual_slots),
+        'shadow-insert': ('256 precreated slot-free node insertions into an internal container of a connected named shadow tree with 512 internal nodes created before 16 slots and 128 light children; assignments, counts, identities and order checked outside page timing', shadow_insert),
         'child-reorder': ('1,024 moves from last to first with penultimate child reads, reverse scan after timing', child_reorder),
         'live-length': ('250,000 live children.length reads with 500 mutations', live_lengths),
         'strings': ('100,000 DOM string reads', string_reads),
@@ -3977,6 +4044,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
     warmup = {'encoding': '500 encodeInto calls', 'clone': '100 structuredClone calls',
               'evaluations': '20 sequential calls',
               'manual-slots': '32 assign calls on a separate fixture with 512 unrelated slots, fully checked and removed',
+              'shadow-insert': '8 insertions on a separate full-size fixture, fully checked and removed',
               'encoder-stream': '2 writes on a separate stream, fully consumed and closed',
               'stream-queue': '10 separate streams x 100 enqueues, fully consumed and closed',
               'stream-read': '10 separate streams x 100 reads, fully consumed and closed',
@@ -4052,6 +4120,8 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         page_label, host_label = 'page clock including automation', 'host round trips'
     elif workload == 'manual-slots':
         page_label, host_label = 'page synchronous assign calls', 'host including setup, checks and removal'
+    elif workload == 'shadow-insert':
+        page_label, host_label = 'page insertions only (zero = below clock resolution)', 'host including setup, checks and cleanup'
     elif workload == 'encoder-stream':
         page_label, host_label = 'page through consumption and close', 'host including polls'
     elif workload == 'stream-queue':
@@ -4123,6 +4193,8 @@ def compare(runners, workload, rounds, cached_import_batches=1):
                     evaluations(evaluate, 20)
                 elif workload == 'manual-slots':
                     manual_slots(evaluate, warmup=True)
+                elif workload == 'shadow-insert':
+                    shadow_insert(evaluate, warmup=True)
                 elif workload == 'encoding':
                     encoding(evaluate, 100)
                 elif workload == 'encoder-stream':
@@ -4317,6 +4389,8 @@ if __name__ == '__main__':
                            help='register custom elements after parsing a large document')
     workloads.add_argument('--manual-slots', dest='workload', action='store_const', const='manual-slots',
                            help='reassign four nodes between two manual slots among 512 unrelated slots')
+    workloads.add_argument('--shadow-insert', dest='workload', action='store_const', const='shadow-insert',
+                           help='time 256 slot-free shadow-tree insertions separately from cleanup, with 512 preexisting internal nodes, 16 named slots and 128 light children')
     workloads.add_argument('--child-reorder', dest='workload', action='store_const', const='child-reorder',
                            help='read the penultimate child after moving the last child to the front')
     workloads.add_argument('--text-tail', dest='workload', action='store_const', const='text-tail',

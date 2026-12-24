@@ -812,11 +812,24 @@ SMOKE_MINIMUMS = {
     'dom/nodes/MutationObserver-disconnect.html': 2,
     'dom/nodes/MutationObserver-takeRecords.html': 3,
     'dom/nodes/MutationObserver-callback-arguments.html': 1,
+    'shadow-dom/assign-slottables-after-removing-shadow-tree-from-document.html': 1,
+    'shadow-dom/event-inside-slotted-node.html': 20,
+    'shadow-dom/HTMLSlotElement-interface.html': 18,
     'shadow-dom/imperative-slot-api.html': 16,
     'shadow-dom/imperative-slot-api-slotchange.html': 13,
+    'shadow-dom/imperative-slot-fallback-clear.html': 2,
+    'shadow-dom/imperative-slot-initial-fallback.html': 2,
     'shadow-dom/manual-slot-transfer-order.html': 1,
+    'shadow-dom/named-slot-insertion.html': 1,
+    'shadow-dom/slot-reconciliation-at-node-removal.html': 1,
+    'shadow-dom/slotchange-customelements.html': 1,
     'shadow-dom/slotchange-event.html': 32,
+    'shadow-dom/slotchange.html': 17,
+    'shadow-dom/slots-fallback-in-document.html': 2,
+    'shadow-dom/slots-fallback.html': 13,
+    'shadow-dom/slots-outside-shadow-dom.html': 1,
     'shadow-dom/slots.html': 26,
+    'shadow-dom/Slottable-mixin.html': 4,
     'html/webappapis/microtask-queuing/queue-microtask.window.html': 2,
     'html/webappapis/microtask-queuing/queue-microtask.any.html': 5,
     'html/webappapis/microtask-queuing/queue-microtask-exceptions.any.html': 1,
@@ -1663,6 +1676,8 @@ def main():
                         help='run top-level static HTTP custom element testharness pages and window scripts')
     suites.add_argument('--registries', action='store_const', dest='static_directory', const='custom-elements/registries',
                         help='run static HTTP scoped custom element registry pages and window scripts')
+    suites.add_argument('--shadow-dom', action='store_const', dest='static_directory', const='shadow-dom',
+                        help='run top-level static HTTP shadow DOM testharness pages and window scripts')
     suites.add_argument('--events', action='store_const', dest='static_directory', const='dom/events',
                         help='run static HTTP DOM event testharness pages and window scripts')
     suites.add_argument('--handlers', action='store_const', dest='static_directory',
