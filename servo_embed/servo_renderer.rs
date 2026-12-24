@@ -1346,6 +1346,41 @@ mod tests {
             "down|click 120,80|key h|key i",
             "the page's log after two keys",
         )?;
+
+        for tag in ["input", "textarea"] {
+            renderer.evaluate_script_sync(&format!(
+                "window.control = document.createElement('{tag}');
+                 control.setAttribute('minlength', '3');
+                 document.body.appendChild(control);
+                 control.focus()"
+            ))?;
+            wait_for_page_value(
+                &mut renderer,
+                "document.activeElement === window.control",
+                "true",
+                &format!("focus on the {tag}"),
+            )?;
+            renderer.handle_key_press("a");
+            wait_for_page_value(
+                &mut renderer,
+                "[control.value, control.validity.tooShort].join('|')",
+                "a|true",
+                &format!("{tag} minlength after one typed letter"),
+            )?;
+            expect_page_value(
+                renderer.evaluate_script_sync(
+                    "control.setSelectionRange(0, 1);
+                     control.setCustomValidity('keep');
+                     var wasTooShort = control.validity.tooShort;
+                     control.value = control.value;
+                     [wasTooShort, control.value, control.validity.tooShort,
+                      control.selectionStart, control.selectionEnd,
+                      control.validity.customError, control.validationMessage].join('|')",
+                )?,
+                "true|a|false|0|1|true|keep",
+                &format!("{tag} validity and selection after assigning the same value"),
+            )?;
+        }
         Ok(())
     }
 

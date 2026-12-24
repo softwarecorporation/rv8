@@ -445,6 +445,12 @@ and reads each back. The harness verifies their sum and the final value.
 The 5,000 warmup values lie outside the measured range so a renderer that
 interns numbers cannot reuse the measured entries from warmup.
 
+`--pattern-values` changes one connected input 20,000 times under the same
+`[A-Z]{2}[0-9]{4}` constraint. Each write reads `patternMismatch` from the
+original validity object. The harness expects 14,000 mismatches across the
+prefixes, full matches, extra suffixes and deletions. It removes the warmup
+input after 100 writes.
+
 `--file-labels` toggles `.multiple` 10,000 times across 100 connected empty
 file inputs. All inputs start with `multiple` false. Each of 100 passes sets
 every input to the opposite flag, so every assignment changes its value.

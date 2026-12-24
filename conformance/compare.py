@@ -1204,6 +1204,43 @@ def fractional(evaluate, iterations=250000, *, offset=0):
     return page_ms, elapsed
 
 
+def pattern_values(evaluate, iterations=20000):
+    result = evaluate('''(() => {
+        const root = document.querySelector('main');
+        if (root.children.length !== 0) throw new Error('pattern values requires an empty main');
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.pattern = '[A-Z]{2}[0-9]{4}';
+        root.appendChild(input);
+        if (!input.isConnected) throw new Error('disconnected pattern input');
+        const validity = input.validity;
+        const values = ['A', 'AB', 'AB1', 'AB12', 'AB123', 'AB1234',
+                        'AB1234X', 'AB1234', 'AB123', ''];
+        window.comparePatternValues = n => {
+            let mismatches = 0;
+            const start = performance.now();
+            for (let i = 0; i < n; ++i) {
+                input.value = values[i % values.length];
+                mismatches += validity.patternMismatch;
+            }
+            const elapsed = performance.now() - start;
+            return JSON.stringify([elapsed, mismatches]);
+        };
+        return 'ready';
+    })()''')
+    if result != 'ready':
+        raise RuntimeError(f'pattern values setup failed: {result}')
+    start = time.perf_counter()
+    result = evaluate(f'window.comparePatternValues({iterations})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, mismatches = json.loads(result)
+    # Only the two complete matches and the empty value pass each cycle.
+    expected = sum(i % 10 not in (5, 7, 9) for i in range(iterations))
+    if mismatches != expected or not page_ms >= 0:
+        raise RuntimeError(f'invalid pattern values batch: {result}, expected {expected} mismatches')
+    return page_ms, elapsed
+
+
 def file_labels(evaluate, iterations=100, count=100):
     # Connect empty file controls outside both timers; never assign files or value.
     result = evaluate('''(count => {
@@ -1567,6 +1604,7 @@ def compare(runners, workload, rounds):
         'form-values': ('200,000 value assignments on 200 connected text/password inputs (90% same, 10% changed), checks after page timing', form_values),
         'textarea-values': ('200 equal 64 KiB LF multiline value writes on one detached textarea', textarea_values),
         'fractional': ('250,000 distinct fractional DOMRect.x writes and reads', fractional),
+        'pattern-values': ('20,000 changing value assignments and patternMismatch reads on one connected text input', pattern_values),
         'file-labels': ('10,000 changing multiple assignments on 100 connected empty file inputs, per-toggle readback and final identity checks', file_labels),
         'drag-files': ('256 DataTransfer.files metadata reads for a 128 KiB file', drag_files),
         'handlers': ('5,000 detached buttons with onclick attributes, 1,000 direct handler calls', handlers),
@@ -1596,6 +1634,7 @@ def compare(runners, workload, rounds):
               'form-values': '400 value writes, then clear warmup controls and closure',
               'textarea-values': '10 equal writes, then release warmup textarea and closure',
               'fractional': '5,000 disjoint warmup values, then release warmup rectangle and closure',
+              'pattern-values': '100 writes, then remove warmup input and closure',
               'file-labels': '400 toggles, then clear warmup controls and closure',
               'drag-files': '8 reads on a separate drag data store',
               'handlers': '50 detached buttons and 10 direct handler calls',
@@ -1661,6 +1700,9 @@ def compare(runners, workload, rounds):
                 elif workload == 'fractional':
                     fractional(evaluate, 5000, offset=250000)
                     evaluate('delete window.compareFractional')
+                elif workload == 'pattern-values':
+                    pattern_values(evaluate, 100)
+                    evaluate("document.querySelector('main').textContent = ''; delete window.comparePatternValues")
                 elif workload == 'file-labels':
                     file_labels(evaluate, 4)
                     evaluate("document.querySelector('main').textContent = ''; delete window.compareFileLabels")
@@ -1769,6 +1811,8 @@ if __name__ == '__main__':
                            help='repeat 200 equal 64 KiB multiline textarea writes, checking selection, normalization and dirty state')
     workloads.add_argument('--fractional', dest='workload', action='store_const', const='fractional',
                            help='write and read 250,000 distinct DOMRect.x values ending in .25, checking the sum and final value')
+    workloads.add_argument('--pattern-values', dest='workload', action='store_const', const='pattern-values',
+                           help='change a connected text input value 20,000 times and read patternMismatch on its retained validity state')
     workloads.add_argument('--file-labels', dest='workload', action='store_const', const='file-labels',
                            help='toggle multiple 10,000 times on 100 connected empty file inputs and check flags and FileList identity')
     workloads.add_argument('--drag-files', dest='workload', action='store_const', const='drag-files',
