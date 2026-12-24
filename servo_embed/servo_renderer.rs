@@ -3524,6 +3524,44 @@ mod tests {
 
     #[cfg(feature = "experimental-indexeddb")]
     #[test]
+    fn indexeddb_registers_writers_before_their_first_request() -> Result<(), String> {
+        let (address, _server) = start_session_server();
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate(&format!("http://{address}/first"))?;
+        renderer.evaluate_script_sync(
+            r#"(() => {
+                const a = indexedDB.open('order', 1);
+                a.onupgradeneeded = () => a.result.createObjectStore('s', {autoIncrement:true});
+                a.onsuccess = () => {
+                    const b = indexedDB.open('order');
+                    b.onsuccess = () => {
+                        const first = a.result.transaction('s', 'readwrite');
+                        a.result.transaction('s', 'readwrite');
+                        const second = b.result.transaction('s', 'readwrite');
+                        a.result.close();
+                        second.objectStore('s').add('second');
+                        first.objectStore('s').add('first');
+                        b.result.close();
+                        const upgrade = indexedDB.open('order', 2);
+                        upgrade.onupgradeneeded = () => {
+                            const read = upgrade.transaction.objectStore('s').getAll();
+                            read.onsuccess = () => { window.rows = read.result.join('|'); };
+                        };
+                        upgrade.onsuccess = () => upgrade.result.close();
+                    };
+                };
+            })()"#,
+        )?;
+        wait_for_page_value(
+            &mut renderer,
+            "window.rows",
+            "first|second",
+            "transaction creation order across closing connections and an empty writer",
+        )
+    }
+
+    #[cfg(feature = "experimental-indexeddb")]
+    #[test]
     fn indexeddb_worker_shutdown_rolls_back_and_releases_the_writer() -> Result<(), String> {
         let (address, _server) = start_session_server();
         let mut renderer = ServoRenderer::new(800, 600)?;
