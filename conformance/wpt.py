@@ -94,6 +94,26 @@ WORKER_MINIMUMS = {
     'workers/interfaces/WorkerGlobalScope/close/sending-messages.html': 1,
     'workers/nested_worker_terminate_from_document.html': 1,
 }
+DYNAMIC_IMPORT = 'html/semantics/scripting-1/the-script-element/module/dynamic-import/'
+IMPORT_MINIMUMS = {
+    DYNAMIC_IMPORT + 'dynamic-imports.html': 1,
+    DYNAMIC_IMPORT + 'dynamic-imports-script-error.html': 11,
+    DYNAMIC_IMPORT + 'blob-url.any.html': 6,
+    DYNAMIC_IMPORT + 'blob-url-workers.window.html': 3,
+    DYNAMIC_IMPORT + 'inline-event-handler.html': 1,
+    DYNAMIC_IMPORT + 'microtasks/basic.any.html': 3,
+    DYNAMIC_IMPORT + 'string-compilation-classic.html': 5,
+    DYNAMIC_IMPORT + 'string-compilation-module.html': 5,
+    DYNAMIC_IMPORT + 'string-compilation-base-url-inline-classic.html': 5,
+    DYNAMIC_IMPORT + 'string-compilation-base-url-inline-module.html': 5,
+    DYNAMIC_IMPORT + 'string-compilation-base-url-external-classic.html': 5,
+    DYNAMIC_IMPORT + 'string-compilation-base-url-external-module.html': 5,
+    DYNAMIC_IMPORT + 'string-compilation-other-document.html': 5,
+    'workers/Worker-terminate-forever-during-evaluation.html': 7,
+    'workers/modules/dedicated-worker-import-failure.html': 6,
+    'workers/modules/dedicated-worker-parse-error-failure.html': 2,
+    'workers/modules/dedicated-worker-options-type.html': 5,
+}
 # All pinned Headers window pages; the original inspect-headers.py handles echoes.
 # headers-no-cors registers 19 more tests after loading its static JSON fixture.
 HEADER_MINIMUMS = {
@@ -565,6 +585,7 @@ PAGE_MINIMUMS = {
     **HEADER_MINIMUMS,
     **BLOB_URL_MINIMUMS,
     **WORKER_MINIMUMS,
+    **IMPORT_MINIMUMS,
     'encoding/idlharness.any.html': 57,
 }
 
@@ -768,7 +789,7 @@ class Handler(BaseHTTPRequestHandler):
         name = unquote(url.path).lstrip('/')
         body = self.server.generated.get(name)
         content_type = mimetypes.guess_type(name)[0] or 'application/octet-stream'
-        # Reproduce the two DOM node fixtures without executing server-side Python.
+        # Reproduce the encoding and redirect fixtures without executing server-side Python.
         if name == 'dom/nodes/encoding.py':
             params = parse_qs(url.query, keep_blank_values=True, encoding='latin-1')
             if set(params) != {'label'}:
@@ -777,7 +798,7 @@ class Handler(BaseHTTPRequestHandler):
             label = escape(params['label'][0])
             body = f'<!doctype html><meta charset="{label}">'.encode()
             content_type = 'text/html'
-        elif name == 'common/redirect.py':
+        elif name in ('common/redirect.py', 'workers/modules/resources/redirect.py'):
             params = parse_qs(url.query, keep_blank_values=True)
             target = params.get('location', [''])[0]
             if (set(params) != {'location'} or not re.fullmatch(r'/[\w.-]+(?:/[\w.-]+)*', target, re.ASCII)
@@ -993,6 +1014,8 @@ def main():
                         help='run Blob URL formatting, Fetch ranges, and Fetch and XHR lifetime tests')
     suites.add_argument('--workers', action='store_const', dest='selection', const=WORKER_MINIMUMS,
                         help='run dedicated worker Blob URL, messaging, structured clone and close tests')
+    suites.add_argument('--imports', action='store_const', dest='selection', const=IMPORT_MINIMUMS,
+                        help='run dynamic module resolution, timing, failure and worker tests')
     suites.add_argument('--search-params', action='store_const', dest='selection', const=SEARCH_PARAMS_MINIMUMS,
                         help='run URLSearchParams window tests and URL integration')
     suites.add_argument('--urls', action='store_const', dest='selection', const=URL_MINIMUMS,

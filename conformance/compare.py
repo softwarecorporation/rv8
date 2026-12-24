@@ -3,7 +3,7 @@
 Reference engines need Python Playwright. Use --baseline for RV8 alone. Each sample
 starts a fresh process, opens one 800x600 page, warms it up and measures one
 batch. Neither timer includes launch or top-level navigation. The page timer measures
-synchronous page work except for stream consumption, Blob reads, srcset decode and iframe navigation.
+synchronous page work except for stream consumption, Blob reads, imports, srcset decode and iframe navigation.
 Neither measures paint. The host timer includes automation and any polling.
 RSS is a snapshot, not peak or private memory. It counts shared pages more
 than once and compares a standalone RV8 renderer with a whole headless browser.
@@ -817,6 +817,55 @@ def blob_text(evaluate, reads=100):
             return data[0], elapsed
         time.sleep(0.005)
     raise TimeoutError(f'Blob text did not finish {reads} checked reads')
+
+
+def cached_imports(evaluate, count=1000):
+    script = '''(n => {
+        window.importResult = 'pending';
+        const element = document.createElement('script');
+        element.textContent = ` (async n => {
+            const urls = [];
+            const moduleURL = source => {
+                const url = URL.createObjectURL(new Blob([source], {type:'text/javascript'}));
+                urls.push(url);
+                return url;
+            };
+            try {
+                window.moduleRuns = 0;
+                let url = moduleURL('++window.moduleRuns; export let value = 0; export function inc(){ ++value; }');
+                for (let i = 0; i < 8; ++i)
+                    url = moduleURL('export * from ' + JSON.stringify(url) + '; ++window.moduleRuns;');
+                const first = await import(url);
+                const start = performance.now();
+                for (let i = 0; i < n; ++i) {
+                    const next = await import(url);
+                    if (next !== first || next.value !== i) throw Error('stale namespace at ' + i);
+                    next.inc();
+                }
+                window.importResult = JSON.stringify([performance.now() - start, first.value, window.moduleRuns]);
+            } finally {
+                for (const url of urls) URL.revokeObjectURL(url);
+                delete window.moduleRuns;
+            }
+        })(${n}).catch(error => { window.importResult = JSON.stringify(String(error)); });`;
+        document.head.appendChild(element);
+        element.remove();
+        return 'started';
+    })'''
+    start = time.perf_counter()
+    if evaluate(f'{script}({count})') != 'started':
+        raise RuntimeError('module batch did not start')
+    while time.perf_counter() - start < 30:
+        result = evaluate('window.importResult')
+        if result != 'pending':
+            elapsed = (time.perf_counter() - start) * 1000
+            data = json.loads(result)
+            if not isinstance(data, list) or data[1:] != [count, 9] or not data[0] >= 0:
+                raise RuntimeError(f'invalid module reuse: {result}')
+            evaluate('delete window.importResult')
+            return data[0], elapsed
+        time.sleep(0.005)
+    raise TimeoutError('cached imports did not finish')
 
 
 def blob_range(evaluate, reads=64):
@@ -2360,6 +2409,7 @@ def compare(runners, workload, rounds):
         'blob-slices': ('128 sequential arrayBuffer reads of distinct 4 KiB slices from one pre-created 8 MiB Blob, alternating direct and nested offsets; every byte and source/result mutation isolation checked outside page timing', blob_slices),
         'blob-stream': ('drain one pre-created 8 MiB Blob through stream().getReader() until done, retaining arbitrary chunks; every byte, repeated EOF and source/result mutation isolation checked outside page timing', blob_stream),
         'blob-text': ('100 sequential awaited text() reads from one pre-created 64 KiB Blob with UTF-8 BOM, non-ASCII scalars and malformed bytes; full output checked on every read', blob_text),
+        'cached-imports': ('1000 awaited imports of a loaded nine-module graph; check namespace identity, live exports and single evaluation', cached_imports),
         'blob-range': ('64 sequential awaited fetch Range and arrayBuffer reads of distinct 4 KiB ranges from one pre-created 8 MiB Blob URL; status, lengths, Content-Range and every byte checked outside page timing; URL revoked in finally', blob_range),
         'clone': ('5,000 structuredClone calls (cyclic graph, Date, Map, offset typed array)', structured_clone),
         'transfer': ('128 structuredClone transfers of one 1 MiB ArrayBuffer through successive graphs', structured_transfer),
@@ -2408,6 +2458,7 @@ def compare(runners, workload, rounds):
               'blob-slices': '8 reads from a separate 8 MiB Blob, fully checked and released',
               'blob-stream': 'one separate 64 KiB Blob stream, fully drained, checked and released',
               'blob-text': '8 reads from a separate 64 KiB Blob, fully checked and released',
+              'cached-imports': '20 imports of a separate nine-module graph',
               'blob-range': '4 reads from a separate 8 MiB Blob URL, fully checked and revoked',
               'transfer': '8 transfers on a separate buffer, then release warmup graph',
               'response': '100 empty responses', 'urls': '100 URLs', 'images': '50 detached images',
@@ -2460,6 +2511,8 @@ def compare(runners, workload, rounds):
         page_label, host_label = 'page awaited stream drain through EOF', 'host including setup, verification, isolation reread and polls'
     elif workload == 'blob-text':
         page_label, host_label = 'page awaited text reads and checks', 'host including setup, checks and polls'
+    elif workload == 'cached-imports':
+        page_label, host_label = 'page cached imports and checks', 'host including graph creation and polls'
     elif workload == 'blob-range':
         page_label, host_label = 'page awaited Range fetch and arrayBuffer reads', 'host including setup, verification, revocation and polls'
     elif workload == 'response-read':
@@ -2493,6 +2546,8 @@ def compare(runners, workload, rounds):
                     blob_stream(evaluate, 64 * 1024)
                 elif workload == 'blob-text':
                     blob_text(evaluate, 8)
+                elif workload == 'cached-imports':
+                    cached_imports(evaluate, 20)
                 elif workload == 'blob-range':
                     blob_range(evaluate, 4)
                 elif workload == 'clone':
@@ -2635,6 +2690,8 @@ if __name__ == '__main__':
                            help='drain one pre-created 8 MiB Blob through stream().getReader() to EOF with arbitrary chunking; check every byte, repeated EOF and mutation isolation outside page timing')
     workloads.add_argument('--blob-text', dest='workload', action='store_const', const='blob-text',
                            help='await 100 text() reads from one 64 KiB Blob with UTF-8 BOM, non-ASCII and malformed bytes, checking the full output each time')
+    workloads.add_argument('--cached-imports', dest='workload', action='store_const', const='cached-imports',
+                           help='reimport a loaded module graph and verify live bindings and namespace identity')
     workloads.add_argument('--blob-range', dest='workload', action='store_const', const='blob-range',
                            help='await 64 fetch Range and arrayBuffer reads of distinct 4 KiB ranges from one pre-created 8 MiB Blob URL; check status, lengths, Content-Range and bytes outside page timing, then revoke in finally')
     workloads.add_argument('--clone', dest='workload', action='store_const', const='clone',
