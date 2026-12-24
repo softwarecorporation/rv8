@@ -1021,6 +1021,7 @@ RANGE_MINIMUMS = {
 
 PAGE_MINIMUMS = {
     'dom/nodes/Document-createEvent.https.html': 279,
+    'css/cssom/getComputedStyle-pseudo.html': 28,
     **RANGE_MINIMUMS,
     **WINDOW_NAME_MINIMUMS,
     **SMOKE_MINIMUMS,

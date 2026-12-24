@@ -4361,6 +4361,31 @@ mod tests {
     }
 
     #[test]
+    fn computed_pseudo_styles_follow_the_cascade_without_generated_boxes() -> Result<(), String> {
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate("data:text/html,<body><div></div></body>")?;
+        let result = renderer.evaluate_script_sync(r#"(() => {
+            const div = document.querySelector('div');
+            div.style.cssText = 'display:flex;position:relative;color:red';
+            const before = getComputedStyle(div, String.raw`::\000042efore`);
+            if (before.display !== 'block' || before.position !== 'static' ||
+                before.width !== 'auto' || before.color !== 'rgb(255, 0, 0)') return 'initial';
+            const style = document.head.appendChild(document.createElement('style'));
+            style.textContent = 'div::before { color: green; content: none }';
+            if (before.color !== 'rgb(0, 128, 0)') return 'suppressed';
+            style.textContent = 'div::before { content: "x"; color: blue }';
+            if (before.color !== 'rgb(0, 0, 255)') return 'generated';
+            style.remove();
+            if (before.color !== 'rgb(255, 0, 0)') return 'removed';
+            for (const invalid of [': :before', ':: before', '::before ', ':marker', '::before(x)'])
+                if (getComputedStyle(div, invalid).length !== 0) return invalid;
+            return 'ok';
+        })()"#)?;
+        assert_eq!(result, "ok");
+        Ok(())
+    }
+
+    #[test]
     fn retained_computed_styles_follow_slot_assignment_and_reattachment() -> Result<(), String> {
         let mut renderer = ServoRenderer::new(800, 600)?;
         renderer.navigate("data:text/html,<body><div><b></b></div></body>")?;
