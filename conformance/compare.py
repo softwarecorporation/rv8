@@ -2426,6 +2426,39 @@ def css_style_churn(evaluate, warmup=False):
     return page_ms, elapsed
 
 
+def computed_names(evaluate, warmup=False):
+    if warmup:
+        evaluate('''(() => {
+            const el = document.querySelector('main');
+            const standard = Array.from(getComputedStyle(el));
+            if (!standard.includes('color') || !standard.includes('display')) throw Error('missing style');
+            const custom = Array.from({length: 512}, (_, i) => '--c' + i);
+            el.style.cssText = custom.map(name => name + ':1').join(';');
+            const expected = new Set([...standard, ...custom]);
+            let rows;
+            window.readNames = count => {
+                rows = new Array(count);
+                const start = performance.now();
+                for (let i = 0; i < count; ++i) rows[i] = Array.from(getComputedStyle(el));
+                return String(performance.now() - start);
+            };
+            window.checkNames = () => {
+                for (const row of rows) {
+                    if (row.length !== expected.size || new Set(row).size !== expected.size ||
+                        !row.every(name => expected.has(name))) throw Error('incorrect computed names');
+                }
+                return String(rows.length);
+            };
+        })()''')
+    count = 2 if warmup else 50
+    start = time.perf_counter()
+    page_ms = float(evaluate(f'window.readNames({count})'))
+    elapsed = (time.perf_counter() - start) * 1000
+    if evaluate('window.checkNames()') != str(count) or not (page_ms > 0 or warmup and page_ms == 0):
+        raise RuntimeError('invalid computed style enumeration')
+    return page_ms, elapsed
+
+
 def css_rule_scan(evaluate, warmup=False):
     if warmup:
         evaluate('''(() => {
@@ -3301,6 +3334,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         'text-writes': ('15,000 data writes on distinct preallocated detached text nodes without ranges', text_writes),
         'css-adoption': ('200 adoptedStyleSheets push/pop pairs over 64 retained sheets, identities and cascade checked after page timing', css_adoption),
         'css-rule-scan': ('50 passes over 256 retained CSS rules, checking each selector and color', css_rule_scan),
+        'computed-names': ('50 computed style enumerations with 512 custom properties, all names checked after timing', computed_names),
         'css-style-churn': ('1,600 unique 65-rule style blocks, checking computed margins after each insertion and removal', css_style_churn),
         'collections': ('20,000 distinct NodeLists with alternating selectors and indexed reads', collections),
         'events': ('20,000 Event constructions, own isTrusted descriptors and value checks', events),
@@ -3366,6 +3400,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
               'text-writes': '100 text writes, then release warmup detached nodes and closure',
               'css-adoption': '10 warmup pairs on the same sheets',
               'css-rule-scan': '2 passes over the same rules',
+              'computed-names': '2 enumerations on the same element',
               'css-style-churn': '20 distinct warmup blocks',
               'string-churn': '128 disjoint attribute values',
               'events': '50 Events',
@@ -3542,7 +3577,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
                 elif workload == 'text-writes':
                     text_writes(evaluate, 100)
                     evaluate('delete window.compareTextWrites')
-                elif workload in ('css-adoption', 'css-rule-scan', 'css-style-churn', 'string-churn'):
+                elif workload in ('css-adoption', 'css-rule-scan', 'css-style-churn', 'computed-names', 'string-churn'):
                     measure(evaluate, warmup=True)
                 elif workload == 'listeners':
                     listeners(evaluate, 100)
@@ -3721,6 +3756,8 @@ if __name__ == '__main__':
                            help='push and pop a constructed stylesheet 200 times over 64 retained sheets, then verify identities and cascade')
     workloads.add_argument('--css-rule-scan', dest='workload', action='store_const', const='css-rule-scan',
                            help='scan 256 retained selectors and declarations 50 times and check selector mutation')
+    workloads.add_argument('--computed-names', dest='workload', action='store_const', const='computed-names',
+                           help='enumerate computed style 50 times with 512 custom properties and verify every name')
     workloads.add_argument('--css-style-churn', dest='workload', action='store_const', const='css-style-churn',
                            help='insert and remove 1,600 unique stylesheets and check the cascade after every change')
     workloads.add_argument('--selectors', dest='workload', action='store_const', const='selectors',

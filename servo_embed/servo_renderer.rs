@@ -4207,7 +4207,11 @@ mod tests {
             const initial = names(style);
             if (initial.length !== 16 || new Set(initial).size !== 16 ||
                 initial.includes('--k1') || !initial.includes('--empty')) return 'override';
-            if (!names(getComputedStyle(el, '::before')).includes('--pseudo')) return 'pseudo';
+            const pseudo = getComputedStyle(el, '::before');
+            if (!names(pseudo).includes('--pseudo')) return 'pseudo';
+            document.querySelector('style').sheet.cssRules[0].style.removeProperty('--pseudo');
+            void el.offsetWidth;
+            if (names(pseudo).includes('--pseudo')) return 'stale pseudo';
             el.style.removeProperty('--k1');
             if (!names(style).includes('--k1')) return 'removed';
             parent.style.display = 'none';
@@ -4217,6 +4221,28 @@ mod tests {
             return 'ok';
         })()"#)?;
         assert_eq!(result, "ok");
+        Ok(())
+    }
+
+    #[test]
+    fn retained_property_names_follow_adoption_after_layout() -> Result<(), String> {
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate("data:text/html,<body style='--outer:1'><b></b><iframe></iframe>")?;
+        let result = renderer.evaluate_script_sync(r#"(() => {
+            const el = document.querySelector('b');
+            const inner = document.querySelector('iframe').contentDocument.body;
+            inner.style.setProperty('--inner', '1');
+            const style = getComputedStyle(el);
+            const names = () => Array.from(style).filter(n => n.startsWith('--')).join();
+            if (names() !== '--outer') return 'initial';
+            inner.appendChild(el);
+            void inner.offsetWidth;
+            if (names() !== '--inner') return 'adopted';
+            document.body.appendChild(el);
+            void el.offsetWidth;
+            return names();
+        })()"#)?;
+        assert_eq!(result, "--outer");
         Ok(())
     }
 
