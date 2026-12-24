@@ -4079,6 +4079,33 @@ mod tests {
     }
 
     #[test]
+    fn detached_groups_keep_descendant_rule_links_without_a_sheet() -> Result<(), String> {
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate("data:text/html,<body></body>")?;
+        let result = renderer.evaluate_script_sync(r#"(() => {
+            const sheet = new CSSStyleSheet();
+            sheet.replaceSync('@media all { a {} b {} } @keyframes x { from { opacity: 0 } to { opacity: 1 } }');
+            const [group, frames] = sheet.cssRules;
+            const a = group.cssRules[0], from = frames.cssRules[0];
+            if (a.parentRule !== group || from.parentRule !== frames ||
+                from.parentStyleSheet !== sheet) return 'attached';
+            sheet.deleteRule(0);
+            if (a.parentRule !== group || a.parentStyleSheet !== null ||
+                group.cssRules[1].parentStyleSheet !== null) return 'detached group';
+            group.deleteRule(0);
+            frames.deleteRule('from');
+            if (a.parentRule !== null || from.parentRule !== null ||
+                from.parentStyleSheet !== null) return 'removed children';
+            sheet.replaceSync('p {}');
+            const to = frames.cssRules[0];
+            if (to.parentRule !== frames || to.parentStyleSheet !== null) return 'late reflection';
+            return 'ok';
+        })()"#)?;
+        assert_eq!(result, "ok");
+        Ok(())
+    }
+
+    #[test]
     fn retained_stylesheet_lists_follow_replacements_and_tail_edits() -> Result<(), String> {
         let mut renderer = ServoRenderer::new(800, 600)?;
         renderer.navigate("data:text/html,<body><b></b><div></div></body>")?;
