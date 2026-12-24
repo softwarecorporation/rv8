@@ -2369,6 +2369,45 @@ def css_adoption(evaluate, warmup=False):
     return page_ms, elapsed
 
 
+def css_rule_scan(evaluate, warmup=False):
+    if warmup:
+        evaluate('''(() => {
+            const sheet = new CSSStyleSheet();
+            const selectors = Array.from({length: 256}, (_, i) =>
+                `.panel${i} > a.item[data-key="value${i}"]:not(.disabled), .panel${i} > button.item:not(.hidden)`);
+            sheet.replaceSync(selectors.map(s => s + ' { color: red; }').join(' '));
+            const rules = sheet.cssRules;
+            window.compareCssRules = rounds => {
+                let count = 0;
+                const start = performance.now();
+                for (let pass = 0; pass < rounds; ++pass) {
+                    let i = 0;
+                    for (const rule of rules) {
+                        if (rule.selectorText !== selectors[i++] || rule.style.color !== 'red')
+                            throw Error('wrong CSS rule at ' + i);
+                        ++count;
+                    }
+                }
+                const elapsed = performance.now() - start;
+                const last = rules[255];
+                last.selectorText = '.changed';
+                last.selectorText = '[';
+                if (last.selectorText !== '.changed') throw Error('stale selector');
+                last.selectorText = selectors[255];
+                if (last.selectorText !== selectors[255]) throw Error('unrestored selector');
+                return JSON.stringify([elapsed, count]);
+            };
+        })()''')
+    rounds = 2 if warmup else 50
+    start = time.perf_counter()
+    result = evaluate(f'window.compareCssRules({rounds})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, count = json.loads(result)
+    if count != rounds * 256 or not page_ms >= 0:
+        raise RuntimeError(f'invalid CSS rule scan: {result}')
+    return page_ms, elapsed
+
+
 def collections(evaluate, iterations=20000):
     script = '''(n => {
         const root = document.querySelector('main');
@@ -3203,6 +3242,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         'observer': ('10,000 unrelated text data changes at depth 100 with a live detached MutationObserver', observer),
         'text-writes': ('15,000 data writes on distinct preallocated detached text nodes without ranges', text_writes),
         'css-adoption': ('200 adoptedStyleSheets push/pop pairs over 64 retained sheets, identities and cascade checked after page timing', css_adoption),
+        'css-rule-scan': ('50 passes over 256 retained CSS rules, checking each selector and color', css_rule_scan),
         'collections': ('20,000 distinct NodeLists with alternating selectors and indexed reads', collections),
         'events': ('20,000 Event constructions, own isTrusted descriptors and value checks', events),
         'listeners': ('20,000 dispatches of one Event on one EventTarget, 40,000 listener calls', listeners),
@@ -3266,6 +3306,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
               'observer': '100 changes, then disconnect and release warmup observer and trees',
               'text-writes': '100 text writes, then release warmup detached nodes and closure',
               'css-adoption': '10 warmup pairs on the same sheets',
+              'css-rule-scan': '2 passes over the same rules',
               'events': '50 Events',
               'listeners': '100 dispatches, then release warmup target, event and listeners',
               'input-events': '500 dispatches, then remove warmup form and release event and listeners',
@@ -3346,6 +3387,8 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         page_label, host_label = 'page arrayBuffer consumption', 'host including setup, verification and polls'
     elif workload == 'css-adoption':
         page_label, host_label = 'page push/pop and return checks', 'host including identity and cascade checks'
+    elif workload == 'css-rule-scan':
+        page_label, host_label = 'page scans and checks', 'host including selector mutation checks'
     elif workload in ('srcset', 'srcset-short'):
         page_label, host_label = 'page through decode', 'host including polls'
     elif workload == 'frames':
@@ -3436,7 +3479,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
                 elif workload == 'text-writes':
                     text_writes(evaluate, 100)
                     evaluate('delete window.compareTextWrites')
-                elif workload == 'css-adoption':
+                elif workload in ('css-adoption', 'css-rule-scan'):
                     measure(evaluate, warmup=True)
                 elif workload == 'listeners':
                     listeners(evaluate, 100)
@@ -3611,6 +3654,8 @@ if __name__ == '__main__':
                            help='set data on 15,000 distinct preallocated detached text nodes without ranges, then validate values and a positive live Range')
     workloads.add_argument('--css-adoption', dest='workload', action='store_const', const='css-adoption',
                            help='push and pop a constructed stylesheet 200 times over 64 retained sheets, then verify identities and cascade')
+    workloads.add_argument('--css-rule-scan', dest='workload', action='store_const', const='css-rule-scan',
+                           help='scan 256 retained selectors and declarations 50 times and check selector mutation')
     workloads.add_argument('--selectors', dest='workload', action='store_const', const='selectors',
                            help='repeat four complex selectors on a tiny detached DOM and validate querySelector/matches/closest after mutations')
     workloads.add_argument('--events', dest='workload', action='store_const', const='events',
