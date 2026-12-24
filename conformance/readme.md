@@ -71,6 +71,7 @@ python3 conformance/wpt.py --webidl --reference chromium
 python3 conformance/wpt.py --timeout 30 dom/nodes/Document-getElementById.html
 python3 conformance/wpt.py webidl/ecmascript-binding/class-string-interface.any.html
 python3 conformance/wpt.py --encoding
+python3 conformance/wpt.py --encoding-streams
 python3 conformance/wpt.py --structured-clone
 python3 conformance/wpt.py --offscreen --timeout 30
 python3 conformance/wpt.py --messaging
@@ -172,7 +173,10 @@ excludes substituted cross-origin tests and generated navigation scripts.
 `--webidl` selects such HTML files and window `.any.js` tests at the top level
 of `webidl/ecmascript-binding`, excluding `.https.` files. `--encoding` runs
 top-level HTTP `encoding/*.any.js` window pages, including the declared subsets
-for invalid labels and single-byte fatal decoding. `--structured-clone` runs ten
+for invalid labels and single-byte fatal decoding. `--encoding-streams` runs
+114 checks on 11 window pages for chunk conversion, split characters, error
+identity, byte order marks and backpressure. It excludes workers and realm tests.
+`--structured-clone` runs ten
 window pages (484 checks) for `structuredClone`, `MessageChannel`, window
 messaging, transfer errors and shared memory. The two `.https.any.js` scripts
 run on loopback HTTP without COOP or COEP. They check a non-isolated Window

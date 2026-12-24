@@ -67,6 +67,20 @@ RESPONSE_MINIMUMS = {
 }
 # A module that never loads can silently skip registering its tests.
 SEARCH_PARAMS_CONSTRUCTOR = 'url/urlsearchparams-constructor.any.html'
+ENCODING_STREAM_MINIMUMS = {
+    'encoding/streams/backpressure.any.html': 4,
+    'encoding/streams/decode-attributes.any.html': 28,
+    'encoding/streams/decode-bad-chunks.any.html': 5,
+    'encoding/streams/decode-ignore-bom.any.html': 12,
+    'encoding/streams/decode-incomplete-input.any.html': 2,
+    'encoding/streams/decode-non-utf8.any.html': 13,
+    'encoding/streams/decode-split-character.any.html': 11,
+    'encoding/streams/decode-utf8.any.html': 12,
+    'encoding/streams/encode-bad-chunks.any.html': 6,
+    'encoding/streams/encode-utf8.any.html': 19,
+    'encoding/streams/readable-writable-properties.any.html': 2,
+}
+
 SMOKE_MINIMUMS = {
     'FileAPI/blob/Blob-slice.any.html': 150,
     'html/canvas/element/path-objects/2d.path.lineTo.nonfinite.details.html': 1,
@@ -395,6 +409,7 @@ PAGE_MINIMUMS = {
     'dom/nodes/Document-createEvent.https.html': 279,
     **WINDOW_NAME_MINIMUMS,
     **SMOKE_MINIMUMS,
+    **ENCODING_STREAM_MINIMUMS,
     **SEARCH_PARAMS_MINIMUMS,
     **URL_MINIMUMS,
     **IMAGE_DECODE_MINIMUMS,
@@ -760,6 +775,9 @@ def main():
                         help='run static HTML named and indexed Window access tests')
     suites.add_argument('--encoding', action='store_true',
                         help='run top-level encoding window .any.js tests including numeric subsets')
+    suites.add_argument('--encoding-streams', action='store_const', dest='selection',
+                        const=ENCODING_STREAM_MINIMUMS,
+                        help='run encoding stream window tests for chunk conversion, errors and backpressure')
     suites.add_argument('--structured-clone', action='store_const', dest='selection',
                         const=STRUCTURED_CLONE_MINIMUMS,
                         help='run static window structured clone, transfer, and failure-ordering tests')
