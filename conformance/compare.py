@@ -373,6 +373,48 @@ def shadow_insert(evaluate, warmup=False):
     return page_ms, elapsed
 
 
+def slot_renames(evaluate):
+    start = time.perf_counter()
+    result = evaluate('''(() => {
+        const host = document.querySelector('main').appendChild(document.createElement('div'));
+        const root = host.attachShadow({mode: 'open'});
+        const moving = root.appendChild(document.createElement('slot'));
+        const slots = Array.from({length: 4}, (_, i) => {
+            const slot = document.createElement('slot');
+            slot.name = 'group-' + i;
+            return root.appendChild(slot);
+        });
+        const children = Array.from({length: 64}, (_, i) => {
+            const child = document.createElement('b');
+            child.slot = 'group-' + (i % 4);
+            return host.appendChild(child);
+        });
+        const start = performance.now();
+        let transfers = 0;
+        for (let i = 0; i < 4096; ++i) {
+            const group = i % 4;
+            moving.name = 'group-' + group;
+            if (children[group].assignedSlot === moving) ++transfers;
+            moving.name = 'unused-' + i;
+            if (children[group].assignedSlot === slots[group]) ++transfers;
+        }
+        const elapsed = performance.now() - start;
+        for (let i = 0; i < slots.length; ++i) {
+            const assigned = slots[i].assignedNodes();
+            if (assigned.length !== 16) throw Error('wrong slot size');
+            for (let j = 0; j < assigned.length; ++j)
+                if (assigned[j] !== children[i + 4 * j] || assigned[j].assignedSlot !== slots[i])
+                    throw Error('wrong assignment after renaming');
+        }
+        return JSON.stringify([elapsed, transfers, moving.name, moving.assignedNodes().length]);
+    })()''')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, *checks = json.loads(result)
+    if checks != [8192, 'unused-4095', 0] or not page_ms > 0:
+        raise RuntimeError(f'invalid slot rename: {result}')
+    return page_ms, elapsed
+
+
 def registry_upgrades(evaluate):
     evaluate('''(() => {
         document.body.innerHTML = '<div></div>'.repeat(8192) + '<x-late-511></x-late-511>';
@@ -3961,6 +4003,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         'registry-names': ('32,768 getName hit/miss pairs; round trip includes 1,024 custom element definitions', registry_names),
         'registry-upgrades': ('register 1,024 definitions with one pending upgrade after 8,192 ordinary elements', registry_upgrades),
         'manual-slots': ('4,096 manual assign calls alternating four Element/Text nodes between two slots among 512 populated unrelated slots; counts, identities and final order checked after page timing', manual_slots),
+        'slot-renames': ('8,192 slot name changes with immediate assignedSlot reads across four groups of 16 children', slot_renames),
         'shadow-insert': ('256 precreated slot-free node insertions into an internal container of a connected named shadow tree with 512 internal nodes created before 16 slots and 128 light children; assignments, counts, identities and order checked outside page timing', shadow_insert),
         'child-reorder': ('1,024 moves from last to first with penultimate child reads, reverse scan after timing', child_reorder),
         'live-length': ('250,000 live children.length reads with 500 mutations', live_lengths),
@@ -4389,6 +4432,8 @@ if __name__ == '__main__':
                            help='register custom elements after parsing a large document')
     workloads.add_argument('--manual-slots', dest='workload', action='store_const', const='manual-slots',
                            help='reassign four nodes between two manual slots among 512 unrelated slots')
+    workloads.add_argument('--slot-renames', dest='workload', action='store_const', const='slot-renames',
+                           help='alternate duplicate and unique slot names with immediate assignment checks')
     workloads.add_argument('--shadow-insert', dest='workload', action='store_const', const='shadow-insert',
                            help='time 256 slot-free shadow-tree insertions separately from cleanup, with 512 preexisting internal nodes, 16 named slots and 128 light children')
     workloads.add_argument('--child-reorder', dest='workload', action='store_const', const='child-reorder',
