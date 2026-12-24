@@ -4240,6 +4240,19 @@ mod tests {
             if (mq.matches || wide() || win.innerWidth !== 100) return 'shrink';
             outer.width = '220';
             if (win.innerWidth !== 220 || !mq.matches || !wide()) return 'final';
+            window.repeatResize = () => {
+                frameEvents.length = 0;
+                for (let i = 0; i < 16; ++i) {
+                    outer.width = '100';
+                    if (win.innerWidth !== 100) return 'shrink';
+                    outer.width = '220';
+                    if (win.innerWidth !== 220) return 'grow';
+                }
+                requestAnimationFrame(() => requestAnimationFrame(() => {
+                    window.settledEvents = frameEvents.join(',');
+                }));
+                return frameEvents.length ? 'synchronous' : 'ok';
+            };
             return frameEvents.length ? 'synchronous' : 'ok';
         })()"#)?;
         assert_eq!(result, "ok");
@@ -4248,6 +4261,13 @@ mod tests {
             "frameEvents.join(',')",
             "resize:true,change:true",
             "nested viewport events",
+        )?;
+        assert_eq!(renderer.evaluate_script_sync("repeatResize()")?, "ok");
+        wait_for_page_value(
+            &mut renderer,
+            "window.settledEvents || 'pending'",
+            "resize:true,change:true",
+            "coalesced nested viewport events",
         )
     }
 
