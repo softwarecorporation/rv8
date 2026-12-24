@@ -2626,6 +2626,10 @@ mod tests {
                 }
                 let request = String::from_utf8_lossy(&request).to_ascii_lowercase();
                 let path = request.split_whitespace().nth(1).unwrap_or("/").to_string();
+                if path == "/sheet.css" {
+                    let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/css\r\nConnection: close\r\n\r\nb {{ color: green }}");
+                    continue;
+                }
                 let body = match path.as_str() {
                     "/realm" => r#"<title>Child</title><script>
                         window.marker = 'child';
@@ -4041,6 +4045,37 @@ mod tests {
             })()"#,
         )?;
         wait_for_page_value(&mut renderer, "window.framesMatched", "true", "timeline offsets")
+    }
+
+    #[test]
+    fn imported_stylesheets_keep_independent_access_and_media() -> Result<(), String> {
+        let (local, _server) = start_session_server();
+        let (other, _remote) = start_session_server();
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate(&format!("http://{local}/first"))?;
+        renderer.evaluate_script_sync(&format!(r#"
+            const style = document.createElement('style');
+            style.onload = () => window.importsReady = true;
+            style.textContent = `@import '/sheet.css'; @import 'http://{other}/sheet.css';`;
+            document.head.appendChild(style);
+        "#))?;
+        wait_for_page_value(&mut renderer, "window.importsReady", "true", "CSS imports")?;
+        let result = renderer.evaluate_script_sync(r#"(() => {
+            const [first, second] = document.styleSheets[0].cssRules;
+            const local = first.styleSheet, remote = second.styleSheet;
+            const media = local.media;
+            local.media = 'screen';
+            if (local.media !== media || media.mediaText !== 'screen') return 'media';
+            if (local.ownerRule !== first || local.cssRules.length !== 1) return 'owner';
+            for (const op of [() => remote.cssRules, () => remote.deleteRule(0),
+                              () => remote.insertRule('i {}')]) {
+                try { op(); return 'readable'; }
+                catch (e) { if (e.name !== 'SecurityError') return e.name; }
+            }
+            return 'ok';
+        })()"#)?;
+        assert_eq!(result, "ok");
+        Ok(())
     }
 
     #[test]
