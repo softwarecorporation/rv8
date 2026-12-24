@@ -2357,6 +2357,38 @@ def observer(evaluate, iterations=10000):
     return page_ms, elapsed
 
 
+def text_lengths(evaluate, warmup=False):
+    if warmup:
+        evaluate('''(() => {
+            const values = ['a'.repeat(2048), 'é'.repeat(2048), '界😀'.repeat(683)];
+            const node = document.createTextNode('');
+            window.readLengths = batches => {
+                let sum = 0;
+                const start = performance.now();
+                for (let i = 0; i < batches; ++i) {
+                    const text = values[i % values.length];
+                    node.data = text;
+                    for (let j = 0; j < 100; ++j) {
+                        if (j === 50) node.appendData('😀');
+                        const n = node.length;
+                        if (n !== text.length + (j < 50 ? 0 : 2)) throw Error('stale length');
+                        sum += n;
+                    }
+                    if (node.data !== text + '😀') throw Error('wrong text');
+                }
+                return JSON.stringify([performance.now() - start, sum]);
+            };
+        })()''')
+    batches = 3 if warmup else 600
+    start = time.perf_counter()
+    result = evaluate(f'window.readLengths({batches})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, units = json.loads(result)
+    if units != batches // 3 * (2049 + 2049 + 2050) * 100 or not page_ms >= 0:
+        raise RuntimeError(f'invalid text lengths: {result}')
+    return page_ms, elapsed
+
+
 def text_writes(evaluate, count=15000):
     # Preallocate distinct detached nodes and Latin1 strings outside both timers.
     result = evaluate(r'''(n => {
@@ -3397,6 +3429,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         'selectors': ('16,000 querySelector/matches/closest calls alternating four complex selectors on six detached elements', selectors),
         'live-tags': ('20,000 alternating getElementsByTagName calls on one detached root with live mutation checks', live_tags),
         'observer': ('10,000 unrelated text data changes at depth 100 with a live detached MutationObserver', observer),
+        'text-lengths': ('60,000 checked UTF-16 lengths across 600 replacements and 600 appends', text_lengths),
         'text-writes': ('15,000 data writes on distinct preallocated detached text nodes without ranges', text_writes),
         'css-adoption': ('200 adoptedStyleSheets push/pop pairs over 64 retained sheets, identities and cascade checked after page timing', css_adoption),
         'css-rule-scan': ('50 passes over 256 retained CSS rules, checking each selector and color', css_rule_scan),
@@ -3463,6 +3496,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
               'selectors': '200 selector calls, then release warmup detached DOM closure',
               'live-tags': '80 tag calls, then release warmup detached DOM closure',
               'observer': '100 changes, then disconnect and release warmup observer and trees',
+              'text-lengths': '300 checked length reads on the same detached text node',
               'text-writes': '100 text writes, then release warmup detached nodes and closure',
               'css-adoption': '10 warmup pairs on the same sheets',
               'css-rule-scan': '2 passes over the same rules',
@@ -3646,7 +3680,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
                     text_writes(evaluate, 100)
                     evaluate('delete window.compareTextWrites')
                 elif workload in ('css-adoption', 'css-rule-scan', 'css-style-churn', 'computed-names',
-                                  'string-churn', 'parsed-attributes', 'attribute-names'):
+                                  'string-churn', 'parsed-attributes', 'attribute-names', 'text-lengths'):
                     measure(evaluate, warmup=True)
                 elif workload == 'listeners':
                     listeners(evaluate, 100)
@@ -3823,6 +3857,8 @@ if __name__ == '__main__':
                            help='repeat detached getElementsByTagName calls and validate indexed identities and prior live results after mutations')
     workloads.add_argument('--observer', dest='workload', action='store_const', const='observer',
                            help='change unrelated detached text data 10,000 times at depth 100 with a live MutationObserver and validate records')
+    workloads.add_argument('--text-lengths', dest='workload', action='store_const', const='text-lengths',
+                           help='read live text lengths across replacements and astral appends')
     workloads.add_argument('--text-writes', dest='workload', action='store_const', const='text-writes',
                            help='set data on 15,000 distinct preallocated detached text nodes without ranges, then validate values and a positive live Range')
     workloads.add_argument('--css-adoption', dest='workload', action='store_const', const='css-adoption',

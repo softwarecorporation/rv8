@@ -4382,6 +4382,36 @@ mod tests {
     }
 
     #[test]
+    fn text_edits_preserve_utf16_boundaries_and_observer_values() -> Result<(), String> {
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate("data:text/html,<body></body>")?;
+        let result = renderer.evaluate_script_sync(r#"(() => {
+            const root = document.createElement('div');
+            const text = root.appendChild(new Text('A😀B'));
+            const observer = new MutationObserver(() => {});
+            observer.observe(text, {characterData: true, characterDataOldValue: true});
+            if (text.length !== 4) return 'length';
+            const tail = text.splitText(2);
+            if (text.length !== 2 || text.data !== 'A\ud83d' || tail.data !== '\ude00B' ||
+                text.wholeText !== 'A😀B' || root.textContent !== 'A😀B') return 'split';
+            const range = document.createRange();
+            range.setStart(text, 1);
+            range.setEnd(tail, 1);
+            if (range.toString() !== '😀') return 'range';
+            root.normalize();
+            if (text.length !== 4 || text.data !== 'A😀B' || range.toString() !== '😀')
+                return 'normalize';
+            text.replaceData(1, 1, 'xy');
+            if (text.length !== 5 || text.cloneNode().data !== 'Axy\ude00B') return 'replace';
+            const records = observer.takeRecords();
+            if (records.length !== 3 || records[1].oldValue !== 'A\ud83d') return 'observer';
+            return 'ok';
+        })()"#)?;
+        assert_eq!(result, "ok");
+        Ok(())
+    }
+
+    #[test]
     fn font_face_descriptors_follow_their_rule_across_shared_sheet_edits() -> Result<(), String> {
         let mut renderer = ServoRenderer::new(800, 600)?;
         renderer.navigate("data:text/html,<body></body>")?;
