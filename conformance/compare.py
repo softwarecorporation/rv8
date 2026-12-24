@@ -1177,21 +1177,30 @@ def textarea_values(evaluate, iterations=200):
     return page_ms, elapsed
 
 
-def fractional(evaluate, iterations=250000, *, offset=0):
+def fractional(evaluate, iterations=250000, *, offset=0, rotating=False):
+    if rotating:
+        setup = 'const rects = Array.from({length: 8}, () => new DOMRect());'
+        select = 'const rect = rects[i % 8];'
+        final = 'rects.map(rect => rect.x)'
+    else:
+        setup = 'const rect = new DOMRect();'
+        select = ''
+        final = 'rect.x'
     result = evaluate('''(() => {
-        const rect = new DOMRect();
+        %s
         window.compareFractional = (n, offset) => {
             let sum = 0;
             const start = performance.now();
             for (let i = 0; i < n; ++i) {
+                %s
                 rect.x = offset + i + 0.25;
                 sum += rect.x;
             }
             const elapsed = performance.now() - start;
-            return JSON.stringify([elapsed, sum, rect.x]);
+            return JSON.stringify([elapsed, sum, %s]);
         };
         return 'ready';
-    })()''')
+    })()''' % (setup, select, final))
     if result != 'ready':
         raise RuntimeError(f'fractional setup failed: {result}')
     start = time.perf_counter()
@@ -1199,7 +1208,11 @@ def fractional(evaluate, iterations=250000, *, offset=0):
     elapsed = (time.perf_counter() - start) * 1000
     page_ms, total, last = json.loads(result)
     expected = iterations * (offset + 0.25) + iterations * (iterations - 1) // 2
-    if total != expected or last != offset + iterations - 1 + 0.25 or not page_ms >= 0:
+    expected_last = offset + iterations - 1 + 0.25
+    if rotating:
+        expected_last = [offset + range(slot, iterations, 8)[-1] + 0.25 if slot < iterations else 0
+                         for slot in range(8)]
+    if total != expected or last != expected_last or not page_ms >= 0:
         raise RuntimeError(f'invalid fractional batch: {result}')
     return page_ms, elapsed
 
@@ -1604,6 +1617,8 @@ def compare(runners, workload, rounds):
         'form-values': ('200,000 value assignments on 200 connected text/password inputs (90% same, 10% changed), checks after page timing', form_values),
         'textarea-values': ('200 equal 64 KiB LF multiline value writes on one detached textarea', textarea_values),
         'fractional': ('250,000 distinct fractional DOMRect.x writes and reads', fractional),
+        'rotating-rects': ('250,000 distinct fractional DOMRect.x writes and reads across 8 rectangles',
+                           partial(fractional, rotating=True)),
         'pattern-values': ('20,000 changing value assignments and patternMismatch reads on one connected text input', pattern_values),
         'file-labels': ('10,000 changing multiple assignments on 100 connected empty file inputs, per-toggle readback and final identity checks', file_labels),
         'drag-files': ('256 DataTransfer.files metadata reads for a 128 KiB file', drag_files),
@@ -1634,6 +1649,7 @@ def compare(runners, workload, rounds):
               'form-values': '400 value writes, then clear warmup controls and closure',
               'textarea-values': '10 equal writes, then release warmup textarea and closure',
               'fractional': '5,000 disjoint warmup values, then release warmup rectangle and closure',
+              'rotating-rects': '5,000 disjoint warmup values, then release warmup rectangles and closure',
               'pattern-values': '100 writes, then remove warmup input and closure',
               'file-labels': '400 toggles, then clear warmup controls and closure',
               'drag-files': '8 reads on a separate drag data store',
@@ -1697,8 +1713,8 @@ def compare(runners, workload, rounds):
                 elif workload == 'textarea-values':
                     textarea_values(evaluate, 10)
                     evaluate('delete window.compareTextareaValues')
-                elif workload == 'fractional':
-                    fractional(evaluate, 5000, offset=250000)
+                elif workload in ('fractional', 'rotating-rects'):
+                    measure(evaluate, 5000, offset=250000)
                     evaluate('delete window.compareFractional')
                 elif workload == 'pattern-values':
                     pattern_values(evaluate, 100)
@@ -1811,6 +1827,8 @@ if __name__ == '__main__':
                            help='repeat 200 equal 64 KiB multiline textarea writes, checking selection, normalization and dirty state')
     workloads.add_argument('--fractional', dest='workload', action='store_const', const='fractional',
                            help='write and read 250,000 distinct DOMRect.x values ending in .25, checking the sum and final value')
+    workloads.add_argument('--rotating-rects', dest='workload', action='store_const', const='rotating-rects',
+                           help='repeat --fractional across 8 rectangles, checking the sum and each final x value')
     workloads.add_argument('--pattern-values', dest='workload', action='store_const', const='pattern-values',
                            help='change a connected text input value 20,000 times and read patternMismatch on its retained validity state')
     workloads.add_argument('--file-labels', dest='workload', action='store_const', const='file-labels',

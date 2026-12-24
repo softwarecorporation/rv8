@@ -1915,6 +1915,14 @@ mod tests {
                         if (!Object.is(rect.x, value)) return false;
                         if (!Object.is(new CustomEvent('data', {detail: value}).detail, value)) return false;
                     }
+                    const other = new DOMRect(3);
+                    const getX = Object.getOwnPropertyDescriptor(DOMRect.prototype, 'x').get;
+                    for (let i = 0; i < 20; ++i) {
+                        rect.x = { valueOf() { other.x++; return other.x + 10; } };
+                        if (getX.call(rect) !== i + 14 || getX.call(other) !== i + 4) return false;
+                    }
+                    try { getX.call(Object.create(rect)); return false; }
+                    catch (e) { if (!(e instanceof TypeError)) return false; }
                     const input = document.createElement('input');
                     input.maxLength = 2 ** 48 + 7;
                     if (input.maxLength !== 7) return false;

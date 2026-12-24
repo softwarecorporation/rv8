@@ -452,6 +452,10 @@ and reads each back. The harness verifies their sum and the final value.
 The 5,000 warmup values lie outside the measured range so a renderer that
 interns numbers cannot reuse the measured entries from warmup.
 
+`--rotating-rects` repeats that workload across eight preallocated rectangles
+in rotation. It checks the sum and each final coordinate, so a fast path for
+one receiver cannot hide incorrect writes to another.
+
 `--pattern-values` changes one connected input 20,000 times under the same
 `[A-Z]{2}[0-9]{4}` constraint. Each write reads `patternMismatch` from the
 original validity object. The harness expects 14,000 mismatches across the
