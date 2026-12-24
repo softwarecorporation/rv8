@@ -4114,6 +4114,41 @@ mod tests {
     }
 
     #[test]
+    fn shared_style_edits_preserve_wrappers_and_isolate_the_other_sheet() -> Result<(), String> {
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate("data:text/html,<body><b></b></body>")?;
+        let result = renderer.evaluate_script_sync(r#"(() => {
+            const [a, b] = [1, 2].map(() => {
+                const node = document.createElement('style');
+                node.textContent = 'i { color: red }';
+                document.head.append(node);
+                return node;
+            });
+            const sheet = a.sheet, list = sheet.cssRules, rule = list[0], style = rule.style;
+            const other = b.sheet.cssRules[0];
+            if (rule.selectorText !== 'i' || style.color !== 'red') return 'initial';
+            for (let i = 0; i < 160; ++i) {
+                const transient = document.createElement('style');
+                transient.textContent = `.temp${i} { color: green }`;
+                document.head.append(transient);
+                transient.remove();
+            }
+            rule.selectorText = 'b';
+            if (sheet !== a.sheet || sheet.ownerNode !== a || list !== sheet.cssRules ||
+                rule !== list[0] || rule.style !== style) return 'identity';
+            style.color = 'blue';
+            if (other.selectorText !== 'i' || other.style.color !== 'red') return 'shared';
+            if (getComputedStyle(document.querySelector('b')).color !== 'rgb(0, 0, 255)')
+                return 'cascade';
+            a.remove();
+            if (sheet.ownerNode !== null || a.sheet !== null) return 'detach';
+            return 'ok';
+        })()"#)?;
+        assert_eq!(result, "ok");
+        Ok(())
+    }
+
+    #[test]
     fn retained_stylesheet_lists_follow_replacements_and_tail_edits() -> Result<(), String> {
         let mut renderer = ServoRenderer::new(800, 600)?;
         renderer.navigate("data:text/html,<body><b></b><div></div></body>")?;

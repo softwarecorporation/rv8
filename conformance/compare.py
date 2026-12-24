@@ -2369,6 +2369,39 @@ def css_adoption(evaluate, warmup=False):
     return page_ms, elapsed
 
 
+def css_style_churn(evaluate, warmup=False):
+    if warmup:
+        evaluate('''(() => {
+            const target = document.querySelector('main');
+            const margin = () => getComputedStyle(target).marginLeft;
+            const prefix = Array.from({length: 64}, (_, i) =>
+                `.item${i} { padding: ${i}px; color: navy; display: block; }`).join(' ');
+            window.compareStyleChurn = (offset, count) => {
+                if (margin() !== '0px') throw Error('unexpected initial margin');
+                const start = performance.now();
+                let i = 0;
+                for (; i < count; ++i) {
+                    const style = document.createElement('style');
+                    const value = `${10000 + offset + i}px`;
+                    style.textContent = prefix + `main { margin-left: ${value}; }`;
+                    document.head.appendChild(style);
+                    if (margin() !== value) throw Error('style did not apply at ' + i);
+                    style.remove();
+                    if (margin() !== '0px') throw Error('style still applied at ' + i);
+                }
+                return JSON.stringify([performance.now() - start, i]);
+            };
+        })()''')
+    offset, count = (0, 20) if warmup else (20, 1600)
+    start = time.perf_counter()
+    result = evaluate(f'window.compareStyleChurn({offset}, {count})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, checked = json.loads(result)
+    if checked != count or not page_ms >= 0:
+        raise RuntimeError(f'invalid stylesheet churn: {result}')
+    return page_ms, elapsed
+
+
 def css_rule_scan(evaluate, warmup=False):
     if warmup:
         evaluate('''(() => {
@@ -3243,6 +3276,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         'text-writes': ('15,000 data writes on distinct preallocated detached text nodes without ranges', text_writes),
         'css-adoption': ('200 adoptedStyleSheets push/pop pairs over 64 retained sheets, identities and cascade checked after page timing', css_adoption),
         'css-rule-scan': ('50 passes over 256 retained CSS rules, checking each selector and color', css_rule_scan),
+        'css-style-churn': ('1,600 unique 65-rule style blocks, checking computed margins after each insertion and removal', css_style_churn),
         'collections': ('20,000 distinct NodeLists with alternating selectors and indexed reads', collections),
         'events': ('20,000 Event constructions, own isTrusted descriptors and value checks', events),
         'listeners': ('20,000 dispatches of one Event on one EventTarget, 40,000 listener calls', listeners),
@@ -3307,6 +3341,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
               'text-writes': '100 text writes, then release warmup detached nodes and closure',
               'css-adoption': '10 warmup pairs on the same sheets',
               'css-rule-scan': '2 passes over the same rules',
+              'css-style-churn': '20 distinct warmup blocks',
               'events': '50 Events',
               'listeners': '100 dispatches, then release warmup target, event and listeners',
               'input-events': '500 dispatches, then remove warmup form and release event and listeners',
@@ -3389,6 +3424,8 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         page_label, host_label = 'page push/pop and return checks', 'host including identity and cascade checks'
     elif workload == 'css-rule-scan':
         page_label, host_label = 'page scans and checks', 'host including selector mutation checks'
+    elif workload == 'css-style-churn':
+        page_label, host_label = 'page edits and cascade checks', 'host including evaluation'
     elif workload in ('srcset', 'srcset-short'):
         page_label, host_label = 'page through decode', 'host including polls'
     elif workload == 'frames':
@@ -3479,7 +3516,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
                 elif workload == 'text-writes':
                     text_writes(evaluate, 100)
                     evaluate('delete window.compareTextWrites')
-                elif workload in ('css-adoption', 'css-rule-scan'):
+                elif workload in ('css-adoption', 'css-rule-scan', 'css-style-churn'):
                     measure(evaluate, warmup=True)
                 elif workload == 'listeners':
                     listeners(evaluate, 100)
@@ -3656,6 +3693,8 @@ if __name__ == '__main__':
                            help='push and pop a constructed stylesheet 200 times over 64 retained sheets, then verify identities and cascade')
     workloads.add_argument('--css-rule-scan', dest='workload', action='store_const', const='css-rule-scan',
                            help='scan 256 retained selectors and declarations 50 times and check selector mutation')
+    workloads.add_argument('--css-style-churn', dest='workload', action='store_const', const='css-style-churn',
+                           help='insert and remove 1,600 unique stylesheets and check the cascade after every change')
     workloads.add_argument('--selectors', dest='workload', action='store_const', const='selectors',
                            help='repeat four complex selectors on a tiny detached DOM and validate querySelector/matches/closest after mutations')
     workloads.add_argument('--events', dest='workload', action='store_const', const='events',
