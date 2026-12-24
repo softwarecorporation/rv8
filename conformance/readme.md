@@ -139,9 +139,11 @@ python3 conformance/wpt.py --renderer target/release/rv8-indexeddb --indexeddb
 python3 conformance/wpt.py --reference chromium --indexeddb
 ```
 
-The suite checks transaction timing, keys and key generators, binary views,
+The suite checks scheduling across connections, explicit commit, request errors,
+transaction timing, keys and key generators, binary views,
 object-store cursors, updates, deletes, bulk reads, key ranges and all six
-structured clone variants. It does not establish persistence or index support.
+structured clone variants. It does not establish persistence, atomic schema
+upgrades or index support.
 Run `python3 conformance/compare.py
 target/release/rv8-indexeddb --idb-cursor --engines chromium webkit firefox`
 to compare ascending key-only and descending value walks. The timers exclude

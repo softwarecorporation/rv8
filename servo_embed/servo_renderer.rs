@@ -3384,6 +3384,152 @@ mod tests {
         )
     }
 
+    #[cfg(feature = "experimental-indexeddb")]
+    #[test]
+    fn indexeddb_upgrade_waits_for_closing_writer_and_restores_deleted_rows() -> Result<(), String> {
+        let (address, _server) = start_session_server();
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate(&format!("http://{address}/first"))?;
+        renderer.evaluate_script_sync(
+            r#"(() => {
+                const log = [];
+                const first = indexedDB.open('upgrade', 1);
+                first.onupgradeneeded = () => first.result.createObjectStore('s', {autoIncrement:true});
+                first.onsuccess = () => {
+                    const db = first.result;
+                    const tx = db.transaction('s', 'readwrite');
+                    tx.oncomplete = () => log.push('complete');
+                    tx.objectStore('s').add('original').onsuccess = () => {
+                        db.close();
+                        const next = indexedDB.open('upgrade', 2);
+                        next.onupgradeneeded = () => {
+                            log.push('upgrade');
+                            const s = next.transaction.objectStore('s');
+                            s.get(1).onsuccess = e => log.push(e.target.result);
+                            s.put('changed', 1).onsuccess = () => {
+                                next.result.deleteObjectStore('s');
+                                const replacement = next.result.createObjectStore('s', {autoIncrement:true});
+                                replacement.add('new').onsuccess = () => next.transaction.abort();
+                            };
+                        };
+                        next.onerror = () => {
+                            log.push(next.error.name);
+                            const read = indexedDB.open('upgrade');
+                            read.onsuccess = () => {
+                                log.push(read.result.version);
+                                const store = read.result.transaction('s', 'readwrite').objectStore('s');
+                                store.getAll().onsuccess = e => log.push(e.target.result);
+                                store.add('probe').onsuccess = e => log.push(e.target.result);
+                                store.transaction.oncomplete = () => {
+                                    read.result.close();
+                                    window.rows = JSON.stringify(log);
+                                };
+                            };
+                        };
+                    };
+                };
+            })()"#,
+        )?;
+        wait_for_page_value(
+            &mut renderer,
+            "window.rows",
+            r#"["complete","upgrade","original","AbortError",1,["original"],2]"#,
+            "closing writer and aborted schema replacement",
+        )
+    }
+
+    #[cfg(feature = "experimental-indexeddb")]
+    #[test]
+    fn indexeddb_assigns_inline_keys_when_the_writer_starts() -> Result<(), String> {
+        let (address, _server) = start_session_server();
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate(&format!("http://{address}/first"))?;
+        renderer.evaluate_script_sync(
+            r#"(() => {
+                const open = indexedDB.open('overlap');
+                open.onupgradeneeded = () => open.result.createObjectStore('s', {
+                    keyPath: 'meta.id', autoIncrement: true
+                });
+                open.onsuccess = () => {
+                    const db = open.result;
+                    const write = () => db.transaction('s', 'readwrite');
+                    const first = write();
+                    first.objectStore('s').put({v:'first'}).onsuccess = () => {
+                        const second = write();
+                        const put = second.objectStore('s').put({v:'second'});
+                        second.oncomplete = () => {
+                            const s = db.transaction('s').objectStore('s');
+                            const all = s.getAll(), one = s.get(2), records = s.getAllRecords();
+                            const last = s.openCursor(null, 'prev');
+                            s.transaction.oncomplete = () => {
+                                window.rows = [put.result, ...all.result.map(r => r.v + r.meta.id),
+                                    one.result.meta.id, records.result[1].value.meta.id,
+                                    last.result.value.meta.id].join('|');
+                                db.close();
+                            };
+                        };
+                    };
+                };
+            })()"#,
+        )?;
+        wait_for_page_value(
+            &mut renderer,
+            "window.rows",
+            "2|first1|second2|2|2|2",
+            "overlapping writes and generated keys on every read path",
+        )
+    }
+
+    #[cfg(feature = "experimental-indexeddb")]
+    #[test]
+    fn indexeddb_worker_shutdown_rolls_back_and_releases_the_writer() -> Result<(), String> {
+        let (address, _server) = start_session_server();
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate(&format!("http://{address}/first"))?;
+        renderer.evaluate_script_sync(
+            r#"(() => {
+                const open = indexedDB.open('worker');
+                open.onupgradeneeded = () => {
+                    open.result.createObjectStore('a');
+                    open.result.createObjectStore('b');
+                };
+                open.onsuccess = () => {
+                    const db = open.result;
+                    const source = `const open = indexedDB.open('worker');
+                        open.onsuccess = () => {
+                            const store = open.result.transaction('a', 'readwrite').objectStore('a');
+                            store.put('first', 1).onsuccess = () => {
+                                store.put('second', 2);
+                                postMessage('closing');
+                                self.close();
+                            };
+                        };`;
+                    const url = URL.createObjectURL(new Blob([source], {type:'text/javascript'}));
+                    const worker = new Worker(url);
+                    worker.onmessage = () => {
+                        URL.revokeObjectURL(url);
+                        const tx = db.transaction('b', 'readwrite');
+                        tx.objectStore('b').put('live', 1);
+                        tx.oncomplete = () => {
+                            const read = db.transaction(['a', 'b']);
+                            const a = read.objectStore('a').getAll(), b = read.objectStore('b').getAll();
+                            read.oncomplete = () => {
+                                window.rows = JSON.stringify([a.result, b.result]);
+                                db.close();
+                            };
+                        };
+                    };
+                };
+            })()"#,
+        )?;
+        wait_for_page_value(
+            &mut renderer,
+            "window.rows",
+            r#"[[],["live"]]"#,
+            "worker rollback and disjoint writer completion",
+        )
+    }
+
     #[test]
     fn worker_transfers_preserve_mixed_buffer_order_and_views() -> Result<(), String> {
         let mut renderer = ServoRenderer::new(800, 600)?;
