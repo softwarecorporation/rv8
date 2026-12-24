@@ -4099,6 +4099,36 @@ mod tests {
     }
 
     #[test]
+    fn reenabling_a_stylesheet_link_installs_a_fresh_sheet() -> Result<(), String> {
+        let (local, _server) = start_session_server();
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate(&format!("http://{local}/first"))?;
+        renderer.evaluate_script_sync(r#"
+            const link = document.createElement('link');
+            link.rel = 'stylesheet';
+            link.href = '/sheet.css';
+            window.loads = 0;
+            link.onload = () => ++window.loads;
+            document.head.append(link);
+        "#)?;
+        wait_for_page_value(&mut renderer, "window.loads", "1", "initial stylesheet")?;
+        let detached = renderer.evaluate_script_sync(r#"
+            const oldSheet = link.sheet;
+            link.disabled = true;
+            link.sheet === null && oldSheet.ownerNode === null && !oldSheet.disabled &&
+                document.styleSheets.length === 0
+        "#)?;
+        assert_eq!(detached, "true");
+        renderer.evaluate_script_sync("link.disabled = false")?;
+        wait_for_page_value(&mut renderer, "window.loads", "2", "replacement stylesheet")?;
+        assert_eq!(renderer.evaluate_script_sync(r#"
+            link.sheet !== oldSheet && link.sheet.ownerNode === link && oldSheet.ownerNode === null &&
+                document.styleSheets.length === 1 && document.styleSheets[0] === link.sheet
+        "#)?, "true");
+        Ok(())
+    }
+
+    #[test]
     fn imported_stylesheets_keep_independent_access_and_media() -> Result<(), String> {
         let (local, _server) = start_session_server();
         let (other, _remote) = start_session_server();
@@ -4191,6 +4221,33 @@ mod tests {
     }
 
     #[test]
+    fn retained_computed_styles_follow_slot_assignment_and_reattachment() -> Result<(), String> {
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate("data:text/html,<body><div><b></b></div></body>")?;
+        let result = renderer.evaluate_script_sync(r#"(() => {
+            const host = document.querySelector('div'), child = host.firstChild;
+            const shadow = host.attachShadow({mode: 'open'});
+            shadow.innerHTML = '<slot name="x"><i></i></slot>';
+            const style = getComputedStyle(child);
+            const fallback = getComputedStyle(shadow.querySelector('i'));
+            const empty = s => s.length === 0 && s[0] === undefined && s.item(0) === '' && s.color === '';
+            const visible = s => s.length > 0 && s[0] === s.item(0) && s.color !== '';
+            if (!empty(style) || !visible(fallback)) return 'unassigned';
+            child.slot = 'x';
+            if (!visible(style) || !empty(fallback)) return 'assigned';
+            host.remove();
+            if (!empty(style) || !empty(fallback)) return 'detached';
+            document.body.append(host);
+            if (!visible(style) || !empty(fallback)) return 'reattached';
+            child.removeAttribute('slot');
+            if (!empty(style) || !visible(fallback)) return 'fallback';
+            return 'ok';
+        })()"#)?;
+        assert_eq!(result, "ok");
+        Ok(())
+    }
+
+    #[test]
     fn stylesheet_titles_follow_owners_without_replacing_the_sheet() -> Result<(), String> {
         let mut renderer = ServoRenderer::new(800, 600)?;
         renderer.navigate("data:text/html,<body><div></div></body>")?;
@@ -4235,6 +4292,7 @@ mod tests {
             const sheet = a.sheet, list = sheet.cssRules, rule = list[0], style = rule.style;
             const other = b.sheet.cssRules[0];
             if (rule.selectorText !== 'i' || style.color !== 'red') return 'initial';
+            if (style.parentRule !== rule || a.style.parentRule !== null) return 'parent';
             for (let i = 0; i < 160; ++i) {
                 const transient = document.createElement('style');
                 transient.textContent = `.temp${i} { color: green }`;
@@ -4250,6 +4308,7 @@ mod tests {
                 return 'cascade';
             a.remove();
             if (sheet.ownerNode !== null || a.sheet !== null) return 'detach';
+            if (style.parentRule !== rule || other.style.parentRule !== other) return 'retained parent';
             return 'ok';
         })()"#)?;
         assert_eq!(result, "ok");
