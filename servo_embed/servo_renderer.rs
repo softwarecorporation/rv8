@@ -1909,9 +1909,11 @@ mod tests {
                         try { rect.x = value; return false; }
                         catch (e) { if (!(e instanceof TypeError)) return false; }
                     }
-                    for (const value of [-0, Number.MIN_VALUE, -1.25, NaN, Infinity]) {
+                    for (const value of [-0, Number.MIN_VALUE, -1.25, NaN, Infinity,
+                                         -(2 ** 31), 2 ** 31, 2 ** 32 - 1, 2 ** 32]) {
                         rect.x = value;
                         if (!Object.is(rect.x, value)) return false;
+                        if (!Object.is(new CustomEvent('data', {detail: value}).detail, value)) return false;
                     }
                     const input = document.createElement('input');
                     input.maxLength = 2 ** 48 + 7;
