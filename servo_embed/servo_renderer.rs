@@ -4165,6 +4165,37 @@ mod tests {
     }
 
     #[test]
+    fn stylesheet_titles_follow_owners_without_replacing_the_sheet() -> Result<(), String> {
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate("data:text/html,<body><div></div></body>")?;
+        let result = renderer.evaluate_script_sync(r#"(() => {
+            const add = (parent, title) => {
+                const node = document.createElement('style');
+                node.title = title;
+                node.textContent = 'i { color: red }';
+                parent.appendChild(node);
+                return node;
+            };
+            const shadow = document.querySelector('div').attachShadow({mode:'open'});
+            if (add(shadow, 'shadow').sheet.title !== null) return 'shadow';
+            const first = add(document.head, 'one'), second = add(document.head, 'two');
+            const sheet = second.sheet, rule = sheet.cssRules[0];
+            if (first.sheet.disabled || !sheet.disabled) return 'selection';
+            sheet.disabled = false;
+            second.title = 'three';
+            rule.style.color = 'green';
+            if (sheet !== second.sheet || sheet.title !== 'three' || sheet.disabled ||
+                sheet.cssRules[0] !== rule) return 'renamed';
+            second.remove();
+            second.removeAttribute('title');
+            if (sheet.ownerNode !== null || sheet.title !== 'three') return 'detached';
+            return 'ok';
+        })()"#)?;
+        assert_eq!(result, "ok");
+        Ok(())
+    }
+
+    #[test]
     fn shared_style_edits_preserve_wrappers_and_isolate_the_other_sheet() -> Result<(), String> {
         let mut renderer = ServoRenderer::new(800, 600)?;
         renderer.navigate("data:text/html,<body><b></b></body>")?;
