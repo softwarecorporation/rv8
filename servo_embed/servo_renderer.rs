@@ -1397,7 +1397,7 @@ mod tests {
                 renderer.evaluate_script_sync(
                     "(() => {
                         const log = [];
-                        const record = e => log.push(e.type, e.isTrusted);
+                        const record = e => log.push(e.type, e.isTrusted, e.target.matches(':user-invalid'));
                         document.body.addEventListener('change', record);
                         control.onblur = () => log.push('blur');
                         control.blur();
@@ -1408,10 +1408,41 @@ mod tests {
                         return log.join('|');
                     })()",
                 )?,
-                "change|true|blur|blur",
+                "change|true|true|blur|blur",
                 &format!("{tag} commits only user edits before blur"),
             )?;
         }
+        expect_page_value(
+            renderer.evaluate_script_sync(
+                "(() => {
+                    const form = document.createElement('form');
+                    form.innerHTML = '<input required><textarea></textarea><select><option>x</option></select>';
+                    document.body.append(form);
+                    const input = form.firstChild;
+                    const touched = () => form.querySelectorAll(':user-valid, :user-invalid').length;
+                    input.focus(); input.value = ''; input.blur();
+                    if (form.checkValidity() || touched()) return false;
+                    let duringInvalid = false;
+                    input.oninvalid = e => {
+                        e.preventDefault();
+                        duringInvalid = input.matches(':user-invalid') && touched() === 3;
+                    };
+                    form.requestSubmit();
+                    if (!duringInvalid) return false;
+                    input.disabled = true;
+                    if (touched() !== 2) return false;
+                    input.disabled = false;
+                    form.onreset = e => e.preventDefault();
+                    form.reset();
+                    if (touched() !== 3) return false;
+                    form.onreset = null;
+                    form.reset();
+                    return touched() === 0;
+                })()",
+            )?,
+            "true",
+            "submission establishes user validity until a non-canceled reset",
+        )?;
         Ok(())
     }
 

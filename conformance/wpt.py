@@ -319,6 +319,7 @@ STORAGE_PROPERTY_MINIMUMS = {
     'webstorage/symbol-props.window.html': 14,
 }
 TYPED_INPUT_MINIMUMS = {
+    'css/selectors/invalidation/user-valid-user-invalid.html': 1,
     'html/semantics/forms/constraints/form-validation-validity-textarea-defaultValue.html': 5,
     'html/semantics/forms/the-textarea-element/change-to-empty-value.html': 1,
     **{f'html/semantics/forms/the-input-element/{name}.html': count for name, count in (
@@ -326,6 +327,13 @@ TYPED_INPUT_MINIMUMS = {
         ('input-whitespace', 1), ('maxlength-number', 1), ('change-set-value', 2),
         ('type-change-in-keypress-listener', 1), ('defaultValue-clobbering', 2),
     )},
+}
+USER_VALIDITY_MINIMUMS = {
+    'css/selectors/user-invalid.html': 8,
+    'css/selectors/user-valid.html': 5,
+    'css/selectors/valid-invalid-form-fieldset.html': 1,
+    'css/selectors/invalidation/user-valid-user-invalid.html': 1,
+    'css/selectors/user-valid-user-invalid-multifield-inputs.tentative.html': 3,
 }
 # Static scripted controls only; no file picker or testdriver actions.
 INPUT_MINIMUMS = {
@@ -395,26 +403,34 @@ PAGE_MINIMUMS = {
     **STORAGE_PROPERTY_MINIMUMS,
     **INPUT_MINIMUMS,
     **TYPED_INPUT_MINIMUMS,
+    **USER_VALIDITY_MINIMUMS,
     **STRUCTURED_CLONE_MINIMUMS,
     **OFFSCREEN_MINIMUMS,
     **RESPONSE_MINIMUMS,
     'encoding/idlharness.any.html': 57,
 }
 
-# WPT's vendor hook hands keys to the browser's real input path.
-KEY_DRIVER = rb'''
+# WPT checks hit testing and supplies the in-view center in viewport coordinates.
+INPUT_DRIVER = rb'''
 test_driver_internal.in_automation = true;
+function rv8Input(element, command) {
+    if (element.ownerDocument !== document || !element.isConnected || window.__rv8_input)
+        throw Error('Expected one input target in the current document');
+    return new Promise(resolve => { window.__rv8_input = {command, resolve}; });
+}
+test_driver_internal.click = async (element, {x, y}) => {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) throw Error('Invalid click coordinates');
+    return rv8Input(element, 'click:' + JSON.stringify([x, y]));
+};
 test_driver_internal.send_keys = async (element, keys) => {
-    if (element.ownerDocument !== document || !element.isConnected ||
-        !/^(?:[ -~]+|\uE003)$/.test(keys) || window.__rv8_keys)
-        throw Error('Expected printable ASCII or Backspace in the current document');
+    if (!/^[ -~\uE003\uE004]+$/.test(keys)) throw Error('Expected printable ASCII, Tab or Backspace');
     element.focus();
     if (document.activeElement !== element) throw Error('Key target did not receive focus');
-    await new Promise(resolve => { window.__rv8_keys = {keys, resolve}; });
+    return rv8Input(element, 'keys:' + keys);
 };
 '''
-POLL = "globalThis.__rv8_keys ? 'keys:' + globalThis.__rv8_keys.keys : globalThis.__rv8_wpt || 'missing'"
-ACK = "(() => { const job = globalThis.__rv8_keys; delete globalThis.__rv8_keys; job.resolve(); return 'ok'; })()"
+POLL = "globalThis.__rv8_input?.command || globalThis.__rv8_wpt || 'missing'"
+ACK = "(() => { const job = globalThis.__rv8_input; delete globalThis.__rv8_input; job.resolve(); return 'ok'; })()"
 
 # WPT reserves testharnessreport.js for the browser vendor's reporter.
 # The JSON reporter needs results, not the in-page table and a stack per assertion.
@@ -630,18 +646,24 @@ def run(url, timeout, renderer, max_rss_mib):
             stage = 'testharness completion'
             while True:
                 result = request(child, Evaluate=POLL)
-                if result.startswith('keys:'):
-                    if result[5:] == '\ue003':
-                        request(child, Delete={'backward': True})
-                    else:
-                        request(child, Type=result[5:])
-                    request(child, Evaluate=ACK)
-                    continue
-                if result == 'missing':
+                if result.startswith('click:'):
+                    request(child, Click=json.loads(result[6:]))
+                elif result.startswith('keys:'):
+                    for keys in re.findall(r'[ -~]+|[\ue003\ue004]', result[5:]):
+                        if keys == '\ue003':
+                            request(child, Delete={'backward': True})
+                        elif keys == '\ue004':
+                            request(child, Tab=None)
+                        else:
+                            request(child, Type=keys)
+                elif result == 'missing':
                     raise RuntimeError('testharness reporter did not load')
-                if result != 'pending':
+                elif result == 'pending':
+                    time.sleep(0.1)
+                    continue
+                else:
                     return json.loads(result)
-                time.sleep(0.1)
+                request(child, Evaluate=ACK)
         except (RuntimeError, BrokenPipeError):
             if memory_error:
                 raise RuntimeError(f'{stage}: {memory_error}') from None
@@ -665,14 +687,20 @@ def run_reference(url, timeout, browser):
             page.goto(url, timeout=timeout * 1000)
             while time.monotonic() < deadline:
                 result = page.wait_for_function(
-                    f"() => globalThis.__rv8_keys || globalThis.__rv8_wpt !== 'pending' ? ({POLL}) : false",
+                    f"() => globalThis.__rv8_input || globalThis.__rv8_wpt !== 'pending' ? ({POLL}) : false",
                     timeout=max(1, (deadline - time.monotonic()) * 1000)).json_value()
-                if not result.startswith('keys:'):
+                if result.startswith('click:'):
+                    page.mouse.click(*json.loads(result[6:]))
+                elif not result.startswith('keys:'):
                     return json.loads(result)
-                if result[5:] == '\ue003':
-                    page.keyboard.press('Backspace')
                 else:
-                    page.keyboard.type(result[5:])
+                    for keys in re.findall(r'[ -~]+|[\ue003\ue004]', result[5:]):
+                        if keys == '\ue003':
+                            page.keyboard.press('Backspace')
+                        elif keys == '\ue004':
+                            page.keyboard.press('Tab')
+                        else:
+                            page.keyboard.type(keys)
                 page.evaluate(ACK)
             raise TimeoutError('testharness completion exceeded page budget')
         except PlaywrightTimeout as error:
@@ -757,6 +785,8 @@ def main():
                         help='run input type, date, validity, reset, selection and FileList tests')
     suites.add_argument('--typed-inputs', action='store_const', dest='selection', const=TYPED_INPUT_MINIMUMS,
                         help='run form tests that send printable ASCII or Backspace')
+    suites.add_argument('--user-validity', action='store_const', dest='selection', const=USER_VALIDITY_MINIMUMS,
+                        help='run :user-valid and :user-invalid tests with real clicks and keys')
     parser.add_argument('--timeout', type=int, help='override page budget (default 20s, 120s for long WPT pages)')
     parser.add_argument('--max-rss-mib', type=int, help='sampled RV8 renderer RSS budget (default 768 MiB)')
     args = parser.parse_args()
@@ -800,8 +830,8 @@ def main():
     elif not args.pages:
         args.pages = list(SMOKE_MINIMUMS)
     generated = {'resources/testharnessreport.js': REPORT}
-    if any(page in TYPED_INPUT_MINIMUMS for page in args.pages):
-        generated['resources/testdriver-vendor.js'] = KEY_DRIVER
+    if any(page in TYPED_INPUT_MINIMUMS or page in USER_VALIDITY_MINIMUMS for page in args.pages):
+        generated['resources/testdriver-vendor.js'] = INPUT_DRIVER
     generated_headers = {}
     pages = []
     for page in args.pages:

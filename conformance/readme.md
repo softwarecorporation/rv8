@@ -87,6 +87,7 @@ python3 -Bu conformance/wpt.py --collections
 python3 -Bu conformance/wpt.py --storage-properties
 python3 -Bu conformance/wpt.py --inputs
 python3 -Bu conformance/wpt.py --typed-inputs
+python3 -Bu conformance/wpt.py --user-validity
 for engine in chromium firefox webkit; do
     python3 -Bu conformance/wpt.py --collections --reference "$engine"
     python3 -Bu conformance/wpt.py --storage-properties --reference "$engine"
@@ -251,11 +252,15 @@ page uses a detached form, and the selection pages also cover textareas.
 The suite needs no testdriver actions, file picker, HTTPS, or dynamic fixtures.
 The two FileList pages also run in smoke, so do not add their totals twice.
 
-`--typed-inputs` runs 14 checks on eight upstream pages. The vendor hook for
-`test_driver.send_keys` focuses the target and sends printable ASCII or a single
-Backspace through the renderer's keyboard commands. Reference browsers use
-Playwright keyboard input. The hook supports one request at a time in the main
-document. It does not implement the full WebDriver actions protocol.
+`--typed-inputs` runs 15 checks on nine upstream pages. `--user-validity`
+runs 18 checks on five pages, including the same computed-style check after
+an invalid email loses focus and the user corrects it. Three tentative checks
+assume a particular order for editing parts of dates and times.
+
+The testdriver vendor hook sends clicks at WPT's hit-tested coordinates and
+forwards printable ASCII, Backspace and Tab to the renderer. Reference browsers
+use Playwright mouse and keyboard input. The hook supports one request at a
+time in the main document. It does not implement the full WebDriver protocol.
 
 ## Compare synchronous page work
 

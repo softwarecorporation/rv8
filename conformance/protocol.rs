@@ -6,6 +6,7 @@ pub enum Request {
     EvaluateInHostWorld(String),
     Click(f32, f32),
     Type(String),
+    Tab,
     Delete { backward: bool },
 }
 

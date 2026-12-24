@@ -7,6 +7,17 @@ use std::io::{self, BufRead, Write};
 use std::sync::mpsc;
 use std::time::Duration;
 
+fn press(view: &mut ServoRenderer, key: NamedKey, code: Code) {
+    for state in [KeyState::Down, KeyState::Up] {
+        view.handle_key_event(KeyboardEvent {
+            state,
+            code,
+            key: Key::Named(key),
+            ..Default::default()
+        });
+    }
+}
+
 fn execute(view: &mut ServoRenderer, request: Request) -> Reply {
     match request {
         Request::Navigate(url) => view.navigate(&url)?,
@@ -18,21 +29,9 @@ fn execute(view: &mut ServoRenderer, request: Request) -> Reply {
                 view.handle_key_press(&c.to_string());
             }
         }
-        Request::Delete { backward } => {
-            let (key, code) = if backward {
-                (NamedKey::Backspace, Code::Backspace)
-            } else {
-                (NamedKey::Delete, Code::Delete)
-            };
-            for state in [KeyState::Down, KeyState::Up] {
-                view.handle_key_event(KeyboardEvent {
-                    state,
-                    code,
-                    key: Key::Named(key),
-                    ..Default::default()
-                });
-            }
-        }
+        Request::Delete { backward: true } => press(view, NamedKey::Backspace, Code::Backspace),
+        Request::Delete { backward: false } => press(view, NamedKey::Delete, Code::Delete),
+        Request::Tab => press(view, NamedKey::Tab, Code::Tab),
     }
     Ok(String::new())
 }
