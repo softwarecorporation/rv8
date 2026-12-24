@@ -3525,6 +3525,60 @@ mod tests {
 
     #[cfg(feature = "experimental-indexeddb")]
     #[test]
+    fn indexeddb_upgrade_backfills_multi_entry_index_across_batches() -> Result<(), String> {
+        let (address, _server) = start_session_server();
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate(&format!("http://{address}/first"))?;
+        renderer.evaluate_script_sync(
+            r#"(() => {
+                const seed = indexedDB.open('backfill', 1);
+                seed.onupgradeneeded = () => {
+                    const store = seed.result.createObjectStore('rows', {
+                        keyPath: 'meta.id', autoIncrement: true
+                    });
+                    for (let n = 1; n <= 260; n++) {
+                        store.add({n, tags: ['shared', 'shared', 261 - n]});
+                    }
+                };
+                seed.onsuccess = () => {
+                    seed.result.close();
+                    const upgrade = indexedDB.open('backfill', 2);
+                    upgrade.onupgradeneeded = () => {
+                        const store = upgrade.transaction.objectStore('rows');
+                        store.createIndex('byTag', 'tags', {multiEntry: true});
+                    };
+                    upgrade.onsuccess = () => {
+                        upgrade.result.close();
+                        const read = indexedDB.open('backfill');
+                        read.onsuccess = () => {
+                            const db = read.result;
+                            const store = db.transaction('rows').objectStore('rows');
+                            const index = store.index('byTag');
+                            const total = index.count(), shared = index.count('shared');
+                            const first = index.getKey('shared');
+                            const keys = [133, 132, 5, 4, 1].map(tag => index.getKey(tag));
+                            const last = index.get(1);
+                            store.transaction.oncomplete = () => {
+                                window.rows = [total.result, shared.result, first.result,
+                                    ...keys.map(r => r.result), last.result.meta.id, last.result.n,
+                                    first.source === index, last.source === index].join('|');
+                                db.close();
+                            };
+                        };
+                    };
+                };
+            })()"#,
+        )?;
+        wait_for_page_value(
+            &mut renderer,
+            "window.rows",
+            "520|260|1|128|129|256|257|260|260|260|true|true",
+            "backfilled index entries, generated keys and request sources after reopen",
+        )
+    }
+
+    #[cfg(feature = "experimental-indexeddb")]
+    #[test]
     fn indexeddb_assigns_inline_keys_when_the_writer_starts() -> Result<(), String> {
         let (address, _server) = start_session_server();
         let mut renderer = ServoRenderer::new(800, 600)?;

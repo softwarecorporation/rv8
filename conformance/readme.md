@@ -142,8 +142,9 @@ python3 conformance/wpt.py --reference chromium --indexeddb
 The suite checks scheduling across connections, explicit commit, request errors,
 transaction timing, keys and key generators, binary views,
 object-store cursors, updates, deletes, bulk reads, key ranges and all six
-structured clone variants. It does not establish persistence, atomic schema
-upgrades or index support.
+structured clone variants. It also checks upgrade rollback, blocked deletion,
+unique constraints, multi-entry indexes and index `get`, `getKey` and `count`.
+It does not establish persistence across restarts or full index support.
 Run `python3 conformance/compare.py
 target/release/rv8-indexeddb --idb-cursor --engines chromium webkit firefox`
 to compare ascending key-only and descending value walks. The timers exclude
@@ -156,8 +157,12 @@ independence across rows and calls. `--idb-names` reads 64 sorted store names
 4,096 times, checking one rotating entry per read. It verifies retained lists
 across creation, deletion and rename before timing. `--idb-metadata` opens 256
 serial readonly transactions on an empty store, checks handle identity and two
-index definitions in each, and waits for the final completion. RSS snapshots
-include setup and verification.
+index definitions in each, and waits for the final completion. `--idb-index`
+seeds four records per tag in descending primary key order. It calls
+`IDBIndex.getKey()` three times for each of 128 tags and once for each of 128
+missing tags, checking the lowest primary key or `undefined`. Both timers
+include readonly transaction completion but exclude seeding and deletion.
+RSS snapshots include setup and verification.
 Rebuild with `--features servo-render` before running the ordinary renderer again.
 
 Generated pages also receive static `Cross-Origin-Opener-Policy` and
