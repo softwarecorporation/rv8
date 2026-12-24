@@ -634,6 +634,8 @@ SMOKE_MINIMUMS = {
     'webidl/ecmascript-binding/observable-array-ownkeys.window.html': 1,
     'css/cssom/variable-names.html': 6,
     'encoding/api-basics.any.html': 6,
+    'encoding/api-surrogates-utf8.any.html': 6,
+    'encoding/textdecoder-utf16-surrogates.any.html': 10,
     'encoding/textencoder-utf16-surrogates.any.html': 7,
     'encoding/textencoder-constructor-non-utf.any.html': 79,
     'encoding/textdecoder-arguments.any.html': 4,

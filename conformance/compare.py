@@ -216,6 +216,30 @@ def string_reads(evaluate):
     return page_ms, elapsed
 
 
+def string_churn(evaluate, warmup=False):
+    count = 128 if warmup else 16384
+    start = time.perf_counter()
+    result = evaluate(r'''(count => {
+        const el = document.createElement('span');
+        const prefix = 'é\0ÿ'.repeat(340);
+        const start = performance.now();
+        let units = 0;
+        for (let i = 0; i < count; ++i) {
+            const value = prefix + (count + i).toString(16).padStart(4, '0');
+            el.setAttribute('data-value', value);
+            const actual = el.getAttribute('data-value');
+            if (actual !== value) throw Error('incorrect Latin-1 attribute at ' + i);
+            units += actual.length;
+        }
+        return JSON.stringify([performance.now() - start, units]);
+    })(''' + str(count) + ')')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, units = json.loads(result)
+    if units != count * 1024 or not (page_ms > 0 or (warmup and page_ms == 0)):
+        raise RuntimeError(f'invalid attribute churn: {result}')
+    return page_ms, elapsed
+
+
 def encoding(evaluate, iterations=10000):
     script = r'''(n => {
         const encoder = new TextEncoder();
@@ -3236,6 +3260,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         'list-properties': ('50,000 distinct missing NodeList names and 50,000 length reads', list_properties),
         'live-length': ('250,000 live children.length reads with 500 mutations', live_lengths),
         'strings': ('100,000 DOM string reads', string_reads),
+        'string-churn': ('16,384 distinct 1,024-unit Latin-1 attribute writes and checked reads', string_churn),
         'encoding': ('50,000 TextEncoder.encodeInto calls (offset views, UTF-8 boundaries)', encoding),
         'encoder-stream': ('32 sequential TextEncoderStream writes of 8 KiB ASCII (256 KiB), every byte and close checked', encoder_stream),
         'stream-queue': ('200 default ReadableStreams x 100 integer enqueues, desiredSize and close checked; consumption and checksum after page timing', stream_queue),
@@ -3342,6 +3367,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
               'css-adoption': '10 warmup pairs on the same sheets',
               'css-rule-scan': '2 passes over the same rules',
               'css-style-churn': '20 distinct warmup blocks',
+              'string-churn': '128 disjoint attribute values',
               'events': '50 Events',
               'listeners': '100 dispatches, then release warmup target, event and listeners',
               'input-events': '500 dispatches, then remove warmup form and release event and listeners',
@@ -3516,7 +3542,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
                 elif workload == 'text-writes':
                     text_writes(evaluate, 100)
                     evaluate('delete window.compareTextWrites')
-                elif workload in ('css-adoption', 'css-rule-scan', 'css-style-churn'):
+                elif workload in ('css-adoption', 'css-rule-scan', 'css-style-churn', 'string-churn'):
                     measure(evaluate, warmup=True)
                 elif workload == 'listeners':
                     listeners(evaluate, 100)
@@ -3611,6 +3637,8 @@ if __name__ == '__main__':
                            help='read one live collection across alternating appends and removals')
     workloads.add_argument('--strings', dest='workload', action='store_const', const='strings',
                            help='measure repeated attribute and text reads on the warmup DOM')
+    workloads.add_argument('--string-churn', dest='workload', action='store_const', const='string-churn',
+                           help='replace and read back distinct Latin-1 values on one detached element')
     workloads.add_argument('--evaluations', dest='workload', action='store_const', const='evaluations',
                            help='measure 200 sequential host-to-page calls and validate the counter after each')
     workloads.add_argument('--encoding', dest='workload', action='store_const', const='encoding',
