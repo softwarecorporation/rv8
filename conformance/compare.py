@@ -118,6 +118,18 @@ def batch(evaluate, count):
     return page_ms, elapsed
 
 
+def evaluations(evaluate, iterations=200):
+    evaluate('window.evalCount = 0; window.evalStart = performance.now(); 0')
+    start = time.perf_counter()
+    for expected in range(1, iterations + 1):
+        result = evaluate('String(++window.evalCount)')
+        if result != str(expected):
+            raise RuntimeError(f'evaluation {expected} returned {result!r}')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms = float(evaluate('performance.now() - window.evalStart'))
+    return page_ms, elapsed
+
+
 def indexed_reads(evaluate):
     start = time.perf_counter()
     result = evaluate('''(() => {
@@ -1714,6 +1726,7 @@ def compare(runners, workload, rounds):
     samples = {name: [] for name in runners}
     label, measure = {
         'rows': (f'{ROWS} rows', lambda evaluate: batch(evaluate, ROWS)),
+        'evaluations': ('200 sequential script evaluations with each result checked', evaluations),
         'indexed': ('1,500,000 NodeList reads', indexed_reads),
         'list-properties': ('50,000 distinct missing NodeList names and 50,000 length reads', list_properties),
         'live-length': ('250,000 live children.length reads with 500 mutations', live_lengths),
@@ -1756,6 +1769,7 @@ def compare(runners, workload, rounds):
         'detached': ('1,000 unrelated style changes and detached image size reads', detached_reads),
     }[workload]
     warmup = {'encoding': '500 encodeInto calls', 'clone': '100 structuredClone calls',
+              'evaluations': '20 sequential calls',
               'encoder-stream': '2 writes on a separate stream, fully consumed and closed',
               'transfer': '8 transfers on a separate buffer, then release warmup graph',
               'response': '100 empty responses', 'urls': '100 URLs', 'images': '50 detached images',
@@ -1787,7 +1801,9 @@ def compare(runners, workload, rounds):
         workload, '500 warmup rows')
     print(f'{label}, {warmup}')
     page_label, host_label = 'page', 'round trip'
-    if workload == 'encoder-stream':
+    if workload == 'evaluations':
+        page_label, host_label = 'page clock including automation', 'host round trips'
+    elif workload == 'encoder-stream':
         page_label, host_label = 'page through consumption and close', 'host including polls'
     elif workload in ('srcset', 'srcset-short'):
         page_label, host_label = 'page through decode', 'host including polls'
@@ -1798,7 +1814,9 @@ def compare(runners, workload, rounds):
         offset = i % len(names)
         for name in names[offset:] + names[:offset]:
             with runners[name]() as (pid, evaluate):
-                if workload == 'encoding':
+                if workload == 'evaluations':
+                    evaluations(evaluate, 20)
+                elif workload == 'encoding':
                     encoding(evaluate, 100)
                 elif workload == 'encoder-stream':
                     encoder_stream(evaluate, 2)
@@ -1918,6 +1936,8 @@ if __name__ == '__main__':
                            help='read one live collection across alternating appends and removals')
     workloads.add_argument('--strings', dest='workload', action='store_const', const='strings',
                            help='measure repeated attribute and text reads on the warmup DOM')
+    workloads.add_argument('--evaluations', dest='workload', action='store_const', const='evaluations',
+                           help='measure 200 sequential host-to-page calls and validate the counter after each')
     workloads.add_argument('--encoding', dest='workload', action='store_const', const='encoding',
                            help='measure validated TextEncoder.encodeInto with offset views and UTF-8 boundaries')
     workloads.add_argument('--encoder-stream', dest='workload', action='store_const', const='encoder-stream',

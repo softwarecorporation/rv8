@@ -344,6 +344,7 @@ impl RenderingContext for NativeSurfaceRenderingContext {
 
 pub struct ServoRenderer {
     servo: Servo,
+    evaluation_wake: mpsc::Receiver<()>,
     rendering_context: Rc<dyn RenderingContext>,
     #[cfg(all(target_os = "macos", feature = "servo-render"))]
     native_surface: Option<Rc<NativeSurfaceRenderingContext>>,
@@ -414,9 +415,15 @@ impl ServoRenderer {
         preferences.dom_composition_event_enabled = true;
         preferences.dom_offscreen_canvas_enabled = true;
 
+        // One pending wake covers every message until the next spin. Keep the
+        // outer host's notifications independent while a script is in flight.
+        let (notify, evaluation_wake) = mpsc::sync_channel(1);
         let servo = ServoBuilder::default()
             .preferences(preferences)
-            .event_loop_waker(Box::new(EventLoopWakerImpl(Arc::new(wake))))
+            .event_loop_waker(Box::new(EventLoopWakerImpl(Arc::new(move || {
+                let _ = notify.try_send(());
+                wake();
+            }))))
             .build();
 
         let handled: HandledEvents = Default::default();
@@ -427,6 +434,7 @@ impl ServoRenderer {
 
         let renderer = ServoRenderer {
             servo,
+            evaluation_wake,
             rendering_context,
             #[cfg(all(target_os = "macos", feature = "servo-render"))]
             native_surface,
@@ -645,38 +653,14 @@ impl ServoRenderer {
         if tab == 0 {
             return self.evaluate_script_sync(script);
         }
-        use std::sync::mpsc;
         let Some(extra) = self.extra_tabs.get(tab - 1) else {
             return Err(format!("there is no tab {tab}"));
         };
         if extra.last_load_failed {
             return Err("the last load did not finish".to_string());
         }
-        let webview = extra.webview.clone();
-        let (tx, rx) = mpsc::channel();
-        webview.evaluate_javascript(script, move |result| {
-            let _ = tx.send(result);
-        });
-        let deadline = Instant::now() + Duration::from_secs(30);
-        loop {
-            self.servo.spin_event_loop();
-            match rx.recv_timeout(Duration::from_millis(1)) {
-                Ok(result) => {
-                    return match result {
-                        Ok(value) => Ok(js_value_to_string(&value)),
-                        Err(err) => Err(format!("JavaScript evaluation failed: {err:?}")),
-                    };
-                }
-                Err(mpsc::RecvTimeoutError::Timeout) => {
-                    if Instant::now() >= deadline {
-                        return Err("JavaScript evaluation timed out".to_string());
-                    }
-                }
-                Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    return Err("JavaScript evaluation failed: channel disconnected".to_string());
-                }
-            }
-        }
+        self.evaluate_webview(&extra.webview, script, false)
+            .map(|value| js_value_to_string(&value))
     }
 
     pub fn tick(&self) {
@@ -894,18 +878,29 @@ impl ServoRenderer {
     }
 
     fn evaluate_in(&mut self, script: &str, host_world: bool) -> Result<String, String> {
-        use std::sync::mpsc;
+        self.evaluate_current(script, host_world)
+            .map(|value| js_value_to_string(&value))
+    }
 
+    pub fn evaluate_script_value_sync(&mut self, script: &str) -> Result<JsValue, String> {
+        self.evaluate_current(script, false)
+            .map(|value| js_value_from_embedder(&value))
+    }
+
+    fn evaluate_current(&self, script: &str, host_world: bool) -> Result<JSValue, String> {
         if let Some(reason) = self.page_unavailable() {
             return Err(reason);
         }
-        let (tx, rx) = mpsc::channel();
         let Some(webview) = &self.webview else {
             return Err("JavaScript evaluation requested before navigation".to_string());
         };
-        let done = move |result| {
-            let _ = tx.send(result);
-        };
+        self.evaluate_webview(webview, script, host_world)
+    }
+
+    fn evaluate_webview(&self, webview: &WebView, script: &str, host_world: bool) -> Result<JSValue, String> {
+        let reply = Rc::new(Cell::new(None));
+        let slot = reply.clone();
+        let done = move |result| slot.set(Some(result));
         if host_world {
             webview.evaluate_javascript_in_host_world(script, done);
         } else {
@@ -914,56 +909,15 @@ impl ServoRenderer {
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
             self.servo.spin_event_loop();
-            match rx.recv_timeout(Duration::from_millis(1)) {
-                Ok(result) => {
-                    return match result {
-                        Ok(value) => Ok(js_value_to_string(&value)),
-                        Err(err) => Err(format!("JavaScript evaluation failed: {err:?}")),
-                    };
-                }
-                Err(mpsc::RecvTimeoutError::Timeout) => {
-                    if Instant::now() >= deadline {
-                        return Err("JavaScript evaluation timed out".to_string());
-                    }
-                }
-                Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    return Err("JavaScript evaluation failed: channel disconnected".to_string());
-                }
+            if let Some(result) = reply.take() {
+                return result.map_err(|err| format!("JavaScript evaluation failed: {err:?}"));
             }
-        }
-    }
-
-    pub fn evaluate_script_value_sync(&mut self, script: &str) -> Result<JsValue, String> {
-        if let Some(reason) = self.page_unavailable() {
-            return Err(reason);
-        }
-        use std::sync::mpsc;
-
-        let (tx, rx) = mpsc::channel();
-        let Some(webview) = &self.webview else {
-            return Err("JavaScript evaluation requested before navigation".to_string());
-        };
-        webview.evaluate_javascript(script, move |result| {
-            let _ = tx.send(result);
-        });
-        let deadline = Instant::now() + Duration::from_secs(30);
-        loop {
-            self.servo.spin_event_loop();
-            match rx.recv_timeout(Duration::from_millis(1)) {
-                Ok(result) => {
-                    return match result {
-                        Ok(value) => Ok(js_value_from_embedder(&value)),
-                        Err(err) => Err(format!("JavaScript evaluation failed: {err:?}")),
-                    };
-                }
-                Err(mpsc::RecvTimeoutError::Timeout) => {
-                    if Instant::now() >= deadline {
-                        return Err("JavaScript evaluation timed out".to_string());
-                    }
-                }
-                Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    return Err("JavaScript evaluation failed: channel disconnected".to_string());
-                }
+            if Rc::strong_count(&reply) == 1 {
+                return Err("JavaScript evaluation failed: channel disconnected".to_string());
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() || self.evaluation_wake.recv_timeout(remaining).is_err() {
+                return Err("JavaScript evaluation timed out".to_string());
             }
         }
     }

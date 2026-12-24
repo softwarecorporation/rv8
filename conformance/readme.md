@@ -286,6 +286,12 @@ read returns `undefined` and each subsequent `length` read returns 500.
 Use `--live-length` to append and remove one child 250 times. After each
 mutation, 500 reads of the same `children` collection must return 501 or 500
 as appropriate. Page time includes all 500 mutations and 250,000 reads.
+
+Use `--evaluations` to time 200 sequential evaluations after 20 warmup calls.
+Each increments a page counter. The host checks every reply before sending the
+next request. Both clocks include automation, so compare RV8 revisions with
+`--baseline`. Playwright uses a different transport than RV8's renderer pipe.
+
 Use `--encoder-stream` for 32 sequential 8 KiB ASCII writes after warming up
 on a separate two-write stream. Each write has one pending read. Page timing
 includes checking every byte and waiting for both ends to close. Host timing
