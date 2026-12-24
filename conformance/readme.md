@@ -140,11 +140,13 @@ python3 conformance/wpt.py --reference chromium --indexeddb
 ```
 
 The suite checks transaction timing, keys and key generators, binary views,
-object-store cursor movement and all six structured clone variants. It does
+object-store cursor movement, updates, deletes and all six structured clone variants. It does
 not establish persistence or index support. Run `python3 conformance/compare.py
 target/release/rv8-indexeddb --idb-cursor --engines chromium webkit firefox`
 to compare ascending key-only and descending value walks. The timers exclude
-seeding and deletion. RSS snapshots include both the setup and the walks.
+seeding and deletion. Use `--idb-put` instead to time 128 writes of 64 KiB
+objects through transaction completion. A separate read checks every byte and
+view alias. RSS snapshots include setup and verification for both workloads.
 Rebuild with `--features servo-render` before running the ordinary renderer again.
 
 Generated pages also receive static `Cross-Origin-Opener-Policy` and
