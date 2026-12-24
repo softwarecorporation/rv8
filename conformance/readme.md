@@ -154,8 +154,10 @@ records with 64 KiB payloads. Each call checks every key in order. `--idb-values
 reads 128 nested objects 32 times, checking aliases within each clone and
 independence across rows and calls. `--idb-names` reads 64 sorted store names
 4,096 times, checking one rotating entry per read. It verifies retained lists
-across creation, deletion and rename before timing. RSS snapshots include setup
-and verification.
+across creation, deletion and rename before timing. `--idb-metadata` opens 256
+serial readonly transactions on an empty store, checks handle identity and two
+index definitions in each, and waits for the final completion. RSS snapshots
+include setup and verification.
 Rebuild with `--features servo-render` before running the ordinary renderer again.
 
 Generated pages also receive static `Cross-Origin-Opener-Policy` and

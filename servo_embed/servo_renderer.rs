@@ -3409,6 +3409,8 @@ mod tests {
                             s.put('changed', 1).onsuccess = () => {
                                 next.result.deleteObjectStore('s');
                                 const replacement = next.result.createObjectStore('s', {autoIncrement:true});
+                                try { s.get(1); } catch (error) { log.push(error.name); }
+                                try { s.name = 'stale'; } catch (error) { log.push(error.name); }
                                 replacement.add('new').onsuccess = () => next.transaction.abort();
                             };
                         };
@@ -3433,8 +3435,48 @@ mod tests {
         wait_for_page_value(
             &mut renderer,
             "window.rows",
-            r#"["complete","upgrade","original","AbortError",1,["original"],2]"#,
+            r#"["complete","upgrade","original","InvalidStateError","InvalidStateError","AbortError",1,["original"],2]"#,
             "closing writer and aborted schema replacement",
+        )
+    }
+
+    #[cfg(feature = "experimental-indexeddb")]
+    #[test]
+    fn indexeddb_rename_preserves_rows_and_store_local_indexes() -> Result<(), String> {
+        let (address, _server) = start_session_server();
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate(&format!("http://{address}/first"))?;
+        renderer.evaluate_script_sync(
+            r#"(() => {
+                const open = indexedDB.open('rename', 1);
+                open.onupgradeneeded = () => {
+                    const s = open.result.createObjectStore('old', {autoIncrement:true});
+                    s.createIndex('by', 'a');
+                    open.result.createObjectStore('other').createIndex('by', 'b');
+                    s.add({a:42});
+                    s.name = 'new';
+                };
+                open.onsuccess = () => {
+                    open.result.close();
+                    const read = indexedDB.open('rename');
+                    read.onsuccess = () => {
+                        const db = read.result;
+                        const tx = db.transaction(['new', 'other'], 'readwrite');
+                        const s = tx.objectStore('new');
+                        const log = [Array.from(db.objectStoreNames), s.index('by').keyPath,
+                                     tx.objectStore('other').index('by').keyPath];
+                        s.get(1).onsuccess = e => log.push(e.target.result.a);
+                        s.add({a:43}).onsuccess = e => log.push(e.target.result);
+                        tx.oncomplete = () => { db.close(); window.rows = JSON.stringify(log); };
+                    };
+                };
+            })()"#,
+        )?;
+        wait_for_page_value(
+            &mut renderer,
+            "window.rows",
+            r#"[["new","other"],"a","b",42,2]"#,
+            "renamed store rows, generator and scoped index definitions after reopen",
         )
     }
 
