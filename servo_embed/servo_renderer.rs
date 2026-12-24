@@ -3050,6 +3050,30 @@ mod tests {
     }
 
     #[test]
+    fn merged_import_maps_prefer_specific_rules() -> Result<(), String> {
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate(r#"data:text/html,<!doctype html>
+            <script type=importmap>{"imports":{"pkg/":"https://example.org/base/"}}</script>
+            <script type=importmap>{"imports":{
+                "pkg/a":"https://example.org/a",
+                "pkg/lib/":"https://example.org/deep/",
+                "pkg/none":null
+            }}</script>
+            <script type=module>
+                window.resolved = ['pkg/a', 'pkg/lib/a', 'pkg/none', 'pkg/b', 'pkg/lib/../b']
+                    .map(key => {
+                        try { return import.meta.resolve(key); }
+                        catch (error) { return error.name; }
+                    }).join(',');
+            </script>"#)?;
+        assert_eq!(
+            renderer.evaluate_script_sync("window.resolved")?,
+            "https://example.org/a,https://example.org/deep/a,TypeError,https://example.org/base/b,TypeError"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn servo_v8_linking_smoke() {
         let mut renderer = ServoRenderer::new(800, 600).expect("servo renderer");
         renderer

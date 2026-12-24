@@ -870,6 +870,74 @@ def cached_imports(evaluate, count=1000):
     raise TimeoutError('cached imports did not finish')
 
 
+def import_map_resolve(evaluate, warmup=False):
+    keys, calls = (32, 320) if warmup else (1024, 10240)
+    prefix = 'warm-resolve-' if warmup else 'resolve-'
+    script = '''((keys, calls, prefix) => {
+        window.importMapResolveReady = 'pending';
+        if (prefix === 'warm-resolve-') {
+            const imports = {};
+            for (const [name, count] of [['warm-resolve-', 32], ['resolve-', 1024]]) {
+                for (let i = 0; i < count; ++i)
+                    imports[name + i] = 'https://import-map.invalid/target/' + i + '.js';
+            }
+            const map = document.createElement('script');
+            map.type = 'importmap';
+            map.textContent = JSON.stringify({imports});
+            document.head.appendChild(map);
+        }
+        const module = document.createElement('script');
+        module.type = 'module';
+        module.onerror = () => { window.importMapResolveReady = 'module error'; };
+        module.textContent = `(() => {
+            try {
+                const keys = ${keys}, calls = ${calls}, prefix = ${JSON.stringify(prefix)};
+                const names = Array.from({length: keys}, (_, i) => prefix + i);
+                const expected = Array.from({length: keys},
+                    (_, i) => 'https://import-map.invalid/target/' + i + '.js');
+                window.compareImportMapResolve = () => {
+                    let checked = 0, checksum = 0;
+                    const start = performance.now();
+                    for (let k = 0; k < calls; ++k) {
+                        const i = k % keys;
+                        const actual = import.meta.resolve(names[i]);
+                        if (actual !== expected[i])
+                            throw new Error('incorrect resolved URL at ' + k + ': ' + actual);
+                        ++checked;
+                        checksum += i;
+                    }
+                    return JSON.stringify([performance.now() - start, checked, keys, checksum]);
+                };
+                window.importMapResolveReady = 'ready';
+            } catch (error) { window.importMapResolveReady = String(error); }
+        })();`;
+        document.head.appendChild(module);
+        return 'started';
+    })'''
+    if evaluate(f'{script}({keys}, {calls}, {json.dumps(prefix)})') != 'started':
+        raise RuntimeError('import map resolve setup did not start')
+    deadline = time.perf_counter() + 30
+    while time.perf_counter() < deadline:
+        result = evaluate('window.importMapResolveReady')
+        if result == 'ready':
+            break
+        if result != 'pending':
+            raise RuntimeError(f'import map resolve setup failed: {result}')
+        time.sleep(0.005)
+    else:
+        raise TimeoutError('import map resolve module did not become ready')
+    start = time.perf_counter()
+    result = evaluate('window.compareImportMapResolve()')
+    elapsed = (time.perf_counter() - start) * 1000
+    data = json.loads(result)
+    expected = [calls, keys, (calls // keys) * keys * (keys - 1) // 2]
+    if (not isinstance(data, list) or len(data) != 4 or not data[0] >= 0
+            or data[1:] != expected):
+        raise RuntimeError(f'invalid import map resolve: {result}')
+    evaluate('delete window.compareImportMapResolve; delete window.importMapResolveReady')
+    return data[0], elapsed
+
+
 def blob_range(evaluate, reads=64):
     script = '''(n => {
         window.blobRangeResult = 'pending';
@@ -2412,6 +2480,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         'blob-stream': ('drain one pre-created 8 MiB Blob through stream().getReader() until done, retaining arbitrary chunks; every byte, repeated EOF and source/result mutation isolation checked outside page timing', blob_stream),
         'blob-text': ('100 sequential awaited text() reads from one pre-created 64 KiB Blob with UTF-8 BOM, non-ASCII scalars and malformed bytes; full output checked on every read', blob_text),
         'cached-imports': ('1000 awaited imports of a loaded nine-module graph; check namespace identity, live exports and single evaluation', cached_imports),
+        'import-map-resolve': ('10,240 import.meta.resolve calls rotating over 1,024 distinct bare import-map keys; every full URL checked, no fetches', import_map_resolve),
         'blob-range': ('64 sequential awaited fetch Range and arrayBuffer reads of distinct 4 KiB ranges from one pre-created 8 MiB Blob URL; status, lengths, Content-Range and every byte checked outside page timing; URL revoked in finally', blob_range),
         'clone': ('5,000 structuredClone calls (cyclic graph, Date, Map, offset typed array)', structured_clone),
         'transfer': ('128 structuredClone transfers of one 1 MiB ArrayBuffer through successive graphs', structured_transfer),
@@ -2461,6 +2530,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
               'blob-stream': 'one separate 64 KiB Blob stream, fully drained, checked and released',
               'blob-text': '8 reads from a separate 64 KiB Blob, fully checked and released',
               'cached-imports': '20 imports of a separate nine-module graph',
+              'import-map-resolve': '320 checked resolutions over 32 disjoint warmup keys in the same map; map/module setup outside both timers',
               'blob-range': '4 reads from a separate 8 MiB Blob URL, fully checked and revoked',
               'transfer': '8 transfers on a separate buffer, then release warmup graph',
               'response': '100 empty responses', 'urls': '100 URLs', 'images': '50 detached images',
@@ -2519,6 +2589,8 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         page_label, host_label = 'page cached imports and checks', 'host including graph creation and polls'
         if cached_import_batches > 1:
             page_label, host_label = 'total ' + page_label, 'total ' + host_label
+    elif workload == 'import-map-resolve':
+        page_label, host_label = 'page resolution and checks', 'host excluding map/module setup'
     elif workload == 'blob-range':
         page_label, host_label = 'page awaited Range fetch and arrayBuffer reads', 'host including setup, verification, revocation and polls'
     elif workload == 'response-read':
@@ -2554,6 +2626,8 @@ def compare(runners, workload, rounds, cached_import_batches=1):
                     blob_text(evaluate, 8)
                 elif workload == 'cached-imports':
                     cached_imports(evaluate, 20)
+                elif workload == 'import-map-resolve':
+                    import_map_resolve(evaluate, warmup=True)
                 elif workload == 'blob-range':
                     blob_range(evaluate, 4)
                 elif workload == 'clone':
@@ -2702,6 +2776,8 @@ if __name__ == '__main__':
                            help='await 100 text() reads from one 64 KiB Blob with UTF-8 BOM, non-ASCII and malformed bytes, checking the full output each time')
     workloads.add_argument('--cached-imports', dest='workload', action='store_const', const='cached-imports',
                            help='reimport a loaded module graph and verify live bindings and namespace identity')
+    workloads.add_argument('--import-map-resolve', dest='workload', action='store_const', const='import-map-resolve',
+                           help='resolve 1,024 fresh bare import-map keys 10 times each in an inline module, checking every URL; map/module setup outside both timers, no fetches')
     workloads.add_argument('--blob-range', dest='workload', action='store_const', const='blob-range',
                            help='await 64 fetch Range and arrayBuffer reads of distinct 4 KiB ranges from one pre-created 8 MiB Blob URL; check status, lengths, Content-Range and bytes outside page timing, then revoke in finally')
     workloads.add_argument('--clone', dest='workload', action='store_const', const='clone',

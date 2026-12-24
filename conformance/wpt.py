@@ -123,11 +123,68 @@ MODULE_METADATA_MINIMUMS = {
     'workers/modules/shared-worker-import-meta.html': 3,
 }
 SCRIPT_ELEMENT = 'html/semantics/scripting-1/the-script-element/'
+MODULE_GRAPH_MINIMUMS = {
+    SCRIPT_ELEMENT + 'import-attributes/dynamic-import-with-attributes-argument.any.html': 3,
+    **{SCRIPT_ELEMENT + 'import-attributes/' + page + '.html': 1 for page in (
+        'empty-attributes-clause', 'invalid-import-errors-order', 'invalid-type-attribute-error',
+        'unsupported-attribute',
+    )},
+    SCRIPT_ELEMENT + 'module/imports.html': 5,
+    **{SCRIPT_ELEMENT + 'module/' + page + '.html': 1 for page in (
+        'nested-imports', 'slow-cycle', 'error-and-slow-dependency', 'specifier-error',
+        'dynamic-import/microtasks/with-import-assertions.any',
+        'late-namespace-request', 'late-star-export-request', 'currentScript-null',
+        'module-vs-script-1', 'module-vs-script-2', 'import-subgraph-404',
+        'inline-async-onload', 'inline-no-async-onload', 'inline-defer-onload', 'nomodule-attribute',
+    )},
+    # Report both legacy precedence failures as-is: web-platform-tests/wpt#53447.
+    **{f'{SCRIPT_ELEMENT}module/{group}-{i}.html': 1 for group, count in {
+        'single-evaluation': 2, 'duplicated-imports': 2, 'choice-of-error': 3,
+        'compilation-error': 2, 'instantiation-error': 8, 'evaluation-error': 5,
+        'error-type': 3,
+    }.items() for i in range(1, count + 1)},
+}
 JSON_MODULE_MINIMUMS = {
     SCRIPT_ELEMENT + 'json-module/' + page + '.html': minimum for page, minimum in {
         'charset': 5, 'charset-bom.any': 3, 'invalid-content-type.any': 100,
         'load-error-events': 8, 'module': 1, 'non-object.any': 5, 'parse-error': 1,
         'repeated-imports.any': 5, 'script-element-json-src': 1, 'valid-content-type': 8,
+    }.items()
+}
+# Pinned static pages, not the data-driven iframe runner or host substitutions.
+IMPORT_MAP_MINIMUMS = {
+    'import-maps/' + page + '.html': minimum for page, minimum in {
+        'multiple-import-maps/already-resolved-dropped': 1,
+        'multiple-import-maps/basic': 1,
+        'multiple-import-maps/conflict-first-persists': 3,
+        'multiple-import-maps/resolution-consistency-in-module-tree': 1,
+        'multiple-import-maps/resolution-consistency-in-module-tree-inline': 1,
+        'multiple-import-maps/scope-ordering': 1,
+        'multiple-import-maps/scope-ordering-reverse': 1,
+        'multiple-import-maps/url-resolution-conflict': 1,
+        'multiple-import-maps/with-errors': 1,
+        'module-map-key': 1,
+        'dynamic-module-map-key': 5,
+        'static-after-innerText': 1,
+        'not-as-classic-script': 5,
+        'external-import-map-errors': 3,
+        'script-supports-importmap': 2,
+        'dynamic-integrity': 12,
+        'static-integrity': 5,
+        'nonimport-integrity': 10,
+        'no-referencing-script-integrity': 1,
+        'no-referencing-script-integrity-valid': 1,
+        'not-overridden/dynamic': 2,
+        'not-overridden/prefix': 2,
+        'not-overridden/script-descendent': 1,
+        'not-overridden/url-resolution-conflict': 1,
+        'not-overridden/integrity': 1,
+        'acquiring/script-tag-inline': 1,
+        'csp/nonce': 1,
+        'csp/nonce-failure': 1,
+        'csp/hash': 1,
+        'csp/hash-failure': 1,
+        'csp/unsafe-inline': 1,
     }.items()
 }
 # All pinned Headers window pages; the original inspect-headers.py handles echoes.
@@ -603,7 +660,9 @@ PAGE_MINIMUMS = {
     **WORKER_MINIMUMS,
     **IMPORT_MINIMUMS,
     **MODULE_METADATA_MINIMUMS,
+    **MODULE_GRAPH_MINIMUMS,
     **JSON_MODULE_MINIMUMS,
+    **IMPORT_MAP_MINIMUMS,
     'encoding/idlharness.any.html': 57,
 }
 
@@ -748,7 +807,8 @@ class WPTServer(ThreadingHTTPServer):
 
 class FixtureQuery(dict):
     # The pinned fixture uses the first value, including blank query parameters.
-    first = dict.__getitem__
+    def first(self, key, default=...):
+        return self[key] if default is ... else self.get(key, default)
 
 
 class FixtureHeaders:
@@ -807,8 +867,38 @@ class Handler(BaseHTTPRequestHandler):
         name = unquote(url.path).lstrip('/')
         body = self.server.generated.get(name)
         content_type = mimetypes.guess_type(name)[0] or 'application/octet-stream'
-        # Only serve the pinned JSON fixtures. Never open an arbitrary query path.
-        if name == SCRIPT_ELEMENT + 'serve-with-content-type.py':
+        delay = 0
+        if name in ('import-maps/resources/log.js', 'import-maps/resources/log.sub.js'):
+            params = parse_qs(url.query, keep_blank_values=True)
+            expected = {'pipe', 'name'} if name.endswith('/log.js') else {'name'}
+            if (set(params) != expected or any(len(values) != 1 for values in params.values())
+                    or params.get('pipe', ['sub']) != ['sub']
+                    or not re.fullmatch(r'[A-Za-z0-9_-]+', params.get('name', [''])[0])):
+                self.send_error(400)
+                return
+            # Preserve the original bytes (including the newline) for SRI tests.
+            body = local_file(name).read_bytes().replace(b'{{GET[name]}}', params['name'][0].encode('ascii'))
+        elif name == 'import-maps/resources/importer.sub.js':
+            params = parse_qs(url.query, keep_blank_values=True)
+            if (set(params) != {'pipe', 'name'} or params['name'] != ['../resources/log.sub.js?name=A']
+                    or params['pipe'] not in (['trickle(d0.5)'], ['trickle(d1)'])):
+                self.send_error(400)
+                return
+            delay = 0.5 if params['pipe'] == ['trickle(d0.5)'] else 1
+            body = local_file(name).read_bytes().replace(b'{{GET[name]}}', params['name'][0].encode('ascii'))
+        elif name.startswith('import-maps/') and ('.sub.' in name or 'pipe' in parse_qs(url.query, keep_blank_values=True)):
+            # Unsupported substitutions and delays must fail, not silently serve
+            # an unexpanded fixture or turn a timing assertion into a false pass.
+            self.send_error(400)
+            return
+        elif name == SCRIPT_ELEMENT + 'module/resources/delayed-modulescript.py' and not url.query:
+            # These graph tests request only the fixture's default delay.
+            fixture = runpy.run_path(str(WPT / SCRIPT_ELEMENT / 'module/resources/delayed-modulescript.py'))
+            headers, source = fixture['main'](SimpleNamespace(GET=FixtureQuery()), None)
+            content_type = dict(headers)[b'Content-type'].decode('ascii')
+            body = source.encode()
+        elif name == SCRIPT_ELEMENT + 'serve-with-content-type.py':
+            # Only serve the pinned JSON fixtures. Never open an arbitrary query path.
             params = parse_qs(url.query, encoding='latin-1')
             filename = params.get('fn', [''])[0]
             if filename not in ('json-module/module.json', 'json-module/utf-8.json',
@@ -883,6 +973,8 @@ class Handler(BaseHTTPRequestHandler):
         for key, value in self.server.generated_headers.get(name, []):
             self.send_header(key, value)
         self.end_headers()
+        if delay:
+            time.sleep(delay)
         self.wfile.write(body)
 
     def log_message(self, *args):
@@ -1079,8 +1171,12 @@ def main():
                         help='run dynamic module resolution, timing, failure and worker tests')
     suites.add_argument('--module-metadata', action='store_const', dest='selection', const=MODULE_METADATA_MINIMUMS,
                         help='run import.meta and top-level await tests in documents and workers')
+    suites.add_argument('--module-graphs', action='store_const', dest='selection', const=MODULE_GRAPH_MINIMUMS,
+                        help='run cyclic module, single evaluation and graph error tests')
     suites.add_argument('--json-modules', action='store_const', dest='selection', const=JSON_MODULE_MINIMUMS,
                         help='run JSON module parsing, MIME, encoding and module map tests')
+    suites.add_argument('--import-maps', action='store_const', dest='selection', const=IMPORT_MAP_MINIMUMS,
+                        help='run pinned static import map, merging, module map key, integrity and CSP tests')
     suites.add_argument('--search-params', action='store_const', dest='selection', const=SEARCH_PARAMS_MINIMUMS,
                         help='run URLSearchParams window tests and URL integration')
     suites.add_argument('--urls', action='store_const', dest='selection', const=URL_MINIMUMS,
