@@ -152,6 +152,29 @@ def indexed_reads(evaluate):
     return page_ms, elapsed
 
 
+def list_search(evaluate):
+    start = time.perf_counter()
+    result = evaluate('''(() => {
+        const rows = document.querySelectorAll('main div');
+        const needle = document.querySelector('main').children[50];
+        if (rows.length !== 500 || !needle) throw Error('missing rows');
+        const search = () => Array.prototype.indexOf.call(rows, needle);
+        let matches = 0;
+        const start = performance.now();
+        for (let i = 0; i < 25000; ++i) matches += search() === 50;
+        Object.defineProperty(rows, 'length', {get() { return 10; }});
+        for (let i = 0; i < 25000; ++i) matches += search() === -1;
+        const elapsed = performance.now() - start;
+        if (!(50 in rows) || rows[50] !== needle || 500 in rows) throw Error('incorrect bounds');
+        return JSON.stringify([elapsed, matches]);
+    })()''')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, matches = json.loads(result)
+    if matches != 50000 or not page_ms > 0:
+        raise RuntimeError(f'invalid NodeList searches: {result}')
+    return page_ms, elapsed
+
+
 def list_properties(evaluate):
     start = time.perf_counter()
     result = evaluate('''(() => {
@@ -3461,6 +3484,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         'rows': (f'{ROWS} rows', lambda evaluate: batch(evaluate, ROWS)),
         'evaluations': ('200 sequential script evaluations with each result checked', evaluations),
         'indexed': ('1,500,000 NodeList reads', indexed_reads),
+        'list-search': ('50,000 indexOf calls on a static NodeList, shadowing length halfway through', list_search),
         'list-properties': ('50,000 distinct missing NodeList names and 50,000 length reads', list_properties),
         'live-length': ('250,000 live children.length reads with 500 mutations', live_lengths),
         'strings': ('100,000 DOM string reads', string_reads),
@@ -3849,6 +3873,8 @@ if __name__ == '__main__':
     workloads = parser.add_mutually_exclusive_group()
     workloads.add_argument('--indexed', dest='workload', action='store_const', const='indexed',
                            help='measure NodeList reads on the warmup DOM')
+    workloads.add_argument('--list-search', dest='workload', action='store_const', const='list-search',
+                           help='search a static NodeList before and after overriding its length getter')
     workloads.add_argument('--list-properties', dest='workload', action='store_const', const='list-properties',
                            help='alternate unique missing names and length on a static NodeList')
     workloads.add_argument('--live-length', dest='workload', action='store_const', const='live-length',

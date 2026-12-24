@@ -1792,6 +1792,21 @@ mod tests {
             (
                 "(() => {
                     const list = document.querySelectorAll('button');
+                    const rects = list[0].getClientRects();
+                    const sheet = new CSSStyleSheet();
+                    sheet.replaceSync('button {color:red}');
+                    const rules = sheet.cssRules;
+                    return [Object.create(list)[0] === list.item(0),
+                            Object.create(rects)[0] instanceof DOMRect,
+                            Object.create(rules)[0] === rules.item(0),
+                            Reflect.get(list, '0', rules) === list.item(0),
+                            0 in rects, 1 in rules].join();
+                })()",
+                "true,true,true,true,true,false",
+            ),
+            (
+                "(() => {
+                    const list = document.querySelectorAll('button');
                     const calls = [];
                     Object.setPrototypeOf(list, new Proxy({}, {
                         has() { calls.push('has'); return false; },
@@ -4404,7 +4419,13 @@ mod tests {
             if (!check(50, 100, 54, 105)) return 'padding';
             outer.style.height = '160px';
             outer.style.width = '240px';
-            return check(80, 120, 84, 125) ? 'ok' : 'resize';
+            if (!check(80, 120, 84, 125)) return 'resize';
+            child.style.display = 'inline-block';
+            child.style.verticalAlign = 'top';
+            const spacer = document.createElement('div');
+            spacer.style.height = '20px';
+            child.before(spacer);
+            return check(80, 120, 84, 125) ? 'ok' : 'anonymous line';
         })()"#)?;
         assert_eq!(result, "ok");
         Ok(())
@@ -4448,6 +4469,26 @@ mod tests {
             text.data = 'é\0界';
             text.appendData('!');
             if (text.data !== 'é\0界!') return 'setter and method';
+            return 'ok';
+        })()"#)?;
+        assert_eq!(result, "ok");
+        Ok(())
+    }
+
+    #[test]
+    fn mathml_inline_style_stays_live_across_assignment_and_attribute_edits() -> Result<(), String> {
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate("data:text/html,<body></body>")?;
+        let result = renderer.evaluate_script_sync(r#"(() => {
+            if (!Object.hasOwn(MathMLElement.prototype, 'style')) return 'prototype';
+            const mi = document.createElementNS('http://www.w3.org/1998/Math/MathML', 'mi');
+            const style = mi.style;
+            mi.style = 'color: red';
+            if (mi.style !== style || style.color !== 'red') return 'forwarded assignment';
+            mi.setAttribute('style', 'color: blue');
+            if (style.color !== 'blue') return 'attribute edit';
+            style.color = 'green';
+            if (mi.getAttribute('style') !== 'color: green;') return 'declaration edit';
             return 'ok';
         })()"#)?;
         assert_eq!(result, "ok");
