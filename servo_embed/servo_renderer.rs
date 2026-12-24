@@ -4165,6 +4165,32 @@ mod tests {
     }
 
     #[test]
+    fn computed_property_names_follow_inheritance_and_live_edits() -> Result<(), String> {
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate("data:text/html,<style>b::before { content:'x'; --pseudo: 1 }</style><body><div><b></b></div></body>")?;
+        let result = renderer.evaluate_script_sync(r#"(() => {
+            const el = document.querySelector('b'), parent = el.parentElement;
+            parent.style.cssText = Array.from({length: 16}, (_, i) => `--k${i}: ${i}`).join(';');
+            el.style.cssText = '--k0: 99; --k1: var(--missing); --empty: ;';
+            const style = getComputedStyle(el);
+            const names = s => Array.from(s).filter(n => n.startsWith('--'));
+            const initial = names(style);
+            if (initial.length !== 16 || new Set(initial).size !== 16 ||
+                initial.includes('--k1') || !initial.includes('--empty')) return 'override';
+            if (!names(getComputedStyle(el, '::before')).includes('--pseudo')) return 'pseudo';
+            el.style.removeProperty('--k1');
+            if (!names(style).includes('--k1')) return 'removed';
+            parent.style.display = 'none';
+            parent.style.setProperty('--hidden', '1');
+            if (!names(style).includes('--hidden')) return 'hidden';
+            if (style[style.length] !== undefined || style.item(style.length) !== '') return 'bounds';
+            return 'ok';
+        })()"#)?;
+        assert_eq!(result, "ok");
+        Ok(())
+    }
+
+    #[test]
     fn stylesheet_titles_follow_owners_without_replacing_the_sheet() -> Result<(), String> {
         let mut renderer = ServoRenderer::new(800, 600)?;
         renderer.navigate("data:text/html,<body><div></div></body>")?;
