@@ -143,7 +143,8 @@ The suite checks scheduling across connections, explicit commit, request errors,
 transaction timing, keys and key generators, binary views,
 object-store cursors, updates, deletes, bulk reads, key ranges and all six
 structured clone variants. It also checks upgrade rollback, blocked deletion,
-unique constraints, multi-entry indexes and index `get`, `getKey` and `count`.
+unique constraints, multi-entry indexes, index cursors, bulk index reads,
+request event propagation and index `get`, `getKey` and `count`.
 It does not establish persistence across restarts or full index support.
 Run `python3 conformance/compare.py
 target/release/rv8-indexeddb --idb-cursor --engines chromium webkit firefox`

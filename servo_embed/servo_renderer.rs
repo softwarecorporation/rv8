@@ -3525,6 +3525,48 @@ mod tests {
 
     #[cfg(feature = "experimental-indexeddb")]
     #[test]
+    fn indexeddb_success_reaches_capture_listeners_without_target_listeners() -> Result<(), String> {
+        let (address, _server) = start_session_server();
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate(&format!("http://{address}/first"))?;
+        renderer.evaluate_script_sync(
+            r#"(() => {
+                const open = indexedDB.open('capture', 1);
+                open.onupgradeneeded = () => open.result.createObjectStore('rows');
+                open.onsuccess = () => {
+                    const db = open.result, log = [];
+                    function write(key, parent) {
+                        const tx = db.transaction('rows', 'readwrite');
+                        const store = tx.objectStore('rows');
+                        const request = store.add('value', key);
+                        if (parent) {
+                            const target = parent === 'db' ? db : tx;
+                            target.addEventListener('success', event => {
+                                log.push(parent, event.target === request, event.isTrusted);
+                            }, {capture: true, once: true});
+                        }
+                        tx.oncomplete = () => {
+                            log.push(request.readyState, request.result,
+                                request.source === store, request.transaction === tx);
+                            if (key === 1) write(2, 'tx');
+                            else if (key === 2) write(3, 'db');
+                            else { db.close(); window.rows = log.join('|'); }
+                        };
+                    }
+                    write(1);
+                };
+            })()"#,
+        )?;
+        wait_for_page_value(
+            &mut renderer,
+            "window.rows",
+            "done|1|true|true|tx|true|true|done|2|true|true|db|true|true|done|3|true|true",
+            "completed results and capture-only IndexedDB success listeners",
+        )
+    }
+
+    #[cfg(feature = "experimental-indexeddb")]
+    #[test]
     fn indexeddb_upgrade_backfills_multi_entry_index_across_batches() -> Result<(), String> {
         let (address, _server) = start_session_server();
         let mut renderer = ServoRenderer::new(800, 600)?;
