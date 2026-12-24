@@ -103,6 +103,8 @@ INDEXEDDB_MINIMUMS = {
     'IndexedDB/upgrade-transaction-deactivation-timing.any.html': 3,
     'IndexedDB/abort-in-initial-upgradeneeded.any.html': 1,
     'IndexedDB/close-in-upgradeneeded.any.html': 1,
+    'IndexedDB/idbdatabase_close.any.html': 2,
+    'IndexedDB/idbversionchangeevent.any.html': 1,
     'IndexedDB/fire-upgradeneeded-event-exception.any.html': 6,
     'IndexedDB/idbrequest-onupgradeneeded.any.html': 4,
     'IndexedDB/upgrade-transaction-lifecycle-backend-aborted.any.html': 2,

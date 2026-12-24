@@ -3386,6 +3386,49 @@ mod tests {
 
     #[cfg(feature = "experimental-indexeddb")]
     #[test]
+    fn indexeddb_delete_waits_for_open_connection_and_writer_before_reopening() -> Result<(), String> {
+        let (address, _server) = start_session_server();
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate(&format!("http://{address}/first"))?;
+        renderer.evaluate_script_sync(
+            r#"(() => {
+                const log = [];
+                const record = e => log.push(e.type, e.oldVersion, e.newVersion === null);
+                const first = indexedDB.open('delete', 3);
+                first.onupgradeneeded = () => first.result.createObjectStore('s');
+                first.onsuccess = () => {
+                    const db = first.result;
+                    db.onversionchange = record;
+                    const deletion = indexedDB.deleteDatabase('delete');
+                    deletion.onblocked = e => {
+                        record(e);
+                        const tx = db.transaction('s', 'readwrite');
+                        tx.oncomplete = () => log.push('complete');
+                        tx.objectStore('s').put('pending', 1).onsuccess = () => log.push('write');
+                        db.close();
+                    };
+                    deletion.onsuccess = record;
+                    const reopen = indexedDB.open('delete');
+                    reopen.onupgradeneeded = e => {
+                        log.push(e.type, e.oldVersion, e.newVersion, reopen.result.objectStoreNames.length);
+                    };
+                    reopen.onsuccess = () => {
+                        reopen.result.close();
+                        window.rows = JSON.stringify(log);
+                    };
+                };
+            })()"#,
+        )?;
+        wait_for_page_value(
+            &mut renderer,
+            "window.rows",
+            r#"["versionchange",3,true,"blocked",3,true,"write","complete","success",3,true,"upgradeneeded",0,1,0]"#,
+            "blocked delete waits for the closing writer before a queued open creates a fresh database",
+        )
+    }
+
+    #[cfg(feature = "experimental-indexeddb")]
+    #[test]
     fn indexeddb_upgrade_waits_for_closing_writer_and_restores_deleted_rows() -> Result<(), String> {
         let (address, _server) = start_session_server();
         let mut renderer = ServoRenderer::new(800, 600)?;
