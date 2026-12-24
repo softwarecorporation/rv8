@@ -3694,6 +3694,49 @@ mod tests {
 
     #[cfg(feature = "experimental-indexeddb")]
     #[test]
+    fn indexeddb_generators_follow_successful_writes_across_store_switches() -> Result<(), String> {
+        let (address, _server) = start_session_server();
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate(&format!("http://{address}/first"))?;
+        renderer.evaluate_script_sync(
+            r#"(() => {
+                const open = indexedDB.open('generators');
+                open.onupgradeneeded = () => {
+                    for (const name of ['a', 'b']) {
+                        const store = open.result.createObjectStore(name, {autoIncrement: true});
+                        store.createIndex('unique', 'tag', {unique: true});
+                    }
+                };
+                open.onsuccess = () => {
+                    const db = open.result;
+                    const tx = db.transaction(['a', 'b'], 'readwrite');
+                    const a = tx.objectStore('a'), b = tx.objectStore('b');
+                    const first = a.add({tag: 'x'});
+                    const duplicate = a.add({tag: 'x'}, 100);
+                    duplicate.onerror = e => {
+                        e.preventDefault();
+                        const next = a.add({tag: 'y'});
+                        const other = b.add({tag: 'x'});
+                        const last = a.add({tag: 'z'});
+                        tx.oncomplete = () => {
+                            window.keys = [duplicate.error.name, first.result, next.result,
+                                other.result, last.result].join('|');
+                            db.close();
+                        };
+                    };
+                };
+            })()"#,
+        )?;
+        wait_for_page_value(
+            &mut renderer,
+            "window.keys",
+            "ConstraintError|1|2|1|3",
+            "a canceled unique constraint error must not advance either store's generator",
+        )
+    }
+
+    #[cfg(feature = "experimental-indexeddb")]
+    #[test]
     fn indexeddb_registers_writers_before_their_first_request() -> Result<(), String> {
         let (address, _server) = start_session_server();
         let mut renderer = ServoRenderer::new(800, 600)?;
