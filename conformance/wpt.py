@@ -94,6 +94,10 @@ WORKER_MINIMUMS = {
     'workers/interfaces/WorkerGlobalScope/close/sending-messages.html': 1,
     'workers/nested_worker_terminate_from_document.html': 1,
 }
+WORKER_MICROTASK_MINIMUMS = {
+    'html/webappapis/microtask-queuing/queue-microtask.any.worker.html': 5,
+    'html/webappapis/microtask-queuing/queue-microtask-exceptions.any.worker.html': 1,
+}
 DYNAMIC_IMPORT = 'html/semantics/scripting-1/the-script-element/module/dynamic-import/'
 IMPORT_MINIMUMS = {
     DYNAMIC_IMPORT + 'dynamic-imports.html': 1,
@@ -664,6 +668,7 @@ PAGE_MINIMUMS = {
     **HEADER_MINIMUMS,
     **BLOB_URL_MINIMUMS,
     **WORKER_MINIMUMS,
+    **WORKER_MICROTASK_MINIMUMS,
     **IMPORT_MINIMUMS,
     **MODULE_METADATA_MINIMUMS,
     **MODULE_GRAPH_MINIMUMS,
@@ -1181,6 +1186,9 @@ def main():
                         help='run Blob URL formatting, Fetch ranges, and Fetch and XHR lifetime tests')
     suites.add_argument('--workers', action='store_const', dest='selection', const=WORKER_MINIMUMS,
                         help='run dedicated worker Blob URL, messaging, structured clone and close tests')
+    suites.add_argument('--worker-microtasks', action='store_const', dest='selection',
+                        const=WORKER_MICROTASK_MINIMUMS,
+                        help='run queueMicrotask ordering and exception tests in dedicated workers')
     suites.add_argument('--imports', action='store_const', dest='selection', const=IMPORT_MINIMUMS,
                         help='run dynamic module resolution, timing, failure and worker tests')
     suites.add_argument('--module-metadata', action='store_const', dest='selection', const=MODULE_METADATA_MINIMUMS,
@@ -1257,6 +1265,22 @@ def main():
     generated_headers = {}
     pages = []
     for page in args.pages:
+        if page in WORKER_MICROTASK_MINIMUMS:
+            # WPT's classic worker wrappers for these two scripts (no META dependencies).
+            worker = page.removesuffix('.html') + '.js'
+            script = page.removesuffix('.worker.html') + '.js'
+            if not local_file(script):
+                parser.error(f'missing worker test: {script}')
+            generated[page] = f'''<!doctype html><meta charset=utf-8>
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<div id=log></div><script>fetch_tests_from_worker(new Worker("/{worker}"));</script>'''.encode()
+            generated[worker] = f'''self.GLOBAL = {{isWindow: () => false, isWorker: () => true, isShadowRealm: () => false}};
+importScripts("/resources/testharness.js");
+importScripts("/{script}");
+done();'''.encode()
+            pages.append(page)
+            continue
         if page.endswith(('.any.html', '.window.html')) and not local_file(page):
             script = page.removesuffix('.html') + '.js'
             if not Path(page).is_absolute() and local_file(script):
