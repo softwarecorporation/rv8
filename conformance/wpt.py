@@ -114,6 +114,14 @@ IMPORT_MINIMUMS = {
     'workers/modules/dedicated-worker-parse-error-failure.html': 2,
     'workers/modules/dedicated-worker-options-type.html': 5,
 }
+MODULE_METADATA_MINIMUMS = {
+    'html/semantics/scripting-1/the-script-element/module/import-meta/import-meta-url.html': 6,
+    'html/semantics/scripting-1/the-script-element/module/import-meta/import-meta-resolve-importmap.html': 4,
+    'html/semantics/scripting-1/the-script-element/module/import-meta/import-meta-resolve-multiple-scripts.html': 3,
+    'html/semantics/scripting-1/the-script-element/module/top-level-await/sibling-imports-not-blocked.any.html': 2,
+    'workers/modules/dedicated-worker-import-meta.html': 3,
+    'workers/modules/shared-worker-import-meta.html': 3,
+}
 # All pinned Headers window pages; the original inspect-headers.py handles echoes.
 # headers-no-cors registers 19 more tests after loading its static JSON fixture.
 HEADER_MINIMUMS = {
@@ -586,6 +594,7 @@ PAGE_MINIMUMS = {
     **BLOB_URL_MINIMUMS,
     **WORKER_MINIMUMS,
     **IMPORT_MINIMUMS,
+    **MODULE_METADATA_MINIMUMS,
     'encoding/idlharness.any.html': 57,
 }
 
@@ -1016,6 +1025,8 @@ def main():
                         help='run dedicated worker Blob URL, messaging, structured clone and close tests')
     suites.add_argument('--imports', action='store_const', dest='selection', const=IMPORT_MINIMUMS,
                         help='run dynamic module resolution, timing, failure and worker tests')
+    suites.add_argument('--module-metadata', action='store_const', dest='selection', const=MODULE_METADATA_MINIMUMS,
+                        help='run import.meta and top-level await tests in documents and workers')
     suites.add_argument('--search-params', action='store_const', dest='selection', const=SEARCH_PARAMS_MINIMUMS,
                         help='run URLSearchParams window tests and URL integration')
     suites.add_argument('--urls', action='store_const', dest='selection', const=URL_MINIMUMS,
