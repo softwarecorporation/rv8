@@ -7805,6 +7805,7 @@ dependencies = [
  "malloc_size_of_derive",
  "rustc-hash 2.1.2",
  "serde",
+ "serde_bytes",
  "servo-base",
  "servo-canvas-traits",
  "servo-config",
