@@ -2323,6 +2323,52 @@ def text_writes(evaluate, count=15000):
     return page_ms, elapsed
 
 
+def css_adoption(evaluate, warmup=False):
+    if warmup:
+        result = evaluate('''(() => {
+            const main = document.querySelector('main');
+            const sheet = i => {
+                const s = new CSSStyleSheet();
+                s.replaceSync(`main { color: rgb(${i}, 1, 2) }`);
+                return s;
+            };
+            const retained = Array.from({length: 64}, (_, i) => sheet(i));
+            const extra = sheet(64);
+            document.adoptedStyleSheets = retained;
+            const list = document.adoptedStyleSheets;
+            window.compareCssAdoption = n => {
+                let completed = 0;
+                const start = performance.now();
+                for (let i = 0; i < n; ++i) {
+                    const length = list.push(extra);
+                    if (list.pop() === extra && length === 65) ++completed;
+                }
+                const elapsed = performance.now() - start;
+                if (list !== document.adoptedStyleSheets || list.length !== 64 ||
+                    !retained.every((s, i) => list[i] === s) || document.styleSheets.length !== 0)
+                    throw new Error('incorrect retained adopted stylesheets');
+                const color = () => getComputedStyle(main).color;
+                const restored = color();
+                list.push(extra);
+                const override = color();
+                list.pop();
+                return JSON.stringify([elapsed, completed, restored, override, color()]);
+            };
+            return 'ready';
+        })()''')
+        if result != 'ready':
+            raise RuntimeError(f'CSS adoption setup failed: {result}')
+    pairs = 10 if warmup else 200
+    start = time.perf_counter()
+    result = evaluate(f'window.compareCssAdoption({pairs})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, completed, *colors = json.loads(result)
+    if (completed != pairs or not page_ms >= 0 or
+            colors != ['rgb(63, 1, 2)', 'rgb(64, 1, 2)', 'rgb(63, 1, 2)']):
+        raise RuntimeError(f'invalid CSS adoption batch: {result}')
+    return page_ms, elapsed
+
+
 def collections(evaluate, iterations=20000):
     script = '''(n => {
         const root = document.querySelector('main');
@@ -3156,6 +3202,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         'live-tags': ('20,000 alternating getElementsByTagName calls on one detached root with live mutation checks', live_tags),
         'observer': ('10,000 unrelated text data changes at depth 100 with a live detached MutationObserver', observer),
         'text-writes': ('15,000 data writes on distinct preallocated detached text nodes without ranges', text_writes),
+        'css-adoption': ('200 adoptedStyleSheets push/pop pairs over 64 retained sheets, identities and cascade checked after page timing', css_adoption),
         'collections': ('20,000 distinct NodeLists with alternating selectors and indexed reads', collections),
         'events': ('20,000 Event constructions, own isTrusted descriptors and value checks', events),
         'listeners': ('20,000 dispatches of one Event on one EventTarget, 40,000 listener calls', listeners),
@@ -3218,6 +3265,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
               'live-tags': '80 tag calls, then release warmup detached DOM closure',
               'observer': '100 changes, then disconnect and release warmup observer and trees',
               'text-writes': '100 text writes, then release warmup detached nodes and closure',
+              'css-adoption': '10 warmup pairs on the same sheets',
               'events': '50 Events',
               'listeners': '100 dispatches, then release warmup target, event and listeners',
               'input-events': '500 dispatches, then remove warmup form and release event and listeners',
@@ -3296,6 +3344,8 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         page_label, host_label = 'page index key reads and checks through transaction completion', 'host including polls, excluding setup and deletion'
     elif workload == 'response-read':
         page_label, host_label = 'page arrayBuffer consumption', 'host including setup, verification and polls'
+    elif workload == 'css-adoption':
+        page_label, host_label = 'page push/pop and return checks', 'host including identity and cascade checks'
     elif workload in ('srcset', 'srcset-short'):
         page_label, host_label = 'page through decode', 'host including polls'
     elif workload == 'frames':
@@ -3386,6 +3436,8 @@ def compare(runners, workload, rounds, cached_import_batches=1):
                 elif workload == 'text-writes':
                     text_writes(evaluate, 100)
                     evaluate('delete window.compareTextWrites')
+                elif workload == 'css-adoption':
+                    measure(evaluate, warmup=True)
                 elif workload == 'listeners':
                     listeners(evaluate, 100)
                     evaluate('delete window.compareListeners')
@@ -3557,6 +3609,8 @@ if __name__ == '__main__':
                            help='change unrelated detached text data 10,000 times at depth 100 with a live MutationObserver and validate records')
     workloads.add_argument('--text-writes', dest='workload', action='store_const', const='text-writes',
                            help='set data on 15,000 distinct preallocated detached text nodes without ranges, then validate values and a positive live Range')
+    workloads.add_argument('--css-adoption', dest='workload', action='store_const', const='css-adoption',
+                           help='push and pop a constructed stylesheet 200 times over 64 retained sheets, then verify identities and cascade')
     workloads.add_argument('--selectors', dest='workload', action='store_const', const='selectors',
                            help='repeat four complex selectors on a tiny detached DOM and validate querySelector/matches/closest after mutations')
     workloads.add_argument('--events', dest='workload', action='store_const', const='events',

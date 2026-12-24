@@ -416,6 +416,7 @@ impl ServoRenderer {
         preferences.viewport_meta_enabled = true;
         preferences.dom_composition_event_enabled = true;
         preferences.dom_offscreen_canvas_enabled = true;
+        preferences.dom_adoptedstylesheet_enabled = true;
         preferences.dom_indexeddb_enabled = cfg!(feature = "experimental-indexeddb");
 
         // One pending wake covers every message until the next spin. Keep the
@@ -4040,6 +4041,41 @@ mod tests {
             })()"#,
         )?;
         wait_for_page_value(&mut renderer, "window.framesMatched", "true", "timeline offsets")
+    }
+
+    #[test]
+    fn retained_stylesheet_lists_follow_replacements_and_tail_edits() -> Result<(), String> {
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate("data:text/html,<body><b></b><div></div></body>")?;
+        let result = renderer.evaluate_script_sync(
+            r#"(() => {
+                const red = new CSSStyleSheet(), blue = new CSSStyleSheet();
+                red.replaceSync('i { color: green }');
+                const rules = red.cssRules, old = rules[0];
+                red.replaceSync('b { color: red } i { color: blue }');
+                if (rules !== red.cssRules || rules.length !== 2 || old.parentStyleSheet !== null ||
+                    old.selectorText !== 'i' || rules[0].selectorText !== 'b') return 'stale rules';
+                blue.replaceSync('b { color: blue }');
+                const shadow = document.querySelector('div').attachShadow({mode:'open'});
+                shadow.appendChild(document.createElement('b'));
+                for (const root of [document, shadow]) {
+                    const list = root.adoptedStyleSheets;
+                    const color = () => getComputedStyle(root.querySelector('b')).color;
+                    root.adoptedStyleSheets = [red];
+                    list.push(blue, red);
+                    if (list !== root.adoptedStyleSheets || color() !== 'rgb(255, 0, 0)') return 'order';
+                    if (list.pop() !== red || color() !== 'rgb(0, 0, 255)') return 'duplicate';
+                    try { list[1] = document.body; return 'accepted invalid sheet'; }
+                    catch (e) { if (!(e instanceof TypeError)) return e.name; }
+                    if (list[1] !== blue || color() !== 'rgb(0, 0, 255)') return 'partial edit';
+                    list.length = 1;
+                    if (root.styleSheets.length || color() !== 'rgb(255, 0, 0)') return 'truncation';
+                }
+                return 'ok';
+            })()"#,
+        )?;
+        assert_eq!(result, "ok");
+        Ok(())
     }
 
     #[test]
