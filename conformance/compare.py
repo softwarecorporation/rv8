@@ -1343,12 +1343,12 @@ def worker_transfer(evaluate, iterations=64):
 
 
 def indexed_db(evaluate, count=256, *, mode='cursor'):
-    script = '''((n, mode) => {
+    script = r'''((n, mode) => {
         const name = 'compare-idb-' + Math.random();
         function pattern(key, offset) {
             return (key * 17 + offset * 31 + (offset >> 8) * 13) & 255;
         }
-        const payloads = Array.from({length: n}, (_, i) => {
+        const payloads = mode === 'names' ? [] : Array.from({length: n}, (_, i) => {
             if (mode === 'cursor') return String(i).padEnd(8192, 'x');
             if (mode === 'values') {
                 const items = [i, i * 3 + 1, 'item-' + i];
@@ -1377,6 +1377,61 @@ def indexed_db(evaluate, count=256, *, mode='cursor'):
         };
         const opening = indexedDB.open(name, 1);
         opening.onerror = () => fail(opening.error);
+        if (mode === 'names') {
+            // UTF-16 sorts the supplementary character before U+E000, unlike scalar order.
+            const names = [];
+            for (let i = 15; i >= 0; --i)
+                for (const prefix of ['\ue000', '\ud83d\ude00', 'a', '\u754c'])
+                    names.push(prefix + i);
+            const expected = names.slice().sort();
+            function check(list, wanted, phase) {
+                if (list.length !== wanted.length)
+                    throw new Error(phase + ': incorrect store count ' + list.length);
+                for (let i = 0; i < wanted.length; ++i)
+                    if (list[i] !== wanted[i])
+                        throw new Error(phase + ': incorrect store name at ' + i);
+            }
+            opening.onupgradeneeded = () => {
+                try {
+                    const schema = opening.result;
+                    for (const key of names) schema.createObjectStore(key);
+                    const before = schema.objectStoreNames;
+                    check(before, expected, 'initial');
+                    const extra = schema.createObjectStore('0-extra');
+                    const added = schema.objectStoreNames;
+                    const extended = expected.concat('0-extra').sort();
+                    check(added, extended, 'create');
+                    check(before, expected, 'snapshot before create');
+                    const last = extended[extended.length - 1];
+                    const reduced = extended.slice(0, -1);
+                    schema.deleteObjectStore(last);
+                    const prior = schema.objectStoreNames;
+                    check(prior, reduced, 'delete');
+                    check(added, extended, 'snapshot before delete');
+                    extra.name = last;
+                    check(schema.objectStoreNames, expected, 'rename');
+                    check(prior, reduced, 'snapshot before rename');
+                } catch (error) { fail(error); }
+            };
+            opening.onsuccess = () => {
+                db = opening.result;
+                if (window.cursorResult !== 'pending') return;
+                try {
+                    check(db.objectStoreNames, expected, 'committed');
+                    window.cursorResult = 'ready';
+                } catch (error) { fail(error); }
+            };
+            window.runCursor = () => {
+                let matches = 0;
+                const start = performance.now();
+                for (let i = 0; i < n; ++i) {
+                    const list = db.objectStoreNames;
+                    matches += list.length === 64 && list[i % 64] === expected[i % 64];
+                }
+                return JSON.stringify([performance.now() - start, matches]);
+            };
+            return 'started';
+        }
         opening.onupgradeneeded = () => {
             const store = opening.result.createObjectStore('records');
             if (mode !== 'put')
@@ -1561,9 +1616,10 @@ def indexed_db(evaluate, count=256, *, mode='cursor'):
         result = run(f'{script}({count}, {json.dumps(mode)})', 'setup')
         if result != 'ready':
             raise RuntimeError(f'IndexedDB setup failed: {result}')
-        phase = {'cursor': 'cursor walks', 'put': 'puts', 'keys': 'key reads', 'values': 'value reads'}[mode]
+        phase = {'cursor': 'cursor walks', 'put': 'puts', 'keys': 'key reads',
+                 'values': 'value reads', 'names': 'store name reads'}[mode]
         start = time.perf_counter()
-        result = run('window.runCursor()', phase)
+        result = evaluate('window.runCursor()') if mode == 'names' else run('window.runCursor()', phase)
         elapsed = (time.perf_counter() - start) * 1000
         if not result.startswith('['):
             raise RuntimeError(f'IndexedDB {phase} failed: {result}')
@@ -2945,6 +3001,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         'idb-put': ('128 success-chained out-of-line key puts of objects with aliased 64 KiB Uint8Arrays in one transaction through completion; every stored byte and alias checked outside both timers, then delete database', partial(indexed_db, count=128, mode='put')),
         'idb-keys': ('64 sequential getAllKeys calls over 128 preseeded records with 64 KiB value payloads in one readonly transaction through completion; every key checked on every call, setup and deletion outside both timers', partial(indexed_db, count=128, mode='keys')),
         'idb-values': ('32 sequential getAll calls over 128 small nested objects in one readonly transaction through completion; every field, alias and clone identity checked on every call, setup and deletion outside both timers', partial(indexed_db, count=128, mode='values')),
+        'idb-names': ('4,096 objectStoreNames reads over 64 stores, checking length and one rotating name per read; UTF-16 order and create, rename and delete snapshots checked outside both timers', partial(indexed_db, count=4096, mode='names')),
         'response': ('2,000 empty Response constructions and status/body reads', empty_responses),
         'response-read': ('Response.arrayBuffer() consumes 1,024 offset Uint8Array chunks of 8 KiB (8 MiB), every byte checked after page timing', response_read),
         'urls': ('2,000 URL constructions and href/pathname/search/hash reads (no searchParams)', urls),
@@ -3001,6 +3058,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
               'idb-put': '8 puts in a separate database, fully verified and deleted',
               'idb-keys': '64 checked calls over a separate 16-record database, then delete it',
               'idb-values': '32 checked calls over a separate 16-record database, then delete it',
+              'idb-names': '256 checked reads over a separate 64-store database, then delete it',
               'response': '100 empty responses', 'urls': '100 URLs', 'images': '50 detached images',
               'response-read': '8 chunks on a separate stream, fully consumed and checked',
               'window-names': '500 named reads, then remove warmup DOM and closure',
@@ -3075,6 +3133,8 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         page_label, host_label = 'page key reads and checks through transaction completion', 'host including polls, excluding setup and deletion'
     elif workload == 'idb-values':
         page_label, host_label = 'page value reads and checks through transaction completion', 'host including polls, excluding setup and deletion'
+    elif workload == 'idb-names':
+        page_label, host_label = 'page store name reads and checks', 'host excluding setup and deletion'
     elif workload == 'response-read':
         page_label, host_label = 'page arrayBuffer consumption', 'host including setup, verification and polls'
     elif workload in ('srcset', 'srcset-short'):
@@ -3129,6 +3189,8 @@ def compare(runners, workload, rounds, cached_import_batches=1):
                     indexed_db(evaluate, 16, mode='keys')
                 elif workload == 'idb-values':
                     indexed_db(evaluate, 16, mode='values')
+                elif workload == 'idb-names':
+                    indexed_db(evaluate, 256, mode='names')
                 elif workload == 'response':
                     empty_responses(evaluate, 100)
                 elif workload == 'response-read':
@@ -3292,6 +3354,8 @@ if __name__ == '__main__':
                            help='make 64 sequential getAllKeys calls on 128 preseeded records with 64 KiB value payloads, checking every key each time; setup and deletion outside both timers')
     workloads.add_argument('--idb-values', dest='workload', action='store_const', const='idb-values',
                            help='make 32 sequential getAll calls on 128 nested objects, checking fields, aliases and independent clones each time; setup and deletion outside both timers')
+    workloads.add_argument('--idb-names', dest='workload', action='store_const', const='idb-names',
+                           help='read objectStoreNames 4,096 times over 64 stores; check UTF-16 order and schema snapshots outside both timers')
     workloads.add_argument('--response', dest='workload', action='store_const', const='response',
                            help='measure empty Response creation and validate null body and status')
     workloads.add_argument('--response-read', dest='workload', action='store_const', const='response-read',
@@ -3372,7 +3436,7 @@ if __name__ == '__main__':
                      'createEvent("TouchEvent") and WebKit returns null TouchLists')
     print('RV8:', args.binary)
     with ExitStack() as stack:
-        url = stack.enter_context(frame_server()) if args.workload in ('frames', 'idb-cursor', 'idb-put', 'idb-keys', 'idb-values') else URL
+        url = stack.enter_context(frame_server()) if args.workload in ('frames', 'idb-cursor', 'idb-put', 'idb-keys', 'idb-values', 'idb-names') else URL
         runners = {'RV8': lambda: rv8(args.binary, url)}
         if args.baseline:
             print('Baseline:', args.baseline)
