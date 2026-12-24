@@ -216,6 +216,38 @@ def string_reads(evaluate):
     return page_ms, elapsed
 
 
+def attribute_names(evaluate, warmup=False):
+    if warmup:
+        evaluate('''(() => {
+            const html = document.createElement('div');
+            html.setAttribute('data-id', '7');
+            html.setAttribute('data-tag', 'ok');
+            const names = ['data-tag', 'DaTa-TaG'];
+            const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            svg.setAttribute('viewBox', '0 0 1 1');
+            window.compareAttributeNames = count => {
+                let matches = 0;
+                const start = performance.now();
+                for (let i = 0; i < count; ++i) {
+                    matches += html.getAttribute('data-id') === '7';
+                    matches += html.getAttribute(names[i & 1]) === 'ok';
+                    matches += html.getAttribute('data-missing') === null;
+                    matches += svg.getAttribute('viewBox') === '0 0 1 1';
+                    matches += svg.getAttribute('viewbox') === null;
+                }
+                return JSON.stringify([performance.now() - start, matches]);
+            };
+        })()''')
+    count = 1000 if warmup else 100000
+    start = time.perf_counter()
+    result = evaluate(f'window.compareAttributeNames({count})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, matches = json.loads(result)
+    if matches != count * 5 or not (page_ms > 0 or warmup and page_ms == 0):
+        raise RuntimeError(f'invalid attribute name lookups: {result}')
+    return page_ms, elapsed
+
+
 def parsed_attributes(evaluate, warmup=False):
     if warmup:
         evaluate('''(() => {
@@ -3325,6 +3357,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         'list-properties': ('50,000 distinct missing NodeList names and 50,000 length reads', list_properties),
         'live-length': ('250,000 live children.length reads with 500 mutations', live_lengths),
         'strings': ('100,000 DOM string reads', string_reads),
+        'attribute-names': ('500,000 checked getAttribute calls: lowercase and alternating-case HTML hits, HTML misses, exact and wrong-case SVG names', attribute_names),
         'parsed-attributes': ('8,192 checked reads of distinct 1,024-unit parsed ASCII, Latin-1 and wide attributes', parsed_attributes),
         'string-churn': ('16,384 distinct 1,024-unit Latin-1 attribute writes and checked reads', string_churn),
         'encoding': ('50,000 TextEncoder.encodeInto calls (offset views, UTF-8 boundaries)', encoding),
@@ -3436,6 +3469,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
               'computed-names': '2 enumerations on the same element',
               'css-style-churn': '20 distinct warmup blocks',
               'string-churn': '128 disjoint attribute values',
+              'attribute-names': 'prepare detached HTML and SVG elements and run 5,000 checked lookups',
               'parsed-attributes': 'parse 8,320 elements and read the first 128 attributes',
               'events': '50 Events',
               'listeners': '100 dispatches, then release warmup target, event and listeners',
@@ -3612,7 +3646,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
                     text_writes(evaluate, 100)
                     evaluate('delete window.compareTextWrites')
                 elif workload in ('css-adoption', 'css-rule-scan', 'css-style-churn', 'computed-names',
-                                  'string-churn', 'parsed-attributes'):
+                                  'string-churn', 'parsed-attributes', 'attribute-names'):
                     measure(evaluate, warmup=True)
                 elif workload == 'listeners':
                     listeners(evaluate, 100)
@@ -3707,6 +3741,8 @@ if __name__ == '__main__':
                            help='read one live collection across alternating appends and removals')
     workloads.add_argument('--strings', dest='workload', action='store_const', const='strings',
                            help='measure repeated attribute and text reads on the warmup DOM')
+    workloads.add_argument('--attribute-names', dest='workload', action='store_const', const='attribute-names',
+                           help='check repeated and alternating-case getAttribute hits and misses on HTML and SVG')
     workloads.add_argument('--parsed-attributes', dest='workload', action='store_const', const='parsed-attributes',
                            help='read distinct parsed attribute values without timing the parser or setters')
     workloads.add_argument('--string-churn', dest='workload', action='store_const', const='string-churn',
