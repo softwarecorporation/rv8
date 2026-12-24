@@ -3074,6 +3074,23 @@ mod tests {
     }
 
     #[test]
+    fn detached_resolvers_keep_their_module_base() -> Result<(), String> {
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate(r#"data:text/html,<!doctype html>
+            <base href='https://example.org/first/'>
+            <script type=module>window.firstResolve = import.meta.resolve;</script>
+            <script>document.querySelector('base').href = 'https://example.org/second/';</script>
+            <script type=module>window.secondResolve = import.meta.resolve;</script>"#)?;
+        assert_eq!(
+            renderer.evaluate_script_sync(
+                "[firstResolve, firstResolve, secondResolve, firstResolve].map(f => f('./x')).join(',')"
+            )?,
+            "https://example.org/first/x,https://example.org/first/x,https://example.org/second/x,https://example.org/first/x"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn servo_v8_linking_smoke() {
         let mut renderer = ServoRenderer::new(800, 600).expect("servo renderer");
         renderer
