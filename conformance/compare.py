@@ -194,6 +194,34 @@ def list_properties(evaluate):
     return page_ms, elapsed
 
 
+def child_growth(evaluate):
+    start = time.perf_counter()
+    result = evaluate('''(() => {
+        const root = document.createElement('div');
+        const list = root.childNodes;
+        const nodes = Array.from({length: 4096}, (_, i) => i % 2
+            ? document.createTextNode(String(i)) : document.createElement('i'));
+        let matches = 0;
+        const start = performance.now();
+        for (let i = 0; i < nodes.length; ++i) {
+            root.appendChild(nodes[i]);
+            matches += list[i] === nodes[i] && list[i >> 1] === nodes[i >> 1] &&
+                list[i + 1] === undefined && list.length === i + 1;
+        }
+        const elapsed = performance.now() - start;
+        root.prepend(nodes[4000]);
+        nodes[7].remove();
+        if (list[0] !== nodes[4000] || list[7] !== nodes[6] || list[8] !== nodes[8] ||
+            list.length !== 4095 || list[4094] !== nodes[4095]) throw Error('stale child list');
+        return JSON.stringify([elapsed, matches]);
+    })()''')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, matches = json.loads(result)
+    if matches != 4096 or not page_ms > 0:
+        raise RuntimeError(f'invalid growing child list: {result}')
+    return page_ms, elapsed
+
+
 def live_lengths(evaluate):
     start = time.perf_counter()
     result = evaluate('''(() => {
@@ -2688,6 +2716,32 @@ def computed_names(evaluate, warmup=False):
     return page_ms, elapsed
 
 
+def rule_presence(evaluate, warmup=False):
+    if warmup:
+        evaluate('''(() => {
+            const sheet = new CSSStyleSheet();
+            sheet.replaceSync('.row {color:red}'.repeat(32768));
+            const rules = sheet.cssRules;
+            if (rules.length !== 32768) throw Error('incomplete sheet');
+            window.probeRules = n => {
+                let hits = 0;
+                const start = performance.now();
+                for (let i = 0; i < n; ++i) hits += i in rules;
+                const elapsed = performance.now() - start;
+                if (32768 in rules || rules[0].selectorText !== '.row') throw Error('wrong bounds');
+                return JSON.stringify([elapsed, hits]);
+            };
+        })()''')
+    count = 64 if warmup else 32768
+    start = time.perf_counter()
+    result = evaluate(f'window.probeRules({count})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, hits = json.loads(result)
+    if hits != count or (not warmup and not page_ms > 0):
+        raise RuntimeError(f'invalid rule presence checks: {result}')
+    return page_ms, elapsed
+
+
 def css_rule_scan(evaluate, warmup=False):
     if warmup:
         evaluate('''(() => {
@@ -3521,6 +3575,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         'indexed': ('1,500,000 NodeList reads', indexed_reads),
         'list-search': ('50,000 indexOf calls on a static NodeList, shadowing length halfway through', list_search),
         'list-properties': ('50,000 distinct missing NodeList names and 50,000 length reads', list_properties),
+        'child-growth': ('4,096 appends with live childNodes tail, midpoint, bounds and length checks', child_growth),
         'live-length': ('250,000 live children.length reads with 500 mutations', live_lengths),
         'strings': ('100,000 DOM string reads', string_reads),
         'attribute-names': ('500,000 checked getAttribute calls: lowercase and alternating-case HTML hits, HTML misses, exact and wrong-case SVG names', attribute_names),
@@ -3569,6 +3624,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         'text-writes': ('15,000 data writes on distinct preallocated detached text nodes without ranges', text_writes),
         'css-adoption': ('200 adoptedStyleSheets push/pop pairs over 64 retained sheets, identities and cascade checked after page timing', css_adoption),
         'empty-style': ('10,000 empty textContent and innerHTML writes on a connected empty style element', empty_style),
+        'rule-presence': ('32,768 in-operator checks on a retained CSSRuleList', rule_presence),
         'css-rule-scan': ('50 passes over 256 retained CSS rules, checking each selector and color', css_rule_scan),
         'computed-names': ('50 computed style enumerations with 512 custom properties, all names checked after timing', computed_names),
         'css-style-churn': ('1,600 unique 65-rule style blocks, checking computed margins after each insertion and removal', css_style_churn),
@@ -3639,6 +3695,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
               'text-writes': '100 text writes, then release warmup detached nodes and closure',
               'css-adoption': '10 warmup pairs on the same sheets',
               'empty-style': '100 warmup writes and a real insertion and removal',
+              'rule-presence': '64 checks after parsing, plus one rule read',
               'css-rule-scan': '2 passes over the same rules',
               'computed-names': '2 enumerations on the same element',
               'css-style-churn': '20 distinct warmup blocks',
@@ -3819,7 +3876,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
                 elif workload == 'text-writes':
                     text_writes(evaluate, 100)
                     evaluate('delete window.compareTextWrites')
-                elif workload in ('css-adoption', 'empty-style', 'css-rule-scan', 'css-style-churn', 'computed-names',
+                elif workload in ('css-adoption', 'empty-style', 'rule-presence', 'css-rule-scan', 'css-style-churn', 'computed-names',
                                   'string-churn', 'parsed-attributes', 'attribute-names', 'text-lengths',
                                   'text-siblings', 'text-arguments'):
                     measure(evaluate, warmup=True)
@@ -3914,6 +3971,8 @@ if __name__ == '__main__':
                            help='search a static NodeList before and after overriding its length getter')
     workloads.add_argument('--list-properties', dest='workload', action='store_const', const='list-properties',
                            help='alternate unique missing names and length on a static NodeList')
+    workloads.add_argument('--child-growth', dest='workload', action='store_const', const='child-growth',
+                           help='read a live childNodes list after each of 4,096 mixed text and element appends')
     workloads.add_argument('--live-length', dest='workload', action='store_const', const='live-length',
                            help='read one live collection across alternating appends and removals')
     workloads.add_argument('--strings', dest='workload', action='store_const', const='strings',
@@ -4012,6 +4071,8 @@ if __name__ == '__main__':
                            help='push and pop a constructed stylesheet 200 times over 64 retained sheets, then verify identities and cascade')
     workloads.add_argument('--empty-style', dest='workload', action='store_const', const='empty-style',
                            help='clear an empty style element repeatedly, then check real stylesheet and child mutations')
+    workloads.add_argument('--rule-presence', dest='workload', action='store_const', const='rule-presence',
+                           help='check 32,768 CSS rule indices without reading the corresponding values')
     workloads.add_argument('--css-rule-scan', dest='workload', action='store_const', const='css-rule-scan',
                            help='scan 256 retained selectors and declarations 50 times and check selector mutation')
     workloads.add_argument('--computed-names', dest='workload', action='store_const', const='computed-names',

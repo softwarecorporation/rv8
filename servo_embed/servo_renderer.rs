@@ -1791,11 +1791,33 @@ mod tests {
             ("document.body.children[1] === document.querySelectorAll('button')[1]", "true"),
             (
                 "(() => {
+                    const root = document.createElement('div');
+                    const list = root.childNodes;
+                    root.append('a', 'b', 'c', 'd');
+                    const b = list[1];
+                    const fragment = document.createDocumentFragment();
+                    fragment.append('e', 'f');
+                    root.appendChild(fragment);
+                    if (list[1] !== b || list[4].data !== 'e') return 'append';
+                    root.appendChild(b);
+                    if (list[1].data !== 'c' || list[5] !== b) return 'move';
+                    root.replaceChildren('x', 'y', 'z');
+                    return [list[1].data, list.item(3) === null, list[3] === undefined].join();
+                })()",
+                "y,true,true",
+            ),
+            (
+                "(() => {
                     const list = document.querySelectorAll('button');
                     const rects = list[0].getClientRects();
                     const sheet = new CSSStyleSheet();
                     sheet.replaceSync('button {color:red}');
                     const rules = sheet.cssRules;
+                    Object.defineProperty(rules, 'length', {get() { throw Error('shadow length'); }});
+                    if (!(0 in rules) || 1 in rules) return 'initial bounds';
+                    sheet.insertRule('a {}', 1);
+                    if (!(1 in rules) || 2 in rules) return 'insert';
+                    sheet.deleteRule(1);
                     return [Object.create(list)[0] === list.item(0),
                             Object.create(rects)[0] instanceof DOMRect,
                             Object.create(rules)[0] === rules.item(0),
