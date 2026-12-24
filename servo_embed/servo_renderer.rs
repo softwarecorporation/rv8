@@ -4195,6 +4195,63 @@ mod tests {
     }
 
     #[test]
+    fn css_escape_preserves_wide_units_between_ascii_escapes() -> Result<(), String> {
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate("data:text/html,<body>")?;
+        let result = renderer.evaluate_script_sync(r#"(() => {
+            const cases = [
+                ['0\ud800 \udfff', '\\30 \ud800\\ \udfff'],
+                ['-\ud8000', '-\ud8000'],
+                ['-1界-1', '-\\31 界-1'],
+                ['\0\ufffd\ud800\0', '\ufffd\ufffd\ud800\ufffd'],
+            ];
+            return cases.every(([input, expected]) => CSS.escape(input) === expected);
+        })()"#)?;
+        assert_eq!(result, "true");
+        Ok(())
+    }
+
+    #[test]
+    fn nested_frame_style_reads_apply_size_before_deferred_events() -> Result<(), String> {
+        let (address, _server) = start_session_server();
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate(&format!("http://{address}/first"))?;
+        let result = renderer.evaluate_script_sync(r#"(() => {
+            const outer = document.createElement('iframe');
+            outer.width = '100';
+            document.body.append(outer);
+            const doc = outer.contentDocument;
+            doc.body.style.margin = '0';
+            const inner = doc.createElement('iframe');
+            inner.style.cssText = 'width:100%;border:none';
+            doc.body.append(inner);
+            const win = inner.contentWindow;
+            win.document.body.innerHTML = '<style>body {margin:0;--base:1} @media(min-width:150px) {body {--wide:1}}</style>';
+            const style = win.getComputedStyle(win.document.body);
+            const wide = () => Array.from(style).includes('--wide');
+            const mq = win.matchMedia('(min-width:150px)');
+            if (wide() || mq.matches || style.width !== '100px') return 'initial';
+            window.frameEvents = [];
+            win.onresize = () => frameEvents.push('resize:' + mq.matches);
+            mq.onchange = e => frameEvents.push('change:' + e.matches);
+            outer.width = '200';
+            if (!wide() || !mq.matches || style.width !== '200px') return 'grow';
+            outer.width = '100';
+            if (mq.matches || wide() || win.innerWidth !== 100) return 'shrink';
+            outer.width = '220';
+            if (win.innerWidth !== 220 || !mq.matches || !wide()) return 'final';
+            return frameEvents.length ? 'synchronous' : 'ok';
+        })()"#)?;
+        assert_eq!(result, "ok");
+        wait_for_page_value(
+            &mut renderer,
+            "frameEvents.join(',')",
+            "resize:true,change:true",
+            "nested viewport events",
+        )
+    }
+
+    #[test]
     fn computed_property_names_follow_inheritance_and_live_edits() -> Result<(), String> {
         let mut renderer = ServoRenderer::new(800, 600)?;
         renderer.navigate("data:text/html,<style>b::before { content:'x'; --pseudo: 1 }</style><body><div><b></b></div></body>")?;
