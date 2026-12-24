@@ -1125,6 +1125,73 @@ def form_values(evaluate, iterations=1000, count=200):
     return page_ms, elapsed
 
 
+def file_labels(evaluate, iterations=100, count=100):
+    # Connect empty file controls outside both timers; never assign files or value.
+    result = evaluate('''(count => {
+        const root = document.querySelector('main');
+        if (root.children.length !== 0) throw new Error('file labels requires an empty main');
+        const inputs = [], lists = [];
+        for (let i = 0; i < count; ++i) {
+            const input = document.createElement('input');
+            input.type = 'file';
+            root.appendChild(input);
+            const list = input.files;
+            if (!input.isConnected || input.multiple !== false || input.hasAttribute('multiple') ||
+                input.value !== '' || list.length !== 0)
+                throw new Error('incorrect file label setup at ' + i);
+            inputs.push(input);
+            lists.push(list);
+        }
+        window.compareFileLabels = n => {
+            let toggles = 0, enabled = 0;
+            const start = performance.now();
+            for (let k = 0; k < n; ++k) {
+                // Alternate per pass, not per index: every assignment changes each control.
+                const expected = k % 2 === 0;
+                for (const input of inputs) {
+                    input.multiple = expected;
+                    const actual = input.multiple;
+                    if (actual !== expected)
+                        throw new Error('file multiple did not change at pass ' + k);
+                    enabled += Number(actual);
+                    ++toggles;
+                }
+            }
+            const elapsed = performance.now() - start;
+            let connected = 0, flags = 0, identities = 0;
+            for (let i = 0; i < inputs.length; ++i) {
+                const input = inputs[i], list = lists[i];
+                const expected = n % 2 === 1;
+                if (!input.isConnected || input.parentNode !== root || input.type !== 'file')
+                    throw new Error('disconnected or incorrect file control at ' + i);
+                ++connected;
+                if (input.multiple !== expected || input.hasAttribute('multiple') !== expected)
+                    throw new Error('incorrect final file multiple flag at ' + i);
+                ++flags;
+                if (input.files !== list || Object.getPrototypeOf(list) !== FileList.prototype ||
+                    list.length !== 0 || list[0] !== undefined || list.item(0) !== null ||
+                    input.value !== '')
+                    throw new Error('changed FileList identity or nonempty file control at ' + i);
+                ++identities;
+            }
+            return JSON.stringify([elapsed, inputs.length, toggles, enabled, connected,
+                                   flags, identities, new Set(lists).size]);
+        };
+        return 'ready';
+    })(''' + str(count) + ')')
+    if result != 'ready':
+        raise RuntimeError(f'file labels setup failed: {result}')
+    start = time.perf_counter()
+    result = evaluate(f'window.compareFileLabels({iterations})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, inputs, toggles, enabled, connected, flags, identities, unique = json.loads(result)
+    if (inputs != count or toggles != count * iterations or enabled != count * ((iterations + 1) // 2)
+            or connected != count or flags != count or identities != count or unique != count
+            or not page_ms >= 0):
+        raise RuntimeError(f'invalid file labels batch: {result}')
+    return page_ms, elapsed
+
+
 def file_lists(evaluate, iterations=2000, *, connect=False):
     script = '''((n, connect) => {
         const inputs = [], lists = [];
@@ -1419,6 +1486,7 @@ def compare(runners, workload, rounds):
         'file-lists': ('2,000 detached file inputs and first files reads, empty FileLists checked after page timing', file_lists),
         'file-controls': ('2,000 file inputs appended after reading files, identity checked after page timing', partial(file_lists, connect=True)),
         'form-values': ('200,000 value assignments on 200 connected text/password inputs (90% same, 10% changed), checks after page timing', form_values),
+        'file-labels': ('10,000 changing multiple assignments on 100 connected empty file inputs, per-toggle readback and final identity checks', file_labels),
         'drag-files': ('256 DataTransfer.files metadata reads for a 128 KiB file', drag_files),
         'handlers': ('5,000 detached buttons with onclick attributes, 1,000 direct handler calls', handlers),
         'frames': ('50 sequential same-origin iframe loads', frames),
@@ -1445,6 +1513,7 @@ def compare(runners, workload, rounds):
               'file-lists': '50 file inputs, then release warmup inputs and lists',
               'file-controls': '50 connected file inputs, then clear the container and references',
               'form-values': '400 value writes, then clear warmup controls and closure',
+              'file-labels': '400 toggles, then clear warmup controls and closure',
               'drag-files': '8 reads on a separate drag data store',
               'handlers': '50 detached buttons and 10 direct handler calls',
               'frames': '3 iframe loads',
@@ -1503,6 +1572,9 @@ def compare(runners, workload, rounds):
                 elif workload == 'form-values':
                     form_values(evaluate, 20, 20)
                     evaluate("document.querySelector('main').textContent = ''; delete window.compareFormValues")
+                elif workload == 'file-labels':
+                    file_labels(evaluate, 4)
+                    evaluate("document.querySelector('main').textContent = ''; delete window.compareFileLabels")
                 elif workload == 'drag-files':
                     drag_files(evaluate, 8)
                     evaluate('delete window.compareDrag')
@@ -1604,6 +1676,8 @@ if __name__ == '__main__':
                            help='repeat --file-lists with insertion into the document inside the timer')
     workloads.add_argument('--form-values', dest='workload', action='store_const', const='form-values',
                            help='assign connected text/password values 200,000 times, 90%% unchanged, checking selection and dirty flags')
+    workloads.add_argument('--file-labels', dest='workload', action='store_const', const='file-labels',
+                           help='toggle multiple 10,000 times on 100 connected empty file inputs and check flags and FileList identity')
     workloads.add_argument('--drag-files', dest='workload', action='store_const', const='drag-files',
                            help='read file metadata 256 times from the same drag data store')
     workloads.add_argument('--handlers', dest='workload', action='store_const', const='handlers',

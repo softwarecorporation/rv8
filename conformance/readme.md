@@ -433,6 +433,21 @@ timing, the harness checks cursor positions, values and the dirty value flag
 against two untouched controls. Host time includes these checks. Both timers
 exclude setup, but the RSS change includes the controls. Warmup uses 400 writes.
 
+`--file-labels` toggles `.multiple` 10,000 times across 100 connected empty
+file inputs. All inputs start with `multiple` false. Each of 100 passes sets
+every input to the opposite flag, so every assignment changes its value.
+The timed loop reads back every flag and counts the true results to reject
+missing intermediate changes. After page timing, the harness checks connection,
+input types, final flags and reflected attributes, empty values, and the identity
+and emptiness of each input's original, distinct FileList. No files or values
+are assigned, and no file picker opens. Both timers exclude control creation
+and insertion. Host time includes final checks. Warmup uses 400 toggles on
+separate controls, then removes those controls and releases their closure before
+warm RSS without forcing collection. Loaded RSS retains the measured controls
+and lists. Neither timer measures label paint. Run
+`python3 conformance/compare.py /path/to/new-renderer --file-labels --baseline /path/to/old-renderer`
+to compare two builds in ten alternating pairs.
+
 `--drag-files` reads `DataTransfer.files` 256 times from a store with a text
 item and one 128 KiB file. Each read checks the list length, file name, type
 and size. Only metadata is requested. Host time includes creating the store
