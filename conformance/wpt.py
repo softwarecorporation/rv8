@@ -559,7 +559,20 @@ SMOKE_MINIMUMS = {
     'orientation-event/orientation/create-event.https.html': 1,
     'html/editing/dnd/synthetic/001.html': 16,
     SEARCH_PARAMS_CONSTRUCTOR: 27,
+    'custom-elements/CustomElementRegistry.html': 46,
+    'custom-elements/CustomElementRegistry-getName.html': 4,
+    'custom-elements/Document-createElement.html': 36,
+    'custom-elements/Document-createElement-customized-builtins.html': 4,
+    'custom-elements/adopted-callback.html': 71,
+    'custom-elements/attribute-changed-callback.html': 13,
+    'custom-elements/builtin-coverage.html': 444,
+    'custom-elements/connected-callbacks.html': 40,
+    'custom-elements/disconnected-callbacks.html': 40,
+    'custom-elements/custom-element-reaction-queue.html': 6,
+    'custom-elements/microtasks-and-constructors.html': 5,
+    'custom-elements/upgrading.html': 28,
     'dom/events/Body-FrameSet-Event-Handlers.html': 48,
+    'dom/events/EventTarget-add-listener-platform-object.html': 1,
     'dom/events/CustomEvent.html': 3,
     'dom/events/Event-constructors.any.html': 14,
     'dom/events/Event-dispatch-click.tentative.html': 6,
@@ -1590,13 +1603,16 @@ def main():
                         help='run dom/nodes HTML pages that include the WPT reporter')
     suites.add_argument('--ranges', action='store_const', dest='selection', const=RANGE_MINIMUMS,
                         help='run pinned DOM Range and StaticRange pages, including both shadow modes')
-    suites.add_argument('--cssom', action='store_const', const='css/cssom',
+    suites.add_argument('--cssom', action='store_const', dest='static_directory', const='css/cssom',
                         help='run top-level static HTTP css/cssom testharness pages and window scripts')
-    suites.add_argument('--cssom-view', action='store_const', dest='cssom', const='css/cssom-view',
+    suites.add_argument('--cssom-view', action='store_const', dest='static_directory', const='css/cssom-view',
                         help='run top-level static HTTP CSSOM View testharness pages and window scripts')
-    suites.add_argument('--events', action='store_true',
+    suites.add_argument('--custom-elements', action='store_const', dest='static_directory', const='custom-elements',
+                        help='run top-level static HTTP custom element testharness pages and window scripts')
+    suites.add_argument('--events', action='store_const', dest='static_directory', const='dom/events',
                         help='run static HTTP DOM event testharness pages and window scripts')
-    suites.add_argument('--handlers', action='store_true',
+    suites.add_argument('--handlers', action='store_const', dest='static_directory',
+                        const='html/webappapis/scripting/events',
                         help='run static HTTP HTML event handler pages and window scripts')
     suites.add_argument('--webidl', action='store_true',
                         help='run static HTTP WebIDL ECMAScript binding pages and window .any.js tests')
@@ -1667,8 +1683,7 @@ def main():
         parser.error('timeout must be positive')
     if args.max_rss_mib is not None and (args.reference or args.max_rss_mib <= 0):
         parser.error('--max-rss-mib requires RV8 and a positive budget')
-    event_suite = args.events or args.handlers
-    discover = args.dom_nodes or args.webidl or args.encoding or event_suite or args.cssom
+    discover = args.dom_nodes or args.webidl or args.encoding or args.static_directory
     if args.pages and (args.selection or args.messaging or discover):
         parser.error('choose a suite or individual pages')
     if args.selection is RANGE_MINIMUMS:
@@ -1686,17 +1701,13 @@ def main():
         directory = 'dom/nodes' if args.dom_nodes else 'webidl/ecmascript-binding'
         if args.encoding:
             directory = 'encoding'
-        elif args.cssom:
-            directory = args.cssom
-        elif args.events:
-            directory = 'dom/events'
-        elif args.handlers:
-            directory = 'html/webappapis/scripting/events'
-        scripts = ('.any.js', '.window.js') if event_suite or args.cssom else ('.any.js',)
+        elif args.static_directory:
+            directory = args.static_directory
+        scripts = ('.any.js', '.window.js') if args.static_directory else ('.any.js',)
         for path in sorted((WPT / directory).glob('*')):
             if not args.dom_nodes and '.https.' in path.name:
                 continue
-            if (event_suite or args.cssom) and ('.sub.' in path.name or '-manual.' in path.name):
+            if args.static_directory and ('.sub.' in path.name or '-manual.' in path.name):
                 continue
             if not args.dom_nodes and path.name.endswith(scripts):
                 args.pages.append(str(path.relative_to(WPT).with_suffix('.html')))
