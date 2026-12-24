@@ -986,6 +986,68 @@ def listeners(evaluate, iterations=20000):
     return page_ms, elapsed
 
 
+def input_events(evaluate, iterations=10000):
+    result = evaluate('''(() => {
+        const root = document.querySelector('main');
+        if (root.children.length !== 0) throw new Error('input events requires an empty main');
+        const form = document.createElement('form');
+        root.appendChild(form);
+        const inputs = [], values = [];
+        const pattern = '[A-Z]{2}[0-9]{4}';
+        function checkInputs() {
+            for (let i = 0; i < inputs.length; ++i) {
+                const input = inputs[i], mismatch = i % 2 === 1;
+                if (!input.isConnected || input.form !== form || input.type !== 'text' ||
+                    input.value !== values[i] || input.pattern !== pattern ||
+                    input.validity.patternMismatch !== mismatch || input.validity.valid !== !mismatch ||
+                    input.selectionStart !== 1 || input.selectionEnd !== 4 ||
+                    input.selectionDirection !== 'backward')
+                    throw new Error('incorrect text input state at ' + i);
+            }
+        }
+        for (let i = 0; i < 100; ++i) {
+            const input = document.createElement('input');
+            input.type = 'text';
+            input.pattern = pattern;
+            values.push((i % 2 ? 'Ab' : 'AB') + (1000 + i));
+            input.value = values[i];
+            form.appendChild(input);
+            input.setSelectionRange(1, 4, 'backward');
+            inputs.push(input);
+        }
+        checkInputs();
+        const event = new MouseEvent('mousemove', {bubbles: true, cancelable: true});
+        let moves = 0, edits = 0, changes = 0;
+        form.addEventListener('mousemove', e => {
+            if (e === event && e.target === inputs[moves % inputs.length] &&
+                e.currentTarget === form && e.isTrusted === false) ++moves;
+            else moves = NaN;
+        });
+        form.addEventListener('input', () => ++edits, true);
+        form.addEventListener('change', () => ++changes, true);
+        window.compareInputEvents = n => {
+            const start = performance.now();
+            for (let i = 0; i < n; ++i) {
+                if (!inputs[i % inputs.length].dispatchEvent(event) || moves !== i + 1)
+                    throw new Error('incorrect mousemove delivery at ' + i);
+            }
+            const elapsed = performance.now() - start;
+            checkInputs();
+            return JSON.stringify([elapsed, inputs.length, moves, edits, changes]);
+        };
+        return 'ready';
+    })()''')
+    if result != 'ready':
+        raise RuntimeError(f'input events setup failed: {result}')
+    start = time.perf_counter()
+    result = evaluate(f'window.compareInputEvents({iterations})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, inputs, moves, edits, changes = json.loads(result)
+    if inputs != 100 or moves != iterations or edits != 0 or changes != 0 or not page_ms >= 0:
+        raise RuntimeError(f'invalid input events batch: {result}')
+    return page_ms, elapsed
+
+
 def create_events(evaluate, iterations=5000, *, interface):
     script = '''((n, name) => {
         const events = [];
@@ -1610,6 +1672,7 @@ def compare(runners, workload, rounds):
         'collections': ('20,000 distinct NodeLists with alternating selectors and indexed reads', collections),
         'events': ('20,000 Event constructions, own isTrusted descriptors and value checks', events),
         'listeners': ('20,000 dispatches of one Event on one EventTarget, 40,000 listener calls', listeners),
+        'input-events': ('10,000 mousemove dispatches across 100 connected patterned text inputs in a form', input_events),
         'touch-lists': ('5,000 retained TouchEvents, lists checked after page timing', partial(create_events, interface='TouchEvent')),
         'drag-events': ('5,000 retained DragEvents, defaults checked after page timing', partial(create_events, interface='DragEvent')),
         'file-lists': ('2,000 detached file inputs and first files reads, empty FileLists checked after page timing', file_lists),
@@ -1642,6 +1705,7 @@ def compare(runners, workload, rounds):
               'text-writes': '100 text writes, then release warmup detached nodes and closure',
               'events': '50 Events',
               'listeners': '100 dispatches, then release warmup target, event and listeners',
+              'input-events': '500 dispatches, then remove warmup form and release event and listeners',
               'touch-lists': '50 TouchEvents, then release warmup events',
               'drag-events': '50 DragEvents, then release warmup events',
               'file-lists': '50 file inputs, then release warmup inputs and lists',
@@ -1702,6 +1766,9 @@ def compare(runners, workload, rounds):
                 elif workload == 'listeners':
                     listeners(evaluate, 100)
                     evaluate('delete window.compareListeners')
+                elif workload == 'input-events':
+                    input_events(evaluate, 500)
+                    evaluate("document.querySelector('main').textContent = ''; delete window.compareInputEvents")
                 elif workload in ('file-lists', 'file-controls'):
                     measure(evaluate, 50)
                     if workload == 'file-controls':
@@ -1813,6 +1880,8 @@ if __name__ == '__main__':
                            help='measure real Event construction and validate identity, values and own isTrusted descriptors')
     workloads.add_argument('--listeners', dest='workload', action='store_const', const='listeners',
                            help='dispatch one reusable Event 20,000 times to function and object listeners and validate every call')
+    workloads.add_argument('--input-events', dest='workload', action='store_const', const='input-events',
+                           help='dispatch 10,000 synthetic mousemoves on connected text inputs and check delivery, values, selection and validity')
     workloads.add_argument('--drag-events', dest='workload', action='store_const', const='drag-events',
                            help='measure 5,000 retained createEvent DragEvents and validate their defaults')
     workloads.add_argument('--touch-lists', dest='workload', action='store_const', const='touch-lists',

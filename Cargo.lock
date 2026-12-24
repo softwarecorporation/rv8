@@ -4543,6 +4543,7 @@ version = "0.15.13"
 dependencies = [
  "crossbeam-channel",
  "indexmap",
+ "rustc-hash 2.1.2",
  "v8",
 ]
 

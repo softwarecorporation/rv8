@@ -1443,6 +1443,44 @@ mod tests {
             "true",
             "submission establishes user validity until a non-canceled reset",
         )?;
+        expect_page_value(
+            renderer.evaluate_script_sync(
+                "(() => {
+                    const input = document.createElement('input');
+                    document.body.append(input);
+                    input.pattern = 'abc';
+                    input.value = 'abc';
+                    input.setRangeText('x', 0, 3, 'select');
+                    const invalid = input.matches(':invalid') && input.validity.patternMismatch;
+                    input.setRangeText('abc');
+                    return [invalid, input.value, input.matches(':valid')].join('|');
+                })()",
+            )?,
+            "true|abc|true",
+            "range replacements refresh validity before returning",
+        )?;
+        renderer.evaluate_script_sync(
+            "window.dateField = document.createElement('input');
+             dateField.type = 'date';
+             dateField.value = '2024-01-31';
+             document.body.append(dateField);
+             dateField.focus()",
+        )?;
+        renderer.handle_key_press("2");
+        wait_for_page_value(
+            &mut renderer,
+            "dateField.value === '' && dateField.validity.badInput",
+            "true",
+            "February 31 stays in the editor without becoming an HTML date",
+        )?;
+        renderer.evaluate_script_sync("dateField.value = '2028-03-29'")?;
+        renderer.handle_key_press("2");
+        wait_for_page_value(
+            &mut renderer,
+            "[dateField.value, dateField.validity.badInput].join('|')",
+            "2028-02-29|false",
+            "a script assignment replaces the previous date segments",
+        )?;
         Ok(())
     }
 

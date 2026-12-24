@@ -407,6 +407,12 @@ closure. Short page times may report zero. This workload uses the same rotating
 engine order and `--baseline` comparisons as the other workloads.
 For example, run `python3 conformance/compare.py target/release/rv8-conformance-renderer --listeners --engines chromium webkit firefox`.
 
+`--input-events` dispatches one synthetic `mousemove` 10,000 times across 100
+connected text inputs. Half fail their pattern. The form verifies the target
+and event identity on each dispatch. After timing, the runner checks unchanged
+values, validity and backward selections, and rejects any input or change event.
+Warmup sends 500 events to a separate form and removes it before sampling RSS.
+
 Use `--touch-lists --baseline .amp/in/renderer67` for 50 warmup and 5,000 timed
 `document.createEvent('TouchEvent')` calls. The timed loop retains each event
 in an array and checks only its initial Event properties; it never reads
