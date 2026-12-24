@@ -222,6 +222,36 @@ def child_growth(evaluate):
     return page_ms, elapsed
 
 
+def collection_names(evaluate):
+    start = time.perf_counter()
+    result = evaluate('''(() => {
+        const root = document.createElement('div');
+        const rows = root.children;
+        const keys = Array.from({length: 1024}, (_, i) => 'row' + i);
+        const nodes = keys.map(key => {
+            const node = document.createElement('span');
+            node.id = key;
+            return root.appendChild(node);
+        });
+        let matches = 0;
+        const start = performance.now();
+        for (let j = 0; j < 32768; ++j) {
+            const i = (j * 73) & 1023;
+            const renamed = j % 2048 < 1024;
+            if (j % 1024 === 0) nodes[1023].id = renamed ? 'changed' : keys[1023];
+            const missing = j % 4 === 0;
+            const expected = missing || (i === 1023 && renamed) ? null : nodes[i];
+            matches += rows.namedItem(missing ? 'absent' : keys[i]) === expected;
+        }
+        return JSON.stringify([performance.now() - start, matches, rows.length]);
+    })()''')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, matches, length = json.loads(result)
+    if matches != 32768 or length != 1024 or not page_ms > 0:
+        raise RuntimeError(f'invalid live collection name lookups: {result}')
+    return page_ms, elapsed
+
+
 def child_reorder(evaluate):
     start = time.perf_counter()
     result = evaluate('''(() => {
@@ -3627,6 +3657,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         'list-search': ('50,000 indexOf calls on a static NodeList, shadowing length halfway through', list_search),
         'list-properties': ('50,000 distinct missing NodeList names and 50,000 length reads', list_properties),
         'child-growth': ('4,096 appends with live childNodes tail, midpoint, bounds and length checks', child_growth),
+        'collection-names': ('32,768 namedItem hits and misses on 1,024 live children with 32 ID changes', collection_names),
         'child-reorder': ('1,024 moves from last to first with penultimate child reads, reverse scan after timing', child_reorder),
         'live-length': ('250,000 live children.length reads with 500 mutations', live_lengths),
         'strings': ('100,000 DOM string reads', string_reads),
@@ -4026,6 +4057,8 @@ if __name__ == '__main__':
                            help='alternate unique missing names and length on a static NodeList')
     workloads.add_argument('--child-growth', dest='workload', action='store_const', const='child-growth',
                            help='read a live childNodes list after each of 4,096 mixed text and element appends')
+    workloads.add_argument('--collection-names', dest='workload', action='store_const', const='collection-names',
+                           help='check namedItem hits and misses on live children while changing the last ID')
     workloads.add_argument('--child-reorder', dest='workload', action='store_const', const='child-reorder',
                            help='read the penultimate child after moving the last child to the front')
     workloads.add_argument('--text-tail', dest='workload', action='store_const', const='text-tail',

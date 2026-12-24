@@ -1792,6 +1792,26 @@ mod tests {
             (
                 "(() => {
                     const root = document.createElement('div');
+                    root.innerHTML = '<input id=first name=shared><span id=shared></span><svg name=ignored></svg>';
+                    const list = root.children;
+                    const [a, b] = list;
+                    if (list.namedItem('') || list.namedItem('ignored')) return 'namespace';
+                    if (list.namedItem('first') !== a || list.shared !== a) return 'tree order';
+                    if (list.namedItem('late') || list.shared !== a) return 'duplicate';
+                    a.name = 'late';
+                    if (list.shared !== b || list.late !== a) return 'rename';
+                    a.id = 'shared';
+                    if (list.shared !== a || list.late !== a) return 'id';
+                    root.prepend(b);
+                    if (list.namedItem('missing') || list.shared !== b) return 'move';
+                    b.remove();
+                    return list.shared === a && list.namedItem('late') === a;
+                })()",
+                "true",
+            ),
+            (
+                "(() => {
+                    const root = document.createElement('div');
                     const list = root.childNodes;
                     root.append('a', 'b', 'c', 'd');
                     const b = list[1];
