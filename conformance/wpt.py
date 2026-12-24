@@ -314,6 +314,25 @@ STORAGE_PROPERTY_MINIMUMS = {
     'webstorage/storage_supported_property_names.window.html': 4,
     'webstorage/symbol-props.window.html': 14,
 }
+# Static scripted controls only; no file picker or testdriver actions.
+INPUT_MINIMUMS = {
+    **{f'html/semantics/forms/{page}.html': count for page, count in (
+        ('the-input-element/type-change-state', 380),
+        ('the-input-element/input-type-change-value', 2),
+        ('the-input-element/valueMode', 40),
+        ('the-input-element/reset', 6),
+        ('resetting-a-form/reset-form-2', 1),
+        ('the-input-element/selection', 42),
+        ('textfieldselection/defaultSelection', 6),
+        ('textfieldselection/selection-value-interactions', 14),
+        ('textfieldselection/selection-start-end-extra', 11),
+        ('textfieldselection/textfieldselection-setRangeText', 88),
+    )},
+    'html/semantics/forms/the-input-element/files.html':
+        SMOKE_MINIMUMS['html/semantics/forms/the-input-element/files.html'],
+    'FileAPI/filelist-section/filelist.html':
+        SMOKE_MINIMUMS['FileAPI/filelist-section/filelist.html'],
+}
 WINDOW_DIR = 'html/browsers/the-window-object'
 WINDOW_NAME_MINIMUMS = {
     **{f'{WINDOW_DIR}/named-access-on-the-window-object/{name}.html': count
@@ -341,6 +360,7 @@ PAGE_MINIMUMS = {
     **LAZY_IMAGE_MINIMUMS,
     **COLLECTION_MINIMUMS,
     **STORAGE_PROPERTY_MINIMUMS,
+    **INPUT_MINIMUMS,
     **STRUCTURED_CLONE_MINIMUMS,
     **OFFSCREEN_MINIMUMS,
     **RESPONSE_MINIMUMS,
@@ -669,6 +689,8 @@ def main():
                         help='run static DOM collection, NodeList and dataset window testharness pages')
     suites.add_argument('--storage-properties', action='store_const', dest='selection', const=STORAGE_PROPERTY_MINIMUMS,
                         help='run Web Storage property access tests for localStorage and sessionStorage')
+    suites.add_argument('--inputs', action='store_const', dest='selection', const=INPUT_MINIMUMS,
+                        help='run static input type changes, reset, selection and FileList tests')
     parser.add_argument('--timeout', type=int, help='override page budget (default 20s, 120s for long WPT pages)')
     parser.add_argument('--max-rss-mib', type=int, help='sampled RV8 renderer RSS budget (default 768 MiB)')
     args = parser.parse_args()

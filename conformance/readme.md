@@ -85,6 +85,7 @@ for engine in chromium webkit firefox; do
 done
 python3 -Bu conformance/wpt.py --collections
 python3 -Bu conformance/wpt.py --storage-properties
+python3 -Bu conformance/wpt.py --inputs
 for engine in chromium firefox webkit; do
     python3 -Bu conformance/wpt.py --collections --reference "$engine"
     python3 -Bu conformance/wpt.py --storage-properties --reference "$engine"
@@ -233,6 +234,18 @@ failure rather than excluding the page.
 the same WebIDL property hooks through `localStorage` and `sessionStorage`,
 including direct assignment, descriptors, built-in names, symbols and enumeration.
 It does not cover quotas, persistence or storage events across windows.
+
+### Input controls
+
+`--inputs` runs 621 checks on 12 unmodified upstream HTML pages in the pinned
+WPT checkout. `INPUT_MINIMUMS` lists each page and its minimum report size.
+This optional suite does not change the default smoke selection. It covers
+input type transitions and value sanitization, dirty values, form reset,
+text selection and `setRangeText()`, and empty or shared FileLists.
+The selection and file tests include detached inputs. The reset integration
+page uses a detached form, and the selection pages also cover textareas.
+The suite needs no testdriver actions, file picker, HTTPS, or dynamic fixtures.
+The two FileList pages also run in smoke, so do not add their totals twice.
 
 ## Compare synchronous page work
 
