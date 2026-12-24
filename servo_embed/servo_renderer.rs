@@ -4018,15 +4018,23 @@ mod tests {
             r#"(() => {
                 const url = new URL('https://a.test/?old=1');
                 const params = url.searchParams;
-                url.href = 'https://b.test/?new=2&new=3';
+                params.append('old', '2');
+                url.href = 'https://b.test/?new=2%203&new=~#frag';
                 if (params !== url.searchParams) return 'lost identity';
                 params.append('last', 'a b');
+                params.append('last', '+&');
                 const updated = url.href;
+                url.search = '?a=%2f&&b';
+                params.append('x', '');
+                if (url.search !== '?a=%2F&b=&x=') return 'stale query';
+                params.delete('a');
+                params.append('a', '1');
+                if (url.search !== '?b=&x=&a=1') return 'stale deletion';
                 url.href = 'https://c.test/';
                 return updated + ':' + params.size;
             })()"#,
         )?;
-        assert_eq!(result, "https://b.test/?new=2&new=3&last=a+b:0");
+        assert_eq!(result, "https://b.test/?new=2+3&new=%7E&last=a+b&last=%2B%26#frag:0");
         Ok(())
     }
 

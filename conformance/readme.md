@@ -382,6 +382,9 @@ distinct HTTP paths, queries and fragments. Each iteration reads and checks
 `href`, `pathname`, `search` and `hash`. Python independently checks the count
 and checksum of the field lengths. The workload never reads `searchParams`,
 so it measures the cost of URLs whose `URLSearchParams` is unused.
+Use `--query-appends` for 128 warmup and 2,048 timed `searchParams.append()`
+calls on a URL with an existing query and fragment. Page timing includes the
+final `href` read. Host timing also includes checking every encoded pair.
 Use `--collections` for 50 warmup and 20,000 timed `querySelectorAll` calls
 on two children. The selectors alternate. Each result must be a distinct
 one-element list containing the expected node. Compare with `--indexed`,

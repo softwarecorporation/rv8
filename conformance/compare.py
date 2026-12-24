@@ -1869,6 +1869,28 @@ def urls(evaluate, iterations=2000):
     return page_ms, elapsed
 
 
+def query_appends(evaluate, count=2048):
+    script = '''(n => {
+        const url = new URL('https://example.org/?seed=a%20b&x=~#end');
+        const params = url.searchParams;
+        const start = performance.now();
+        for (let i = 0; i < n; ++i) params.append('k ' + (i % 8), i + '+&');
+        const href = url.href;
+        const elapsed = performance.now() - start;
+        const expected = 'https://example.org/?seed=a+b&x=%7E' +
+            Array.from({length: n}, (_, i) => '&k+' + (i % 8) + '=' + i + '%2B%26').join('') + '#end';
+        if (href !== expected || params.size !== n + 2) throw Error('incorrect appended query');
+        return JSON.stringify([elapsed, params.size]);
+    })'''
+    start = time.perf_counter()
+    result = evaluate(f'{script}({count})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, size = json.loads(result)
+    if size != count + 2 or not page_ms >= 0:
+        raise RuntimeError(f'invalid query append result: {result}')
+    return page_ms, elapsed
+
+
 def frame_count(evaluate):
     start = time.perf_counter()
     result = evaluate('''(() => {
@@ -3127,6 +3149,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         'response': ('2,000 empty Response constructions and status/body reads', empty_responses),
         'response-read': ('Response.arrayBuffer() consumes 1,024 offset Uint8Array chunks of 8 KiB (8 MiB), every byte checked after page timing', response_read),
         'urls': ('2,000 URL constructions and href/pathname/search/hash reads (no searchParams)', urls),
+        'query-appends': ('2,048 URL-backed searchParams appends through the final href read; full query checked outside page timing', query_appends),
         'window-names': ('10,000 live window[name] reads over 100 unique div IDs', window_names),
         'fragment-ids': ('10,000 detached DocumentFragment.getElementById reads over 1,000 unique div IDs', fragment_ids),
         'selectors': ('16,000 querySelector/matches/closest calls alternating four complex selectors on six detached elements', selectors),
@@ -3187,6 +3210,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
               'idb-writers': '32 ordered writers on a separate database, then delete it',
               'idb-index': '32 checked calls over a separate 32-record database, then delete it',
               'response': '100 empty responses', 'urls': '100 URLs', 'images': '50 detached images',
+              'query-appends': '128 checked appends on a separate URL',
               'response-read': '8 chunks on a separate stream, fully consumed and checked',
               'window-names': '500 named reads, then remove warmup DOM and closure',
               'fragment-ids': '100 ID reads, then release warmup fragment closure',
@@ -3342,6 +3366,8 @@ def compare(runners, workload, rounds, cached_import_batches=1):
                     response_read(evaluate, 8)
                 elif workload == 'urls':
                     urls(evaluate, 100)
+                elif workload == 'query-appends':
+                    query_appends(evaluate, 128)
                 elif workload == 'window-names':
                     window_names(evaluate, 5)
                     evaluate("document.querySelector('main').textContent = ''; delete window.compareWindowNames")
@@ -3517,6 +3543,8 @@ if __name__ == '__main__':
                            help='consume 1,024 offset 8 KiB Uint8Array chunks through Response.arrayBuffer(), verifying every byte outside page timing')
     workloads.add_argument('--urls', dest='workload', action='store_const', const='urls',
                            help='measure URL construction and validate string fields without reading searchParams')
+    workloads.add_argument('--query-appends', dest='workload', action='store_const', const='query-appends',
+                           help='append 2,048 URL-backed query pairs and verify the complete serialized URL')
     workloads.add_argument('--window-names', dest='workload', action='store_const', const='window-names',
                            help='measure 10,000 live window[name] reads and validate identity, ID changes and removal')
     workloads.add_argument('--fragment-ids', dest='workload', action='store_const', const='fragment-ids',
