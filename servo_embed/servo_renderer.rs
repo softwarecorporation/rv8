@@ -3314,6 +3314,34 @@ mod tests {
     }
 
     #[test]
+    fn nested_blob_slices_stay_within_the_parent_after_url_creation() -> Result<(), String> {
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate("data:text/html,<body></body>")?;
+        renderer.evaluate_script_sync(
+            r#"(async () => {
+                const blob = new Blob(['0123456789']);
+                const part = blob.slice(2, 7);
+                const read = async b => String.fromCharCode(...new Uint8Array(await b.arrayBuffer()));
+                const check = async () => [part.size, await read(part.slice(-2)),
+                    await read(part.slice(0, 50)), part.slice(6).size,
+                    await read(new Blob([part.slice(1, -1)]))].join(':');
+                const result = [await check(), await read(blob.slice(-8, -3).slice(-4, -1)),
+                    await part.slice(-3).text()];
+                const url = URL.createObjectURL(part);
+                result.push(await part.slice(1, -1).text(), await check());
+                URL.revokeObjectURL(url);
+                window.slices = result.join('|');
+            })().catch(error => window.slices = String(error))"#,
+        )?;
+        wait_for_page_value(
+            &mut renderer,
+            "window.slices",
+            "5:56:23456:0:345|345|456|345|5:56:23456:0:345",
+            "nested Blob slice bytes and size",
+        )
+    }
+
+    #[test]
     fn terminal_stream_reads_release_iterator_locks_synchronously() -> Result<(), String> {
         let mut renderer = ServoRenderer::new(800, 600)?;
         renderer.navigate("data:text/html,<body></body>")?;

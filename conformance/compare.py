@@ -3,7 +3,7 @@
 Reference engines need Python Playwright. Use --baseline for RV8 alone. Each sample
 starts a fresh process, opens one 800x600 page, warms it up and measures one
 batch. Neither timer includes launch or top-level navigation. The page timer measures
-synchronous page work except for stream consumption, srcset decode and iframe navigation.
+synchronous page work except for stream consumption, Blob reads, srcset decode and iframe navigation.
 Neither measures paint. The host timer includes automation and any polling.
 RSS is a snapshot, not peak or private memory. It counts shared pages more
 than once and compares a standalone RV8 renderer with a whole headless browser.
@@ -610,6 +610,124 @@ def header_iteration(evaluate, passes=100):
             or not page_ms >= 0 or (passes == 100 and page_ms == 0)):
         raise RuntimeError(f'invalid Headers iteration: {result}')
     return page_ms, elapsed
+
+
+def blob_slices(evaluate, reads=128):
+    script = '''(n => {
+        window.blobSlicesResult = 'pending';
+        (async () => {
+            const size = 8 * 1024 * 1024, length = 4096;
+            const source = new Uint8Array(size);
+            function expected(offset) {
+                return ((offset * 31) ^ (offset >>> 8) ^ ((offset >>> 16) * 17) ^ 0xa5) & 255;
+            }
+            for (let i = 0; i < size; ++i) source[i] = expected(i);
+            const blob = new Blob([source]);
+            // Blob construction must snapshot its source, not retain mutable bytes.
+            source.fill(0);
+            const offsets = Array.from({length: n}, (_, k) => 4099 + k * 60013);
+            const buffers = new Array(n);
+            function slice(k) {
+                const offset = offsets[k];
+                return k % 2 ? blob.slice(offset - 113, offset + length + 251).slice(113, 113 + length)
+                             : blob.slice(offset, offset + length);
+            }
+            const start = performance.now();
+            for (let k = 0; k < n; ++k) buffers[k] = await slice(k).arrayBuffer();
+            const elapsed = performance.now() - start;
+            // Every byte and both forms of mutation isolation are checked after timing.
+            function check(buffer, k) {
+                if (!(buffer instanceof ArrayBuffer) || buffer.byteLength !== length)
+                    throw new Error('incorrect Blob slice buffer at ' + k);
+                const bytes = new Uint8Array(buffer);
+                for (let i = 0; i < length; ++i) {
+                    if (bytes[i] !== expected(offsets[k] + i))
+                        throw new Error('incorrect Blob slice byte at ' + k + ':' + i);
+                }
+            }
+            if (blob.size !== size || new Set(buffers).size !== n)
+                throw new Error('incorrect Blob size or reused arrayBuffer identity');
+            for (let k = 0; k < n; ++k) check(buffers[k], k);
+            for (const buffer of buffers) new Uint8Array(buffer).fill(0x3c);
+            for (let k = 0; k < n; ++k) {
+                const fresh = await slice(k).arrayBuffer();
+                check(fresh, k);
+                const mutated = new Uint8Array(buffers[k]);
+                for (let i = 0; i < length; ++i) {
+                    if (mutated[i] !== 0x3c)
+                        throw new Error('Blob read changed an earlier arrayBuffer at ' + k + ':' + i);
+                }
+            }
+            window.blobSlicesResult = JSON.stringify([elapsed, n, n * length, n]);
+        })().catch(error => { window.blobSlicesResult = JSON.stringify(String(error)); });
+        return 'started';
+    })'''
+    start = time.perf_counter()
+    if evaluate(f'{script}({reads})') != 'started':
+        raise RuntimeError('Blob slice batch did not start')
+    while time.perf_counter() - start < 15:
+        result = evaluate('window.blobSlicesResult')
+        if result != 'pending':
+            elapsed = (time.perf_counter() - start) * 1000
+            data = json.loads(result)
+            if (not isinstance(data, list) or len(data) != 4 or not data[0] >= 0
+                    or data[1:] != [reads, reads * 4096, reads]):
+                raise RuntimeError(f'invalid Blob slices: {result}')
+            evaluate('delete window.blobSlicesResult')
+            return data[0], elapsed
+        time.sleep(0.005)
+    raise TimeoutError(f'Blob slices did not finish {reads} reads and isolation checks')
+
+
+def blob_text(evaluate, reads=100):
+    script = r'''(n => {
+        window.blobTextResult = 'pending';
+        (async () => {
+            const size = 64 * 1024;
+            const source = new Uint8Array(size);
+            source.fill(0x78);
+            source.set([0xef, 0xbb, 0xbf]);
+            // ASCII, 2/3/4-byte scalars, invalid lead and interrupted sequence.
+            const pattern = [0x41, 0xc2, 0xa2, 0xe2, 0x82, 0xac, 0xf0, 0x9f,
+                             0x98, 0x80, 0xff, 0xe2, 0x28, 0xa1, 0x00, 0x5a];
+            for (let i = 0; i < 4095; ++i) source.set(pattern, 3 + i * pattern.length);
+            // An incomplete final scalar must produce one replacement character.
+            source.set([0xe2, 0x82], size - 2);
+            const expected = 'A\u00a2\u20ac\ud83d\ude00\ufffd\ufffd(\ufffd\0Z'.repeat(4095)
+                           + 'x'.repeat(11) + '\ufffd';
+            const blob = new Blob([source]);
+            if (blob.size !== size || expected.length !== 45057)
+                throw new Error('incorrect Blob text setup');
+            let calls = 0, characters = 0;
+            const start = performance.now();
+            for (let k = 0; k < n; ++k) {
+                const text = await blob.text();
+                if (text !== expected)
+                    throw new Error('incorrect Blob UTF-8 text or BOM removal at ' + k);
+                ++calls;
+                characters += text.length;
+            }
+            const elapsed = performance.now() - start;
+            window.blobTextResult = JSON.stringify([elapsed, calls, blob.size, characters]);
+        })().catch(error => { window.blobTextResult = JSON.stringify(String(error)); });
+        return 'started';
+    })'''
+    start = time.perf_counter()
+    if evaluate(f'{script}({reads})') != 'started':
+        raise RuntimeError('Blob text batch did not start')
+    while time.perf_counter() - start < 15:
+        result = evaluate('window.blobTextResult')
+        if result != 'pending':
+            elapsed = (time.perf_counter() - start) * 1000
+            data = json.loads(result)
+            if (not isinstance(data, list) or len(data) != 4 or not data[0] >= 0
+                    or (reads == 100 and data[0] == 0)
+                    or data[1:] != [reads, 64 * 1024, reads * 45057]):
+                raise RuntimeError(f'invalid Blob text: {result}')
+            evaluate('delete window.blobTextResult')
+            return data[0], elapsed
+        time.sleep(0.005)
+    raise TimeoutError(f'Blob text did not finish {reads} checked reads')
 
 
 def structured_clone(evaluate, iterations=5000):
@@ -2084,6 +2202,8 @@ def compare(runners, workload, rounds):
         'stream-pipe': ('5,000 ordered integers piped from one prefilled default ReadableStream to a WritableStream, stalling one Promise microtask every 100 chunks; count, close and released locks checked', stream_pipe),
         'stream-write': ('5,000 sequential awaited public writer.write(i) calls and close on one default WritableStream; FIFO, checksum and terminal locks checked; separate rejection-identity control outside both timers', stream_write),
         'header-iteration': ('100 passes over 64 reverse-inserted distinct ASCII Headers names with duplicate values; sorted names and combined values checked on every pass; separate live-mutation control outside both timers', header_iteration),
+        'blob-slices': ('128 sequential arrayBuffer reads of distinct 4 KiB slices from one pre-created 8 MiB Blob, alternating direct and nested offsets; every byte and source/result mutation isolation checked outside page timing', blob_slices),
+        'blob-text': ('100 sequential awaited text() reads from one pre-created 64 KiB Blob with UTF-8 BOM, non-ASCII scalars and malformed bytes; full output checked on every read', blob_text),
         'clone': ('5,000 structuredClone calls (cyclic graph, Date, Map, offset typed array)', structured_clone),
         'transfer': ('128 structuredClone transfers of one 1 MiB ArrayBuffer through successive graphs', structured_transfer),
         'response': ('2,000 empty Response constructions and status/body reads', empty_responses),
@@ -2128,6 +2248,8 @@ def compare(runners, workload, rounds):
               'stream-pipe': '100 chunks on a separate pipe, fully consumed and closed',
               'stream-write': '100 writes on a separate sink, fully closed and checked',
               'header-iteration': '10 checked passes over a separate header list',
+              'blob-slices': '8 reads from a separate 8 MiB Blob, fully checked and released',
+              'blob-text': '8 reads from a separate 64 KiB Blob, fully checked and released',
               'transfer': '8 transfers on a separate buffer, then release warmup graph',
               'response': '100 empty responses', 'urls': '100 URLs', 'images': '50 detached images',
               'response-read': '8 chunks on a separate stream, fully consumed and checked',
@@ -2173,6 +2295,10 @@ def compare(runners, workload, rounds):
         page_label, host_label = 'page awaited writes and close', 'host including setup, checks and polls, excluding rejection control'
     elif workload == 'header-iteration':
         page_label, host_label = 'page iteration and checks', 'host including setup and checks, excluding mutation control'
+    elif workload == 'blob-slices':
+        page_label, host_label = 'page slice and awaited arrayBuffer reads', 'host including setup, verification and polls'
+    elif workload == 'blob-text':
+        page_label, host_label = 'page awaited text reads and checks', 'host including setup, checks and polls'
     elif workload == 'response-read':
         page_label, host_label = 'page arrayBuffer consumption', 'host including setup, verification and polls'
     elif workload in ('srcset', 'srcset-short'):
@@ -2198,6 +2324,10 @@ def compare(runners, workload, rounds):
                     stream_write(evaluate, 100)
                 elif workload == 'header-iteration':
                     header_iteration(evaluate, 10)
+                elif workload == 'blob-slices':
+                    blob_slices(evaluate, 8)
+                elif workload == 'blob-text':
+                    blob_text(evaluate, 8)
                 elif workload == 'clone':
                     structured_clone(evaluate, 100)
                 elif workload == 'transfer':
@@ -2332,6 +2462,10 @@ if __name__ == '__main__':
                            help='await 5,000 public writer.write(i) calls and close, checking FIFO, checksum, terminal locks and a separate untimed rejection-identity control')
     workloads.add_argument('--header-iteration', dest='workload', action='store_const', const='header-iteration',
                            help='iterate 100 times over 64 reverse-inserted ASCII Headers names, checking sorted order and combined duplicate values; append/set/delete between next calls checked outside both timers')
+    workloads.add_argument('--blob-slices', dest='workload', action='store_const', const='blob-slices',
+                           help='read 128 distinct 4 KiB direct/nested slices from one pre-created 8 MiB Blob; verify every byte and mutation isolation outside page timing')
+    workloads.add_argument('--blob-text', dest='workload', action='store_const', const='blob-text',
+                           help='await 100 text() reads from one 64 KiB Blob with UTF-8 BOM, non-ASCII and malformed bytes, checking the full output each time')
     workloads.add_argument('--clone', dest='workload', action='store_const', const='clone',
                            help='measure validated structuredClone with cycles, shared references and copied buffers')
     workloads.add_argument('--transfer', dest='workload', action='store_const', const='transfer',
