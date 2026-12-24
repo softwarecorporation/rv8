@@ -1785,6 +1785,26 @@ mod tests {
             ),
             (
                 "(() => {
+                    const input = document.createElement('input');
+                    input.type = 'file';
+                    const dt = new DataTransfer();
+                    dt.items.add(new File(['x'], 'retained.txt'));
+                    input.files = dt.files;
+                    input.setAttribute('type', 'FILE');
+                    if (input.getAttribute('type') !== 'FILE' || input.type !== 'file' ||
+                        input.files !== dt.files || input.files[0].name !== 'retained.txt') return false;
+                    input.type = 'text';
+                    input.value = 'abc';
+                    input.setSelectionRange(1, 2);
+                    input.type = 'unknown';
+                    input.removeAttribute('type');
+                    return input.type === 'text' && input.files === null && input.value === 'abc' &&
+                        input.selectionStart === 1 && input.selectionEnd === 2;
+                })()",
+                "true",
+            ),
+            (
+                "(() => {
                     const dt = new DataTransfer(), files = dt.files;
                     const a = new File(['abc'], 'first', {type:'text/plain', lastModified: 987});
                     const b = new File(['z'], 'last');

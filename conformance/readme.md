@@ -422,7 +422,16 @@ zero and no element at index 0. At indices 0 and 1, bracket reads must return
 `undefined` and `item()` must return `null`. Host time includes validation.
 Warmup references are cleared before warm RSS without forcing collection.
 Loaded RSS retains all measured inputs and lists.
-Run `python3 conformance/compare.py target/release/rv8-conformance-renderer --file-lists --baseline .amp/in/renderer72`.
+Use `--file-controls` as the connected control. Each iteration also appends
+the input to the document after reading `.files`. The harness checks connection
+and list identity after timing. This includes insertion but does not time paint.
+
+`--form-values` writes `.value` 200,000 times across 100 text and 100 password
+inputs. Every tenth input alternates between two strings. The other 180 inputs
+receive their current value and must preserve their backward selection. After
+timing, the harness checks cursor positions, values and the dirty value flag
+against two untouched controls. Host time includes these checks. Both timers
+exclude setup, but the RSS change includes the controls. Warmup uses 400 writes.
 
 `--drag-files` reads `DataTransfer.files` 256 times from a store with a text
 item and one 128 KiB file. Each read checks the list length, file name, type

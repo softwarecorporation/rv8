@@ -1032,20 +1032,115 @@ def create_events(evaluate, iterations=5000, *, interface):
     return page_ms, elapsed
 
 
-def file_lists(evaluate, iterations=2000):
-    script = '''(n => {
+def form_values(evaluate, iterations=1000, count=200):
+    # Connect clean controls and prepare strings/selection outside both timers.
+    result = evaluate('''(count => {
+        const root = document.querySelector('main');
+        if (root.children.length !== 0) throw new Error('form values requires an empty main');
+        const inputs = [], original = [], changed = [], clean = [];
+        for (let i = 0; i < count; ++i) {
+            const input = document.createElement('input');
+            input.type = i % 20 < 10 ? 'text' : 'password';
+            original.push('original-' + i);
+            changed.push('changed-value-' + i);
+            input.defaultValue = original[i];
+            root.appendChild(input);
+            input.setSelectionRange(1, 4, 'backward');
+            if (!input.isConnected || input.value !== original[i] ||
+                input.selectionStart !== 1 || input.selectionEnd !== 4 ||
+                input.selectionDirection !== 'backward')
+                throw new Error('incorrect form value setup at ' + i);
+            inputs.push(input);
+        }
+        // Untouched controls prove that defaultValue updates a non-dirty value.
+        for (const type of ['text', 'password']) {
+            const input = document.createElement('input');
+            input.type = type;
+            input.defaultValue = 'clean';
+            root.appendChild(input);
+            clean.push(input);
+        }
+        window.compareFormValues = n => {
+            let writes = 0;
+            const start = performance.now();
+            for (let k = 0; k < n; ++k) {
+                for (let i = 0; i < inputs.length; ++i) {
+                    inputs[i].value = i % 10 === 0 && k % 2 === 0 ? changed[i] : original[i];
+                    ++writes;
+                }
+            }
+            const elapsed = performance.now() - start;
+            let preserved = 0, cursors = 0, dirty = 0, checksum = 0;
+            for (let i = 0; i < inputs.length; ++i) {
+                const input = inputs[i];
+                const expected = i % 10 === 0 && n % 2 === 1 ? changed[i] : original[i];
+                if (!input.isConnected || input.parentNode !== root || input.value !== expected ||
+                    input.type !== (i % 20 < 10 ? 'text' : 'password'))
+                    throw new Error('incorrect final form value at ' + i);
+                if (i % 10 === 0) {
+                    if (input.selectionStart !== expected.length || input.selectionEnd !== expected.length)
+                        throw new Error('changed form value did not move cursor to end at ' + i);
+                    ++cursors;
+                } else {
+                    if (input.selectionStart !== 1 || input.selectionEnd !== 4 ||
+                        input.selectionDirection !== 'backward')
+                        throw new Error('same form value did not preserve selection at ' + i);
+                    ++preserved;
+                }
+                // Even an equal .value assignment must set the dirty value flag.
+                const attribute = 'new-default-' + i;
+                input.defaultValue = attribute;
+                if (input.defaultValue !== attribute || input.getAttribute('value') !== attribute ||
+                    input.value !== expected)
+                    throw new Error('form value assignment did not set dirty flag at ' + i);
+                ++dirty;
+                checksum += input.value.length;
+            }
+            let propagated = 0;
+            for (const input of clean) {
+                input.defaultValue = 'updated-clean';
+                if (!input.isConnected || input.value !== 'updated-clean' ||
+                    input.getAttribute('value') !== 'updated-clean')
+                    throw new Error('clean default value did not propagate');
+                ++propagated;
+            }
+            return JSON.stringify([elapsed, inputs.length, writes, preserved, cursors,
+                                   dirty, propagated, checksum]);
+        };
+        return 'ready';
+    })(''' + str(count) + ')')
+    if result != 'ready':
+        raise RuntimeError(f'form values setup failed: {result}')
+    start = time.perf_counter()
+    result = evaluate(f'window.compareFormValues({iterations})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, inputs, writes, preserved, cursors, dirty, clean, checksum = json.loads(result)
+    changed_count = len(range(0, count, 10))
+    expected = sum(len(f'changed-value-{i}' if i % 10 == 0 and iterations % 2 else f'original-{i}')
+                   for i in range(count))
+    if (inputs != count or writes != count * iterations or preserved != count - changed_count
+            or cursors != changed_count or dirty != count or clean != 2 or checksum != expected
+            or not page_ms >= 0):
+        raise RuntimeError(f'invalid form values batch: {result}')
+    return page_ms, elapsed
+
+
+def file_lists(evaluate, iterations=2000, *, connect=False):
+    script = '''((n, connect) => {
         const inputs = [], lists = [];
+        const root = document.querySelector('main');
         const start = performance.now();
         for (let i = 0; i < n; ++i) {
             const input = document.createElement('input');
             input.type = 'file';
             inputs.push(input);
             lists.push(input.files);
+            if (connect) root.appendChild(input);
         }
         const elapsed = performance.now() - start;
         for (let i = 0; i < n; ++i) {
             const input = inputs[i], list = lists[i];
-            if (input.type !== 'file' || input.files !== list ||
+            if (input.isConnected !== connect || input.type !== 'file' || input.files !== list ||
                 Object.getPrototypeOf(list) !== FileList.prototype || list.length !== 0 ||
                 0 in list || list[0] !== undefined || list[1] !== undefined ||
                 list.item(0) !== null || list.item(1) !== null)
@@ -1055,7 +1150,7 @@ def file_lists(evaluate, iterations=2000):
         return JSON.stringify([elapsed, new Set(inputs).size, new Set(lists).size]);
     })'''
     start = time.perf_counter()
-    result = evaluate(f'{script}({iterations})')
+    result = evaluate(f'{script}({iterations}, {json.dumps(connect)})')
     elapsed = (time.perf_counter() - start) * 1000
     page_ms, inputs, lists = json.loads(result)
     if inputs != iterations or lists != iterations or not page_ms >= 0:
@@ -1322,6 +1417,8 @@ def compare(runners, workload, rounds):
         'touch-lists': ('5,000 retained TouchEvents, lists checked after page timing', partial(create_events, interface='TouchEvent')),
         'drag-events': ('5,000 retained DragEvents, defaults checked after page timing', partial(create_events, interface='DragEvent')),
         'file-lists': ('2,000 detached file inputs and first files reads, empty FileLists checked after page timing', file_lists),
+        'file-controls': ('2,000 file inputs appended after reading files, identity checked after page timing', partial(file_lists, connect=True)),
+        'form-values': ('200,000 value assignments on 200 connected text/password inputs (90% same, 10% changed), checks after page timing', form_values),
         'drag-files': ('256 DataTransfer.files metadata reads for a 128 KiB file', drag_files),
         'handlers': ('5,000 detached buttons with onclick attributes, 1,000 direct handler calls', handlers),
         'frames': ('50 sequential same-origin iframe loads', frames),
@@ -1346,6 +1443,8 @@ def compare(runners, workload, rounds):
               'touch-lists': '50 TouchEvents, then release warmup events',
               'drag-events': '50 DragEvents, then release warmup events',
               'file-lists': '50 file inputs, then release warmup inputs and lists',
+              'file-controls': '50 connected file inputs, then clear the container and references',
+              'form-values': '400 value writes, then clear warmup controls and closure',
               'drag-files': '8 reads on a separate drag data store',
               'handlers': '50 detached buttons and 10 direct handler calls',
               'frames': '3 iframe loads',
@@ -1396,9 +1495,14 @@ def compare(runners, workload, rounds):
                 elif workload == 'listeners':
                     listeners(evaluate, 100)
                     evaluate('delete window.compareListeners')
-                elif workload == 'file-lists':
-                    file_lists(evaluate, 50)
+                elif workload in ('file-lists', 'file-controls'):
+                    measure(evaluate, 50)
+                    if workload == 'file-controls':
+                        evaluate("document.querySelector('main').textContent = ''")
                     evaluate('delete window.compareFileLists')
+                elif workload == 'form-values':
+                    form_values(evaluate, 20, 20)
+                    evaluate("document.querySelector('main').textContent = ''; delete window.compareFormValues")
                 elif workload == 'drag-files':
                     drag_files(evaluate, 8)
                     evaluate('delete window.compareDrag')
@@ -1496,6 +1600,10 @@ if __name__ == '__main__':
                            help='measure 5,000 retained createEvent TouchEvents without timed TouchList reads (requires --baseline)')
     workloads.add_argument('--file-lists', dest='workload', action='store_const', const='file-lists',
                            help='create 2,000 detached file inputs and read their empty FileLists')
+    workloads.add_argument('--file-controls', dest='workload', action='store_const', const='file-controls',
+                           help='repeat --file-lists with insertion into the document inside the timer')
+    workloads.add_argument('--form-values', dest='workload', action='store_const', const='form-values',
+                           help='assign connected text/password values 200,000 times, 90%% unchanged, checking selection and dirty flags')
     workloads.add_argument('--drag-files', dest='workload', action='store_const', const='drag-files',
                            help='read file metadata 256 times from the same drag data store')
     workloads.add_argument('--handlers', dest='workload', action='store_const', const='handlers',
