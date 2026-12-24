@@ -161,7 +161,11 @@ STREAM_MINIMUMS = {
 }
 
 SMOKE_MINIMUMS = {
+    'FileAPI/blob/Blob-array-buffer.any.html': 5,
+    'FileAPI/blob/Blob-bytes.any.html': 5,
     'FileAPI/blob/Blob-slice.any.html': 150,
+    'FileAPI/reading-data-section/filereader_readAsArrayBuffer.any.html': 1,
+    'FileAPI/reading-data-section/filereader_readAsText.any.html': 2,
     'html/canvas/element/path-objects/2d.path.lineTo.nonfinite.details.html': 1,
     'FileAPI/filelist-section/filelist.html': 7,
     'clipboard-apis/data-transfer-file-list-change-reference-updates.html': 1,

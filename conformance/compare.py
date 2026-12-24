@@ -537,6 +537,66 @@ def empty_responses(evaluate, iterations=2000):
     return page_ms, elapsed
 
 
+def response_read(evaluate, chunks=1024):
+    script = '''(n => {
+        window.responseReadResult = 'pending';
+        (async () => {
+            const size = 8192, offset = 7;
+            function pattern(k, i) {
+                return (k * 17 + (k >> 8) * 29 + i * 31 + (i >> 8) * 13) & 255;
+            }
+            // Build and enqueue in JS, outside the consumption timer. The guards
+            // make accidentally copying a whole backing buffer fail validation.
+            const stream = new ReadableStream({start(controller) {
+                for (let k = 0; k < n; ++k) {
+                    const buffer = new Uint8Array(size + 16);
+                    buffer.fill(0xa5);
+                    const view = buffer.subarray(offset, offset + size);
+                    for (let i = 0; i < size; ++i) view[i] = pattern(k, i);
+                    controller.enqueue(view);
+                }
+                controller.close();
+            }});
+            const response = new Response(stream);
+            if (response.bodyUsed || response.body !== stream)
+                throw new Error('incorrect initial Response stream body');
+            const start = performance.now();
+            const buffer = await response.arrayBuffer();
+            const elapsed = performance.now() - start;
+            if (!(buffer instanceof ArrayBuffer) || buffer.byteLength !== n * size ||
+                !response.bodyUsed)
+                throw new Error('incorrect consumed Response buffer or bodyUsed');
+            const bytes = new Uint8Array(buffer);
+            let verified = 0;
+            for (let k = 0; k < n; ++k) {
+                for (let i = 0; i < size; ++i) {
+                    if (bytes[k * size + i] !== pattern(k, i))
+                        throw new Error('incorrect Response byte at ' + k + ':' + i);
+                    ++verified;
+                }
+            }
+            window.responseReadResult = JSON.stringify([elapsed, n, bytes.length, verified]);
+        })().catch(error => { window.responseReadResult = JSON.stringify(String(error)); });
+        return 'started';
+    })'''
+    start = time.perf_counter()
+    if evaluate(f'{script}({chunks})') != 'started':
+        raise RuntimeError('Response stream consumption did not start')
+    while time.perf_counter() - start < 15:
+        result = evaluate('window.responseReadResult')
+        if result != 'pending':
+            elapsed = (time.perf_counter() - start) * 1000
+            data = json.loads(result)
+            if (not isinstance(data, list) or len(data) != 4 or not data[0] >= 0
+                    or (chunks == 1024 and data[0] == 0)
+                    or data[1:] != [chunks, chunks * 8192, chunks * 8192]):
+                raise RuntimeError(f'invalid Response stream consumption: {result}')
+            evaluate('delete window.responseReadResult')
+            return data[0], elapsed
+        time.sleep(0.005)
+    raise TimeoutError(f'Response did not consume {chunks} chunks')
+
+
 def urls(evaluate, iterations=2000):
     script = '''(n => {
         let calls = 0, checksum = 0;
@@ -1803,6 +1863,7 @@ def compare(runners, workload, rounds):
         'clone': ('5,000 structuredClone calls (cyclic graph, Date, Map, offset typed array)', structured_clone),
         'transfer': ('128 structuredClone transfers of one 1 MiB ArrayBuffer through successive graphs', structured_transfer),
         'response': ('2,000 empty Response constructions and status/body reads', empty_responses),
+        'response-read': ('Response.arrayBuffer() consumes 1,024 offset Uint8Array chunks of 8 KiB (8 MiB), every byte checked after page timing', response_read),
         'urls': ('2,000 URL constructions and href/pathname/search/hash reads (no searchParams)', urls),
         'window-names': ('10,000 live window[name] reads over 100 unique div IDs', window_names),
         'fragment-ids': ('10,000 detached DocumentFragment.getElementById reads over 1,000 unique div IDs', fragment_ids),
@@ -1842,6 +1903,7 @@ def compare(runners, workload, rounds):
               'stream-read': '10 separate streams x 100 reads, fully consumed and closed',
               'transfer': '8 transfers on a separate buffer, then release warmup graph',
               'response': '100 empty responses', 'urls': '100 URLs', 'images': '50 detached images',
+              'response-read': '8 chunks on a separate stream, fully consumed and checked',
               'window-names': '500 named reads, then remove warmup DOM and closure',
               'fragment-ids': '100 ID reads, then release warmup fragment closure',
               'selectors': '200 selector calls, then release warmup detached DOM closure',
@@ -1878,6 +1940,8 @@ def compare(runners, workload, rounds):
         page_label, host_label = 'page enqueue and close', 'host including consumption and polls'
     elif workload == 'stream-read':
         page_label, host_label = 'page consumption and close', 'host including enqueue and polls'
+    elif workload == 'response-read':
+        page_label, host_label = 'page arrayBuffer consumption', 'host including setup, verification and polls'
     elif workload in ('srcset', 'srcset-short'):
         page_label, host_label = 'page through decode', 'host including polls'
     elif workload == 'frames':
@@ -1902,6 +1966,8 @@ def compare(runners, workload, rounds):
                     evaluate('window.compareTransfer = null; "cleared"')
                 elif workload == 'response':
                     empty_responses(evaluate, 100)
+                elif workload == 'response-read':
+                    response_read(evaluate, 8)
                 elif workload == 'urls':
                     urls(evaluate, 100)
                 elif workload == 'window-names':
@@ -2027,6 +2093,8 @@ if __name__ == '__main__':
                            help='transfer one 1 MiB ArrayBuffer 128 times and validate detachment, graph identity and mutations')
     workloads.add_argument('--response', dest='workload', action='store_const', const='response',
                            help='measure empty Response creation and validate null body and status')
+    workloads.add_argument('--response-read', dest='workload', action='store_const', const='response-read',
+                           help='consume 1,024 offset 8 KiB Uint8Array chunks through Response.arrayBuffer(), verifying every byte outside page timing')
     workloads.add_argument('--urls', dest='workload', action='store_const', const='urls',
                            help='measure URL construction and validate string fields without reading searchParams')
     workloads.add_argument('--window-names', dest='workload', action='store_const', const='window-names',
