@@ -2721,6 +2721,28 @@ mod tests {
             renderer.evaluate_script_sync(&format!("loadFrame('{url}', '{sandbox}')"))?;
             wait_for_page_value(&mut renderer, &format!("results[{index}]"), expected, url)?;
         }
+        renderer.evaluate_script_sync(r#"
+            (async () => {
+                function denied() {
+                    try {
+                        void window[2].location.pathname;
+                    } catch (error) {
+                        return error.name;
+                    }
+                }
+                const before = denied();
+                const response = await fetch('/realm');
+                await response.arrayBuffer();
+                window.jobPaths = [location.pathname, window[0].location.pathname,
+                    !!before && denied() === before].join(':');
+            })(); 'started'
+        "#)?;
+        wait_for_page_value(
+            &mut renderer,
+            "window.jobPaths",
+            "/first:/realm:true",
+            "a resumed fetch job uses the caller's origin for Location reads",
+        )?;
         expect_page_value(
             renderer.evaluate_script_sync(r#"(() => {
                 const child = window[0];

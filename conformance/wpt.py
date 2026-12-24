@@ -99,6 +99,49 @@ WORKER_MICROTASK_MINIMUMS = {
     'html/webappapis/microtask-queuing/queue-microtask-exceptions.any.worker.html': 1,
 }
 INDEXEDDB_MINIMUMS = {
+    'IndexedDB/blob-contenttype.any.html': 1,
+    'IndexedDB/blob-composite-blob-reads.any.html': 2,
+    'IndexedDB/blob-delete-objectstore-db.any.html': 1,
+    'IndexedDB/blob-valid-after-abort.any.html': 1,
+    'IndexedDB/blob-valid-after-deletion.any.html': 1,
+    'IndexedDB/blob-valid-before-commit.any.html': 1,
+    'IndexedDB/bindings-inject-values-bypass.any.html': 2,
+    'IndexedDB/cursor-overloads.any.html': 1,
+    'IndexedDB/delete-request-queue.any.html': 1,
+    'IndexedDB/error-attributes.any.html': 1,
+    'IndexedDB/globalscope-indexedDB-SameObject.any.html': 1,
+    'IndexedDB/historical.any.html': 15,
+    'IndexedDB/idbcursor_iterating.any.html': 1,
+    'IndexedDB/idbcursor-advance.any.html': 6,
+    'IndexedDB/idbcursor-continue.any.html': 6,
+    'IndexedDB/idbdatabase_createObjectStore.any.html': 27,
+    'IndexedDB/idbfactory_open.any.html': 29,
+    'IndexedDB/idbfactory-open-error-properties.any.html': 1,
+    'IndexedDB/idbfactory-open-request-success.any.html': 1,
+    'IndexedDB/idbobjectstore_clear.any.html': 4,
+    'IndexedDB/idbobjectstore_deleteIndex.any.html': 1,
+    'IndexedDB/idbobjectstore_openCursor_invalid.any.html': 1,
+    'IndexedDB/idbrequest_error.any.html': 1,
+    'IndexedDB/idbrequest_result.any.html': 1,
+    'IndexedDB/interleaved-cursors-small.any.html': 3,
+    'IndexedDB/parallel-cursors-upgrade.any.html': 4,
+    'IndexedDB/large-requests-abort.any.html': 4,
+    'IndexedDB/list_ordering.any.html': 3,
+    'IndexedDB/name-scopes.any.html': 2,
+    'IndexedDB/nested-cloning-basic.any.html': 2,
+    'IndexedDB/nested-cloning-small.any.html': 6,
+    'IndexedDB/nested-cloning-large.any.html': 7,
+    'IndexedDB/open-request-queue.any.html': 1,
+    'IndexedDB/request-abort-ordering.any.html': 1,
+    'IndexedDB/request-event-ordering-small-values.any.html': 1,
+    'IndexedDB/request-event-ordering-large-then-small-values.any.html': 1,
+    'IndexedDB/request-event-ordering-large-values.any.html': 1,
+    'IndexedDB/request-event-ordering-large-mixed-with-small-values.any.html': 1,
+    'IndexedDB/string-list-ordering.any.html': 1,
+    'IndexedDB/transaction-abort-multiple-metadata-revert.any.html': 3,
+    'IndexedDB/value_recursive.any.html': 3,
+    'IndexedDB/value.any.html': 8,
+    'IndexedDB/writer-starvation.any.html': 1,
     'IndexedDB/transaction-deactivation-timing.any.html': 5,
     'IndexedDB/upgrade-transaction-deactivation-timing.any.html': 3,
     'IndexedDB/abort-in-initial-upgradeneeded.any.html': 1,
@@ -1012,7 +1055,9 @@ class Handler(BaseHTTPRequestHandler):
             headers=FixtureHeaders(self.headers))
         # Use a fixed fixture path, never a filename supplied by the request.
         fixture = runpy.run_path(str(WPT / 'fetch/api/resources/inspect-headers.py'))
-        headers, body = fixture['main'](request, None)
+        self.send_fixture(*fixture['main'](request, None))
+
+    def send_fixture(self, headers, body):
         if any(b'\r' in field or b'\n' in field for pair in headers for field in pair):
             self.send_error(400)
             return
@@ -1025,6 +1070,21 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def do_POST(self):
+        if self.command == 'POST' and self.path == '/xhr/resources/content.py':
+            # The pinned XHR fixture echoes the original bytes for a queryless POST.
+            headers = FixtureHeaders(self.headers)
+            length = headers.get(b'Content-Length', b'NO')
+            if not length.isdigit() or len(length) > 8 or int(length) > 16 * 1024 * 1024:
+                self.send_error(400)
+                return
+            self.send_fixture([
+                (b'Content-Type', b'text/plain'),
+                (b'X-Request-Method', b'POST'),
+                (b'X-Request-Query', b'NO'),
+                (b'X-Request-Content-Length', length),
+                (b'X-Request-Content-Type', headers.get(b'Content-Type', b'NO')),
+            ], self.rfile.read(int(length)))
+            return
         if urlsplit(self.path).path != '/fetch/api/resources/inspect-headers.py':
             self.send_error(501)
             return

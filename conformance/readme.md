@@ -156,7 +156,10 @@ records with 64 KiB payloads. Each call checks every key in order. `--idb-values
 reads 128 nested objects 32 times, checking aliases within each clone and
 independence across rows and calls. `--idb-names` reads 64 sorted store names
 4,096 times, checking one rotating entry per read. It verifies retained lists
-across creation, deletion and rename before timing. `--idb-metadata` opens 256
+across creation, deletion and rename before timing. `--idb-index-names` does the
+same for `indexNames` on one store with 64 indexes. Both check UTF-16 name order
+and warm up with 256 reads on a separate database, then delete it. Setup,
+snapshot checks and database deletion are outside both timers. `--idb-metadata` opens 256
 serial readonly transactions on an empty store, checks handle identity and two
 index definitions in each, and waits for the final completion. `--idb-index`
 seeds four records per tag in descending primary key order. It calls

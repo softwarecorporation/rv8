@@ -1348,7 +1348,7 @@ def indexed_db(evaluate, count=256, *, mode='cursor'):
         function pattern(key, offset) {
             return (key * 17 + offset * 31 + (offset >> 8) * 13) & 255;
         }
-        const payloads = ['names', 'metadata', 'index', 'writers'].includes(mode) ? [] : Array.from({length: n}, (_, i) => {
+        const payloads = ['names', 'index-names', 'metadata', 'index', 'writers'].includes(mode) ? [] : Array.from({length: n}, (_, i) => {
             if (mode === 'cursor') return String(i).padEnd(8192, 'x');
             if (mode === 'values') {
                 const items = [i, i * 3 + 1, 'item-' + i];
@@ -1414,7 +1414,10 @@ def indexed_db(evaluate, count=256, *, mode='cursor'):
             };
             return 'started';
         }
-        if (mode === 'names') {
+        if (mode === 'names' || mode === 'index-names') {
+            const indexNames = mode === 'index-names';
+            const property = indexNames ? 'indexNames' : 'objectStoreNames';
+            let store;
             // UTF-16 sorts the supplementary character before U+E000, unlike scalar order.
             const names = [];
             for (let i = 15; i >= 0; --i)
@@ -1423,30 +1426,32 @@ def indexed_db(evaluate, count=256, *, mode='cursor'):
             const expected = names.slice().sort();
             function check(list, wanted, phase) {
                 if (list.length !== wanted.length)
-                    throw new Error(phase + ': incorrect store count ' + list.length);
+                    throw new Error(phase + ': incorrect name count ' + list.length);
                 for (let i = 0; i < wanted.length; ++i)
                     if (list[i] !== wanted[i])
-                        throw new Error(phase + ': incorrect store name at ' + i);
+                        throw new Error(phase + ': incorrect name at ' + i);
             }
             opening.onupgradeneeded = () => {
                 try {
-                    const schema = opening.result;
-                    for (const key of names) schema.createObjectStore(key);
-                    const before = schema.objectStoreNames;
+                    const schema = indexNames ? opening.result.createObjectStore('items') : opening.result;
+                    const create = key => indexNames ? schema.createIndex(key, 'id') : schema.createObjectStore(key);
+                    for (const key of names) create(key);
+                    const before = schema[property];
                     check(before, expected, 'initial');
-                    const extra = schema.createObjectStore('0-extra');
-                    const added = schema.objectStoreNames;
+                    const extra = create('0-extra');
+                    const added = schema[property];
                     const extended = expected.concat('0-extra').sort();
                     check(added, extended, 'create');
                     check(before, expected, 'snapshot before create');
                     const last = extended[extended.length - 1];
                     const reduced = extended.slice(0, -1);
-                    schema.deleteObjectStore(last);
-                    const prior = schema.objectStoreNames;
+                    if (indexNames) schema.deleteIndex(last);
+                    else schema.deleteObjectStore(last);
+                    const prior = schema[property];
                     check(prior, reduced, 'delete');
                     check(added, extended, 'snapshot before delete');
                     extra.name = last;
-                    check(schema.objectStoreNames, expected, 'rename');
+                    check(schema[property], expected, 'rename');
                     check(prior, reduced, 'snapshot before rename');
                 } catch (error) { fail(error); }
             };
@@ -1454,7 +1459,8 @@ def indexed_db(evaluate, count=256, *, mode='cursor'):
                 db = opening.result;
                 if (window.cursorResult !== 'pending') return;
                 try {
-                    check(db.objectStoreNames, expected, 'committed');
+                    if (indexNames) store = db.transaction('items').objectStore('items');
+                    check(indexNames ? store.indexNames : db.objectStoreNames, expected, 'committed');
                     window.cursorResult = 'ready';
                 } catch (error) { fail(error); }
             };
@@ -1462,7 +1468,7 @@ def indexed_db(evaluate, count=256, *, mode='cursor'):
                 let matches = 0;
                 const start = performance.now();
                 for (let i = 0; i < n; ++i) {
-                    const list = db.objectStoreNames;
+                    const list = indexNames ? store.indexNames : db.objectStoreNames;
                     matches += list.length === 64 && list[i % 64] === expected[i % 64];
                 }
                 return JSON.stringify([performance.now() - start, matches]);
@@ -1695,10 +1701,11 @@ def indexed_db(evaluate, count=256, *, mode='cursor'):
         if result != 'ready':
             raise RuntimeError(f'IndexedDB setup failed: {result}')
         phase = {'cursor': 'cursor walks', 'put': 'puts', 'keys': 'key reads', 'index': 'index key reads',
-                 'values': 'value reads', 'names': 'store name reads', 'metadata': 'metadata reads',
+                 'values': 'value reads', 'names': 'store name reads', 'index-names': 'index name reads',
+                 'metadata': 'metadata reads',
                  'writers': 'queued writers'}[mode]
         start = time.perf_counter()
-        result = evaluate('window.runCursor()') if mode == 'names' else run('window.runCursor()', phase)
+        result = evaluate('window.runCursor()') if mode in ('names', 'index-names') else run('window.runCursor()', phase)
         elapsed = (time.perf_counter() - start) * 1000
         if not result.startswith('['):
             raise RuntimeError(f'IndexedDB {phase} failed: {result}')
@@ -3081,6 +3088,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         'idb-keys': ('64 sequential getAllKeys calls over 128 preseeded records with 64 KiB value payloads in one readonly transaction through completion; every key checked on every call, setup and deletion outside both timers', partial(indexed_db, count=128, mode='keys')),
         'idb-values': ('32 sequential getAll calls over 128 small nested objects in one readonly transaction through completion; every field, alias and clone identity checked on every call, setup and deletion outside both timers', partial(indexed_db, count=128, mode='values')),
         'idb-names': ('4,096 objectStoreNames reads over 64 stores, checking length and one rotating name per read; UTF-16 order and create, rename and delete snapshots checked outside both timers', partial(indexed_db, count=4096, mode='names')),
+        'idb-index-names': ('4,096 indexNames reads on one store with 64 indexes, checking length and one rotating name per read; UTF-16 order and create, rename and delete snapshots checked outside both timers', partial(indexed_db, count=4096, mode='index-names')),
         'idb-metadata': ('256 serial readonly transactions through completion, checking store identity and two index definitions on every transaction', partial(indexed_db, mode='metadata')),
         'idb-writers': ('512 empty readwrite transactions queued together on one store, checking every completion in creation order', partial(indexed_db, count=512, mode='writers')),
         'idb-index': ('512 sequential IDBIndex.getKey calls in one readonly transaction through completion; three passes over 128 tags with four records each, then 128 misses; lowest primary key or undefined checked on every call', partial(indexed_db, count=512, mode='index')),
@@ -3141,6 +3149,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
               'idb-keys': '64 checked calls over a separate 16-record database, then delete it',
               'idb-values': '32 checked calls over a separate 16-record database, then delete it',
               'idb-names': '256 checked reads over a separate 64-store database, then delete it',
+              'idb-index-names': '256 checked reads over a separate database with 64 indexes on one store, then delete it',
               'idb-metadata': '16 checked transactions on a separate database, then delete it',
               'idb-writers': '32 ordered writers on a separate database, then delete it',
               'idb-index': '32 checked calls over a separate 32-record database, then delete it',
@@ -3220,6 +3229,8 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         page_label, host_label = 'page value reads and checks through transaction completion', 'host including polls, excluding setup and deletion'
     elif workload == 'idb-names':
         page_label, host_label = 'page store name reads and checks', 'host excluding setup and deletion'
+    elif workload == 'idb-index-names':
+        page_label, host_label = 'page index name reads and checks', 'host excluding setup and deletion'
     elif workload == 'idb-metadata':
         page_label, host_label = 'page metadata checks through completion', 'host including polls, excluding setup and deletion'
     elif workload == 'idb-writers':
@@ -3282,6 +3293,8 @@ def compare(runners, workload, rounds, cached_import_batches=1):
                     indexed_db(evaluate, 16, mode='values')
                 elif workload == 'idb-names':
                     indexed_db(evaluate, 256, mode='names')
+                elif workload == 'idb-index-names':
+                    indexed_db(evaluate, 256, mode='index-names')
                 elif workload == 'idb-metadata':
                     indexed_db(evaluate, 16, mode='metadata')
                 elif workload == 'idb-writers':
@@ -3453,6 +3466,8 @@ if __name__ == '__main__':
                            help='make 32 sequential getAll calls on 128 nested objects, checking fields, aliases and independent clones each time; setup and deletion outside both timers')
     workloads.add_argument('--idb-names', dest='workload', action='store_const', const='idb-names',
                            help='read objectStoreNames 4,096 times over 64 stores; check UTF-16 order and schema snapshots outside both timers')
+    workloads.add_argument('--idb-index-names', dest='workload', action='store_const', const='idb-index-names',
+                           help='read indexNames 4,096 times on one store with 64 indexes; check UTF-16 order and schema snapshots outside both timers')
     workloads.add_argument('--idb-metadata', dest='workload', action='store_const', const='idb-metadata',
                            help='check store and index metadata in 256 serial readonly transactions through completion')
     workloads.add_argument('--idb-writers', dest='workload', action='store_const', const='idb-writers',
