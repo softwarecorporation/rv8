@@ -73,6 +73,8 @@ python3 conformance/wpt.py webidl/ecmascript-binding/class-string-interface.any.
 python3 conformance/wpt.py --encoding
 python3 conformance/wpt.py --encoding-streams
 python3 conformance/wpt.py --structured-clone
+python3 conformance/wpt.py --workers
+python3 conformance/wpt.py --worker-microtasks
 python3 conformance/wpt.py --offscreen --timeout 30
 python3 conformance/wpt.py --messaging
 python3 conformance/wpt.py --urls
@@ -122,6 +124,25 @@ fragments, non-JavaScript files and `.sub.` substitutions are rejected, as are
 worker-only tests. Numeric subsets such as `?1-1000` and `?1001-last` and
 scheme filters such as `?include=file` and `?exclude=(file|javascript|mailto)`
 run at separate URLs. Other variant formats are rejected.
+
+`--worker-microtasks` runs the two pinned microtask scripts in dedicated workers.
+The parent harness collects results with `fetch_tests_from_worker`. This wrapper
+does not support arbitrary worker scripts or additional script dependencies.
+
+IndexedDB is experimental and off by default. Build a separate renderer for
+the window tests so the ordinary smoke run still exercises the default settings:
+
+```bash
+cargo build --locked --release --features experimental-indexeddb --bin rv8-conformance-renderer
+cp target/release/rv8-conformance-renderer target/release/rv8-indexeddb
+python3 conformance/wpt.py --renderer target/release/rv8-indexeddb --indexeddb
+python3 conformance/wpt.py --reference chromium --indexeddb
+```
+
+The suite checks transaction timing, valid and invalid keys, binary views and
+all six structured clone variants. It does not establish persistent storage,
+cursor or index support. Rebuild with `--features servo-render` before running
+the ordinary renderer again.
 
 Generated pages also receive static `Cross-Origin-Opener-Policy` and
 `Cross-Origin-Embedder-Policy` headers from the test's `.any.js.headers` file,

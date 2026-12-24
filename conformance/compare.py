@@ -5,7 +5,7 @@ starts a fresh process, opens one 800x600 page, warms it up and measures one
 batch, or --cached-import-batches batches in the same session for --cached-imports.
 Repeated import batches each create a fresh graph; reported times are batch totals.
 Neither timer includes launch or top-level navigation. The page timer measures
-synchronous page work except for stream consumption, Blob reads, imports, srcset decode and iframe navigation.
+synchronous page work except for stream consumption, Blob reads, imports, worker transfers, srcset decode and iframe navigation.
 Neither measures paint. The host timer includes automation and any polling.
 RSS is a snapshot, not peak or private memory. It counts shared pages more
 than once and compares a standalone RV8 renderer with a whole headless browser.
@@ -1252,6 +1252,93 @@ def structured_transfer(evaluate, iterations=128):
             or checksum != expected or not page_ms >= 0):
         raise RuntimeError(f'invalid structuredClone transfer: {result}')
     return page_ms, elapsed
+
+
+def worker_transfer(evaluate, iterations=64):
+    script = '''(n => {
+        window.workerTransferResult = 'pending';
+        function check({buffer, view}, step) {
+            const bytes = new Uint8Array(buffer);
+            if (!(buffer instanceof ArrayBuffer) || bytes.length !== 1048576 ||
+                !(view instanceof Uint8Array) || view.buffer !== buffer ||
+                view.byteOffset !== 7 || view.length !== bytes.length - 16 ||
+                bytes[0] !== 0xa5 || bytes[7] !== step || bytes[bytes.length - 1] !== 0xa5)
+                throw new Error('incorrect worker transfer at step ' + step);
+        }
+        function send(target, graph) {
+            target.postMessage(graph, [graph.buffer]);
+            if (graph.buffer.byteLength || graph.view.byteLength || graph.view.byteOffset)
+                throw new Error('worker transfer did not detach source');
+        }
+        const source = `${check}
+            ${send}
+            let rounds = 0;
+            onmessage = ({data}) => {
+                check(data, 2 * rounds + 1);
+                ++data.view[0];
+                send(self, data);
+                if (++rounds === ${n}) postMessage('done');
+            };
+            postMessage('ready');`;
+        const url = URL.createObjectURL(new Blob([source], {type: 'text/javascript'}));
+        let worker, start, elapsed, rounds = 0;
+        window.workerTransferCleanup = () => {
+            if (worker) worker.terminate();
+            URL.revokeObjectURL(url);
+            delete window.workerTransferCleanup;
+            delete window.workerTransferResult;
+        };
+        worker = new Worker(url);
+        worker.onerror = e => { window.workerTransferResult = JSON.stringify(e.message); };
+        worker.onmessageerror = () => { window.workerTransferResult = '"messageerror"'; };
+        worker.onmessage = ({data}) => {
+            if (window.workerTransferResult !== 'pending') return;
+            try {
+                if (data === 'ready') {
+                    const buffer = new ArrayBuffer(1024 * 1024);
+                    new Uint8Array(buffer).fill(0xa5);
+                    const view = new Uint8Array(buffer, 7, buffer.byteLength - 16);
+                    view[0] = 1;
+                    start = performance.now();
+                    send(worker, {buffer, view});
+                } else if (data === 'done') {
+                    // The final worker-side detachment check succeeded after the last reply.
+                    window.workerTransferResult = JSON.stringify([elapsed, rounds]);
+                } else {
+                    ++rounds;
+                    check(data, 2 * rounds);
+                    if (rounds < n) {
+                        ++data.view[0];
+                        send(worker, data);
+                    } else {
+                        elapsed = performance.now() - start;
+                        const bytes = new Uint8Array(data.buffer);
+                        for (let i = 0; i < bytes.length; ++i)
+                            if (bytes[i] !== (i === 7 ? 2 * n : 0xa5))
+                                throw new Error('incorrect final byte at ' + i);
+                    }
+                }
+            } catch (error) { window.workerTransferResult = JSON.stringify(String(error)); }
+        };
+        return 'started';
+    })'''
+    start = time.perf_counter()
+    try:
+        if evaluate(f'{script}({iterations})') != 'started':
+            raise RuntimeError('worker transfer did not start')
+        while time.perf_counter() - start < 15:
+            result = evaluate('window.workerTransferResult')
+            if result != 'pending':
+                data = json.loads(result)
+                if not isinstance(data, list) or data[1] != iterations or not data[0] >= 0:
+                    raise RuntimeError(f'invalid worker transfer: {result}')
+                break
+            time.sleep(0.005)
+        else:
+            raise TimeoutError('worker transfer did not finish')
+    finally:
+        evaluate('window.workerTransferCleanup?.(); "cleared"')
+    return data[0], (time.perf_counter() - start) * 1000
 
 
 def empty_responses(evaluate, iterations=2000):
@@ -2612,6 +2699,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         'blob-range': ('64 sequential awaited fetch Range and arrayBuffer reads of distinct 4 KiB ranges from one pre-created 8 MiB Blob URL; status, lengths, Content-Range and every byte checked outside page timing; URL revoked in finally', blob_range),
         'clone': ('5,000 structuredClone calls (cyclic graph, Date, Map, offset typed array)', structured_clone),
         'transfer': ('128 structuredClone transfers of one 1 MiB ArrayBuffer through successive graphs', structured_transfer),
+        'worker-transfer': ('64 sequential worker round trips of one 1 MiB ArrayBuffer, checking detachment, aliased view and mutations', worker_transfer),
         'response': ('2,000 empty Response constructions and status/body reads', empty_responses),
         'response-read': ('Response.arrayBuffer() consumes 1,024 offset Uint8Array chunks of 8 KiB (8 MiB), every byte checked after page timing', response_read),
         'urls': ('2,000 URL constructions and href/pathname/search/hash reads (no searchParams)', urls),
@@ -2663,6 +2751,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
               'module-url-resolve': '320 disjoint relative URLs; module, inputs and expected URLs prepared outside both timers and released before RSS snapshots',
               'blob-range': '4 reads from a separate 8 MiB Blob URL, fully checked and revoked',
               'transfer': '8 transfers on a separate buffer, then release warmup graph',
+              'worker-transfer': '4 round trips on a separate worker and buffer, then terminate and revoke',
               'response': '100 empty responses', 'urls': '100 URLs', 'images': '50 detached images',
               'response-read': '8 chunks on a separate stream, fully consumed and checked',
               'window-names': '500 named reads, then remove warmup DOM and closure',
@@ -2727,6 +2816,8 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         page_label, host_label = 'page resolution and checks', 'host excluding setup and cleanup'
     elif workload == 'blob-range':
         page_label, host_label = 'page awaited Range fetch and arrayBuffer reads', 'host including setup, verification, revocation and polls'
+    elif workload == 'worker-transfer':
+        page_label, host_label = 'page through last reply', 'host including startup, verification, cleanup and polls'
     elif workload == 'response-read':
         page_label, host_label = 'page arrayBuffer consumption', 'host including setup, verification and polls'
     elif workload in ('srcset', 'srcset-short'):
@@ -2771,6 +2862,8 @@ def compare(runners, workload, rounds, cached_import_batches=1):
                 elif workload == 'transfer':
                     structured_transfer(evaluate, 8)
                     evaluate('window.compareTransfer = null; "cleared"')
+                elif workload == 'worker-transfer':
+                    worker_transfer(evaluate, 4)
                 elif workload == 'response':
                     empty_responses(evaluate, 100)
                 elif workload == 'response-read':
@@ -2924,6 +3017,8 @@ if __name__ == '__main__':
                            help='measure validated structuredClone with cycles, shared references and copied buffers')
     workloads.add_argument('--transfer', dest='workload', action='store_const', const='transfer',
                            help='transfer one 1 MiB ArrayBuffer 128 times and validate detachment, graph identity and mutations')
+    workloads.add_argument('--worker-transfer', dest='workload', action='store_const', const='worker-transfer',
+                           help='transfer one 1 MiB ArrayBuffer through 64 sequential worker round trips, checking detachment, aliased view and data')
     workloads.add_argument('--response', dest='workload', action='store_const', const='response',
                            help='measure empty Response creation and validate null body and status')
     workloads.add_argument('--response-read', dest='workload', action='store_const', const='response-read',

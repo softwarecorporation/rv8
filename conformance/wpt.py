@@ -98,6 +98,20 @@ WORKER_MICROTASK_MINIMUMS = {
     'html/webappapis/microtask-queuing/queue-microtask.any.worker.html': 5,
     'html/webappapis/microtask-queuing/queue-microtask-exceptions.any.worker.html': 1,
 }
+INDEXEDDB_MINIMUMS = {
+    'IndexedDB/transaction-deactivation-timing.any.html': 5,
+    'IndexedDB/upgrade-transaction-deactivation-timing.any.html': 3,
+    'IndexedDB/idbfactory_cmp.any.html': 12,
+    'IndexedDB/key_invalid.any.html': 35,
+    'IndexedDB/keypath_invalid.any.html': 24,
+    'IndexedDB/keypath-special-identifiers.any.html': 6,
+    'IndexedDB/idb_binary_key_conversion.any.html': 5,
+    'IndexedDB/idb-binary-key-roundtrip.any.html': 16,
+    'IndexedDB/idb-binary-key-detached.any.html': 2,
+    **{f'IndexedDB/structured-clone.any.html?{start}-{start + 19}': 20
+       for start in range(1, 101, 20)},
+    'IndexedDB/structured-clone.any.html?101-last': 25,
+}
 DYNAMIC_IMPORT = 'html/semantics/scripting-1/the-script-element/module/dynamic-import/'
 IMPORT_MINIMUMS = {
     DYNAMIC_IMPORT + 'dynamic-imports.html': 1,
@@ -669,6 +683,7 @@ PAGE_MINIMUMS = {
     **BLOB_URL_MINIMUMS,
     **WORKER_MINIMUMS,
     **WORKER_MICROTASK_MINIMUMS,
+    **INDEXEDDB_MINIMUMS,
     **IMPORT_MINIMUMS,
     **MODULE_METADATA_MINIMUMS,
     **MODULE_GRAPH_MINIMUMS,
@@ -1189,6 +1204,8 @@ def main():
     suites.add_argument('--worker-microtasks', action='store_const', dest='selection',
                         const=WORKER_MICROTASK_MINIMUMS,
                         help='run queueMicrotask ordering and exception tests in dedicated workers')
+    suites.add_argument('--indexeddb', action='store_const', dest='selection', const=INDEXEDDB_MINIMUMS,
+                        help='run key conversion, transaction timing and cloning with --features experimental-indexeddb')
     suites.add_argument('--imports', action='store_const', dest='selection', const=IMPORT_MINIMUMS,
                         help='run dynamic module resolution, timing, failure and worker tests')
     suites.add_argument('--module-metadata', action='store_const', dest='selection', const=MODULE_METADATA_MINIMUMS,
@@ -1294,7 +1311,7 @@ done();'''.encode()
         if Path(page).is_absolute() or not page.endswith(('.html', '.htm')) or not local_file(page):
             parser.error(f'expected a local WPT HTML file or .any.html/.window.html URL: {page}')
         pages.append(page)
-    if args.selection is URL_MINIMUMS and sorted(pages) != sorted(URL_MINIMUMS):
+    if (args.selection is URL_MINIMUMS or args.selection is INDEXEDDB_MINIMUMS) and sorted(pages) != sorted(args.selection):
         parser.error('URL variants differ from the pinned WPT suite')
     totals = Counter()
     subtests = Counter()

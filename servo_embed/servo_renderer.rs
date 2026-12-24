@@ -416,6 +416,7 @@ impl ServoRenderer {
         preferences.viewport_meta_enabled = true;
         preferences.dom_composition_event_enabled = true;
         preferences.dom_offscreen_canvas_enabled = true;
+        preferences.dom_indexeddb_enabled = cfg!(feature = "experimental-indexeddb");
 
         // One pending wake covers every message until the next spin. Keep the
         // outer host's notifications independent during synchronous waits.
@@ -3380,6 +3381,41 @@ mod tests {
             "window.slices",
             "5:56:23456:0:345|345|456|345|5:56:23456:0:345",
             "nested Blob slice bytes and size",
+        )
+    }
+
+    #[test]
+    fn worker_transfers_preserve_mixed_buffer_order_and_views() -> Result<(), String> {
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate("data:text/html,<body></body>")?;
+        renderer.evaluate_script_sync(
+            r#"(() => {
+                const source = `onmessage = ({data: [a, b, c, d]}) => {
+                    b.buffer.resize(5);
+                    b[4] = 31;
+                    postMessage([a, b, c, d], [d.buffer, b.buffer, c, a.buffer]);
+                }`;
+                const url = URL.createObjectURL(new Blob([source], {type:'text/javascript'}));
+                const worker = new Worker(url);
+                const a = new Uint8Array([11, 12]);
+                const b = new Uint8Array(new ArrayBuffer(2, {maxByteLength: 7}));
+                const c = new ArrayBuffer(0);
+                const d = new Uint8Array([21, 22, 23]).subarray(1);
+                worker.onmessage = ({data: [x, y, z, w]}) => {
+                    window.mixed = [a.length, b.length, d.length, x.join(','), y.length,
+                        y[4], y.buffer.maxByteLength, z.byteLength, w.byteOffset, w.join(',')].join('|');
+                    worker.terminate();
+                    URL.revokeObjectURL(url);
+                };
+                worker.onerror = e => window.mixed = e.message;
+                worker.postMessage([a, b, c, d], [a.buffer, c, b.buffer, d.buffer]);
+            })()"#,
+        )?;
+        wait_for_page_value(
+            &mut renderer,
+            "window.mixed",
+            "0|0|0|11,12|5|31|7|0|1|22,23",
+            "worker transfer list order, resizable length and byte offset",
         )
     }
 

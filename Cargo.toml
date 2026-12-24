@@ -119,6 +119,7 @@ x11 = ["x11rb"]
 wayland = ["wayland-client"]
 gpu-compositing = []
 hardware-acceleration = []
+experimental-indexeddb = ["servo-render"]
 servo-render = [
     "dep:servo",
     "dep:js",
