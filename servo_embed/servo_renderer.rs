@@ -2178,6 +2178,17 @@ mod tests {
                 "true",
             ),
             (
+                "(() => {
+                    const original = new DOMException('detail', 'CustomError');
+                    original.extra = 1;
+                    const [copy, alias, standard] = structuredClone([original, original, new DOMException()]);
+                    return copy !== original && copy === alias && copy instanceof DOMException &&
+                        Error.isError(copy) && copy.name === 'CustomError' && copy.code === 0 &&
+                        copy.message === 'detail' && !('extra' in copy) && standard.name === 'Error';
+                })()",
+                "true",
+            ),
+            (
                 "(() => { const r = new TextEncoder().encodeInto('ab', new Uint8Array(0)); return Object.hasOwn(r, 'read') && r.read === 0 && r.written === 0; })()",
                 "true",
             ),
