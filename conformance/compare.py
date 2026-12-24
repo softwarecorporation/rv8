@@ -252,6 +252,38 @@ def collection_names(evaluate):
     return page_ms, elapsed
 
 
+def range_bounds(evaluate):
+    start = time.perf_counter()
+    result = evaluate('''(() => {
+        const root = document.createElement('div');
+        root.style.cssText = 'width:256px;font:12px/24px monospace';
+        for (let i = 0; i < 512; ++i) {
+            const row = document.createElement('div');
+            row.textContent = 'Line ' + i;
+            root.appendChild(row);
+        }
+        document.body.appendChild(root);
+        const range = document.createRange();
+        range.selectNodeContents(root);
+        const top = root.getBoundingClientRect().top;
+        const start = performance.now();
+        let matches = 0;
+        for (let i = 0; i < 100; ++i) {
+            range.setEnd(root, 512 - i);
+            const rect = range.getBoundingClientRect();
+            matches += rect.top === top && rect.width === 256 && rect.height === (512 - i) * 24;
+        }
+        const elapsed = performance.now() - start;
+        root.remove();
+        return JSON.stringify([elapsed, matches]);
+    })()''')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, matches = json.loads(result)
+    if matches != 100 or not page_ms > 0:
+        raise RuntimeError(f'invalid range bounds: {result}')
+    return page_ms, elapsed
+
+
 def collapsed_ranges(evaluate):
     start = time.perf_counter()
     result = evaluate('''(() => {
@@ -3696,6 +3728,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         'child-growth': ('4,096 appends with live childNodes tail, midpoint, bounds and length checks', child_growth),
         'collection-names': ('32,768 namedItem hits and misses on 1,024 live children with 32 ID changes', collection_names),
         'collapsed-ranges': ('8,192 collapsed element Range geometry reads among 512 hidden siblings', collapsed_ranges),
+        'range-bounds': ('100 shrinking Range bounding boxes across 512 rendered text rows', range_bounds),
         'child-reorder': ('1,024 moves from last to first with penultimate child reads, reverse scan after timing', child_reorder),
         'live-length': ('250,000 live children.length reads with 500 mutations', live_lengths),
         'strings': ('100,000 DOM string reads', string_reads),
@@ -4099,6 +4132,8 @@ if __name__ == '__main__':
                            help='check namedItem hits and misses on live children while changing the last ID')
     workloads.add_argument('--collapsed-ranges', dest='workload', action='store_const', const='collapsed-ranges',
                            help='check collapsed range geometry among 512 hidden siblings')
+    workloads.add_argument('--range-bounds', dest='workload', action='store_const', const='range-bounds',
+                           help='check the bounding rectangle of a shrinking selection across 512 text rows')
     workloads.add_argument('--child-reorder', dest='workload', action='store_const', const='child-reorder',
                            help='read the penultimate child after moving the last child to the front')
     workloads.add_argument('--text-tail', dest='workload', action='store_const', const='text-tail',
