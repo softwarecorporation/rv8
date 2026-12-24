@@ -318,6 +318,15 @@ STORAGE_PROPERTY_MINIMUMS = {
     'webstorage/storage_supported_property_names.window.html': 4,
     'webstorage/symbol-props.window.html': 14,
 }
+TYPED_INPUT_MINIMUMS = {
+    'html/semantics/forms/constraints/form-validation-validity-textarea-defaultValue.html': 5,
+    'html/semantics/forms/the-textarea-element/change-to-empty-value.html': 1,
+    **{f'html/semantics/forms/the-input-element/{name}.html': count for name, count in (
+        ('change-to-empty-value', 1),
+        ('input-whitespace', 1), ('maxlength-number', 1), ('change-set-value', 2),
+        ('type-change-in-keypress-listener', 1), ('defaultValue-clobbering', 2),
+    )},
+}
 # Static scripted controls only; no file picker or testdriver actions.
 INPUT_MINIMUMS = {
     **{f'html/semantics/forms/{page}.html': count for page, count in (
@@ -385,11 +394,27 @@ PAGE_MINIMUMS = {
     **COLLECTION_MINIMUMS,
     **STORAGE_PROPERTY_MINIMUMS,
     **INPUT_MINIMUMS,
+    **TYPED_INPUT_MINIMUMS,
     **STRUCTURED_CLONE_MINIMUMS,
     **OFFSCREEN_MINIMUMS,
     **RESPONSE_MINIMUMS,
     'encoding/idlharness.any.html': 57,
 }
+
+# WPT's vendor hook hands keys to the browser's real input path.
+KEY_DRIVER = rb'''
+test_driver_internal.in_automation = true;
+test_driver_internal.send_keys = async (element, keys) => {
+    if (element.ownerDocument !== document || !element.isConnected ||
+        !/^(?:[ -~]+|\uE003)$/.test(keys) || window.__rv8_keys)
+        throw Error('Expected printable ASCII or Backspace in the current document');
+    element.focus();
+    if (document.activeElement !== element) throw Error('Key target did not receive focus');
+    await new Promise(resolve => { window.__rv8_keys = {keys, resolve}; });
+};
+'''
+POLL = "globalThis.__rv8_keys ? 'keys:' + globalThis.__rv8_keys.keys : globalThis.__rv8_wpt || 'missing'"
+ACK = "(() => { const job = globalThis.__rv8_keys; delete globalThis.__rv8_keys; job.resolve(); return 'ok'; })()"
 
 # WPT reserves testharnessreport.js for the browser vendor's reporter.
 # The JSON reporter needs results, not the in-page table and a stack per assertion.
@@ -604,7 +629,14 @@ def run(url, timeout, renderer, max_rss_mib):
             request(child, Navigate=url)
             stage = 'testharness completion'
             while True:
-                result = request(child, Evaluate="globalThis.__rv8_wpt || 'missing'")
+                result = request(child, Evaluate=POLL)
+                if result.startswith('keys:'):
+                    if result[5:] == '\ue003':
+                        request(child, Delete={'backward': True})
+                    else:
+                        request(child, Type=result[5:])
+                    request(child, Evaluate=ACK)
+                    continue
                 if result == 'missing':
                     raise RuntimeError('testharness reporter did not load')
                 if result != 'pending':
@@ -631,10 +663,18 @@ def run_reference(url, timeout, browser):
         deadline = time.monotonic() + timeout
         try:
             page.goto(url, timeout=timeout * 1000)
-            result = page.wait_for_function(
-                "() => globalThis.__rv8_wpt !== 'pending' && globalThis.__rv8_wpt",
-                timeout=max(1, (deadline - time.monotonic()) * 1000))
-            return json.loads(result.json_value())
+            while time.monotonic() < deadline:
+                result = page.wait_for_function(
+                    f"() => globalThis.__rv8_keys || globalThis.__rv8_wpt !== 'pending' ? ({POLL}) : false",
+                    timeout=max(1, (deadline - time.monotonic()) * 1000)).json_value()
+                if not result.startswith('keys:'):
+                    return json.loads(result)
+                if result[5:] == '\ue003':
+                    page.keyboard.press('Backspace')
+                else:
+                    page.keyboard.type(result[5:])
+                page.evaluate(ACK)
+            raise TimeoutError('testharness completion exceeded page budget')
         except PlaywrightTimeout as error:
             raise TimeoutError(str(error)) from error
         except Error as error:
@@ -715,6 +755,8 @@ def main():
                         help='run Web Storage property access tests for localStorage and sessionStorage')
     suites.add_argument('--inputs', action='store_const', dest='selection', const=INPUT_MINIMUMS,
                         help='run input type, date, validity, reset, selection and FileList tests')
+    suites.add_argument('--typed-inputs', action='store_const', dest='selection', const=TYPED_INPUT_MINIMUMS,
+                        help='run form tests that send printable ASCII or Backspace')
     parser.add_argument('--timeout', type=int, help='override page budget (default 20s, 120s for long WPT pages)')
     parser.add_argument('--max-rss-mib', type=int, help='sampled RV8 renderer RSS budget (default 768 MiB)')
     args = parser.parse_args()
@@ -758,6 +800,8 @@ def main():
     elif not args.pages:
         args.pages = list(SMOKE_MINIMUMS)
     generated = {'resources/testharnessreport.js': REPORT}
+    if any(page in TYPED_INPUT_MINIMUMS for page in args.pages):
+        generated['resources/testdriver-vendor.js'] = KEY_DRIVER
     generated_headers = {}
     pages = []
     for page in args.pages:

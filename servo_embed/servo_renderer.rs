@@ -829,24 +829,28 @@ impl ServoRenderer {
 
     /// Presses and releases a character key.
     pub fn handle_key_press(&mut self, key: &str) {
-        self.handle_key_event(keyboard_types::KeyboardEvent {
-            state: keyboard_types::KeyState::Down,
-            key: keyboard_types::Key::Character(key.into()),
-            code: keyboard_types::Code::KeyA,
-            location: keyboard_types::Location::Standard,
-            modifiers: keyboard_types::Modifiers::empty(),
-            repeat: false,
-            is_composing: false,
-        });
-        self.handle_key_event(keyboard_types::KeyboardEvent {
-            state: keyboard_types::KeyState::Up,
-            key: keyboard_types::Key::Character(key.into()),
-            code: keyboard_types::Code::KeyA,
-            location: keyboard_types::Location::Standard,
-            modifiers: keyboard_types::Modifiers::empty(),
-            repeat: false,
-            is_composing: false,
-        });
+        use keyboard_types::{Code, Key, KeyState, KeyboardEvent, Modifiers};
+        let code = match key.as_bytes() {
+            [letter] if letter.is_ascii_alphabetic() => {
+                format!("Key{}", letter.to_ascii_uppercase() as char)
+                    .parse()
+                    .unwrap_or(Code::Unidentified)
+            }
+            [b'0'..=b'9'] => format!("Digit{key}").parse().unwrap_or(Code::Unidentified),
+            b" " => Code::Space,
+            _ => Code::Unidentified,
+        };
+        let mut modifiers = Modifiers::empty();
+        modifiers.set(Modifiers::SHIFT, matches!(key.as_bytes(), [b'A'..=b'Z']));
+        for state in [KeyState::Down, KeyState::Up] {
+            self.handle_key_event(KeyboardEvent {
+                state,
+                key: Key::Character(key.into()),
+                code,
+                modifiers,
+                ..Default::default()
+            });
+        }
     }
 
     pub fn handle_key_event(&mut self, event: keyboard_types::KeyboardEvent) {
@@ -1331,6 +1335,9 @@ mod tests {
             "field",
             "the focused element after a click on the input",
         )?;
+        renderer.evaluate_script_sync(
+            "window.codes = []; field.onkeydown = field.onkeyup = e => codes.push(e.code)",
+        )?;
         for key in ["h", "i"] {
             renderer.handle_key_press(key);
         }
@@ -1339,6 +1346,12 @@ mod tests {
             "window.field.value",
             "hi",
             "the input's value after two keys",
+        )?;
+        wait_for_page_value(
+            &mut renderer,
+            "codes.join('|')",
+            "KeyH|KeyH|KeyI|KeyI",
+            "the physical codes for keydown and keyup",
         )?;
         wait_for_page_value(
             &mut renderer,
@@ -1379,6 +1392,24 @@ mod tests {
                 )?,
                 "true|a|false|0|1|true|keep",
                 &format!("{tag} validity and selection after assigning the same value"),
+            )?;
+            expect_page_value(
+                renderer.evaluate_script_sync(
+                    "(() => {
+                        const log = [];
+                        const record = e => log.push(e.type, e.isTrusted);
+                        document.body.addEventListener('change', record);
+                        control.onblur = () => log.push('blur');
+                        control.blur();
+                        control.focus();
+                        control.value = 'script only';
+                        control.blur();
+                        document.body.removeEventListener('change', record);
+                        return log.join('|');
+                    })()",
+                )?,
+                "change|true|blur|blur",
+                &format!("{tag} commits only user edits before blur"),
             )?;
         }
         Ok(())
