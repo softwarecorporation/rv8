@@ -77,6 +77,23 @@ BLOB_URL_MINIMUMS = {
     'FileAPI/url/url-with-fetch.any.html': 16,
     'FileAPI/url/url-with-xhr.any.html': 14,
 }
+WORKER_MINIMUMS = {
+    'FileAPI/url/url-lifetime.html': 2,
+    'workers/Worker-terminate-forever.html': 1,
+    'workers/Worker-termination-with-port-messages.html': 1,
+    'workers/WorkerGlobalScope-close.html': 5,
+    'workers/constructors/Worker/terminate.html': 1,
+    'workers/dedicated-worker-from-blob-url.window.html': 3,
+    'workers/dedicated-worker-parse-error-failure.html': 2,
+    'workers/dedicated-worker-runtime-error-is-not-parse-error.html': 3,
+    'workers/interfaces/DedicatedWorkerGlobalScope/postMessage/message-event.html': 1,
+    'workers/interfaces/DedicatedWorkerGlobalScope/postMessage/structured-clone-message.html': 15,
+    'workers/interfaces/DedicatedWorkerGlobalScope/postMessage/second-argument-dictionary.html': 1,
+    'workers/interfaces/DedicatedWorkerGlobalScope/postMessage/setting-postMessage.html': 1,
+    'workers/interfaces/WorkerGlobalScope/close/incoming-message.html': 1,
+    'workers/interfaces/WorkerGlobalScope/close/sending-messages.html': 1,
+    'workers/nested_worker_terminate_from_document.html': 1,
+}
 # All pinned Headers window pages; the original inspect-headers.py handles echoes.
 # headers-no-cors registers 19 more tests after loading its static JSON fixture.
 HEADER_MINIMUMS = {
@@ -547,6 +564,7 @@ PAGE_MINIMUMS = {
     **RESPONSE_MINIMUMS,
     **HEADER_MINIMUMS,
     **BLOB_URL_MINIMUMS,
+    **WORKER_MINIMUMS,
     'encoding/idlharness.any.html': 57,
 }
 
@@ -973,6 +991,8 @@ def main():
                         help='run all Fetch Headers window tests with the pinned header echo fixture')
     suites.add_argument('--blob-urls', action='store_const', dest='selection', const=BLOB_URL_MINIMUMS,
                         help='run Blob URL formatting, Fetch ranges, and Fetch and XHR lifetime tests')
+    suites.add_argument('--workers', action='store_const', dest='selection', const=WORKER_MINIMUMS,
+                        help='run dedicated worker Blob URL, messaging, structured clone and close tests')
     suites.add_argument('--search-params', action='store_const', dest='selection', const=SEARCH_PARAMS_MINIMUMS,
                         help='run URLSearchParams window tests and URL integration')
     suites.add_argument('--urls', action='store_const', dest='selection', const=URL_MINIMUMS,

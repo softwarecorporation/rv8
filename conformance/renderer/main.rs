@@ -36,25 +36,46 @@ fn execute(view: &mut ServoRenderer, request: Request) -> Reply {
     Ok(String::new())
 }
 
+enum Event {
+    Command(String),
+    Wake,
+    Eof,
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let (tx, rx) = mpsc::channel();
+    // Every event pumps Servo, so a queued command also covers a concurrent wake.
+    let (tx, rx) = mpsc::sync_channel(1);
+    let wake = tx.clone();
     std::thread::spawn(move || {
         for line in io::stdin().lock().lines().map_while(Result::ok) {
-            if tx.send(line).is_err() {
-                break;
+            if tx.send(Event::Command(line)).is_err() {
+                return;
             }
         }
+        let _ = tx.send(Event::Eof);
     });
-    let mut view = ServoRenderer::new(800, 600)?;
+    let mut view = ServoRenderer::with_waker(800, 600, move || {
+        let _ = wake.try_send(Event::Wake);
+    })?;
     loop {
-        match rx.recv_timeout(Duration::from_millis(5)) {
-            Ok(line) => {
+        let event = if view.animating() {
+            match rx.recv_timeout(Duration::from_millis(16)) {
+                Ok(event) => event,
+                Err(mpsc::RecvTimeoutError::Timeout) => Event::Wake,
+                Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
+            }
+        } else {
+            rx.recv()?
+        };
+        view.tick();
+        match event {
+            Event::Command(line) => {
                 let reply = execute(&mut view, serde_json::from_str(&line)?);
                 println!("RV8:{}", serde_json::to_string(&reply)?);
                 io::stdout().flush()?;
             }
-            Err(mpsc::RecvTimeoutError::Timeout) => view.tick(),
-            Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
+            Event::Wake => (),
+            Event::Eof => return Ok(()),
         }
     }
 }

@@ -374,7 +374,8 @@ impl ServoRenderer {
         Self::with_waker(width, height, || {})
     }
 
-    pub(super) fn with_waker(
+    /// Notify the host when Servo needs a tick. The callback must not block.
+    pub fn with_waker(
         width: u32,
         height: u32,
         wake: impl Fn() + Send + Sync + 'static,
@@ -678,7 +679,7 @@ impl ServoRenderer {
         self.frame_ready.load(Ordering::Relaxed)
     }
 
-    pub(super) fn animating(&self) -> bool {
+    pub fn animating(&self) -> bool {
         self.webview.as_ref().is_some_and(WebView::animating)
     }
 
@@ -3338,6 +3339,41 @@ mod tests {
             "window.slices",
             "5:56:23456:0:345|345|456|345|5:56:23456:0:345",
             "nested Blob slice bytes and size",
+        )
+    }
+
+    #[test]
+    fn terminating_busy_worker_releases_urls_without_firing_error() -> Result<(), String> {
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate("data:text/html,<body></body>")?;
+        renderer.evaluate_script_sync(
+            r#"(() => {
+                const script = `const b = new Blob(['payload']);
+                    postMessage([URL.createObjectURL(b), URL.createObjectURL(b)]);
+                    const end = Date.now() + 5000;
+                    while (Date.now() < end) {}`;
+                const url = URL.createObjectURL(new Blob([script], {type:'text/javascript'}));
+                const worker = new Worker(url);
+                worker.onerror = e => window.workerError = e.message;
+                worker.onmessage = async ({data: [a, b]}) => {
+                    const claim = new Request(a);
+                    worker.terminate();
+                    worker.terminate();
+                    URL.revokeObjectURL(url);
+                    const read = u => fetch(u).then(r => r.text(), () => 'revoked');
+                    const original = await read(claim);
+                    do {
+                        await new Promise(resolve => setTimeout(resolve, 20));
+                        window.workerURLs = [original, await read(a), await read(b)].join('|');
+                    } while (window.workerURLs !== 'payload|revoked|revoked');
+                };
+            })()"#,
+        )?;
+        wait_for_page_value(
+            &mut renderer,
+            "window.workerError || window.workerURLs",
+            "payload|revoked|revoked",
+            "worker termination and prior Blob request",
         )
     }
 
