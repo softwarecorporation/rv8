@@ -2431,6 +2431,39 @@ def text_siblings(evaluate, warmup=False):
     return page_ms, elapsed
 
 
+def text_arguments(evaluate, warmup=False):
+    if warmup:
+        evaluate('''(() => {
+            const parent = document.createElement('div');
+            const node = parent.appendChild(document.createTextNode('before'));
+            const fills = ['a', 'é', '界'].map(ch => ch.repeat(1019));
+            const values = Array.from({length: 16384 + 1024}, (_, i) =>
+                fills[i % 3] + String(i).padStart(5, '0'));
+            if (new Set(values).size !== values.length || values.some(v => v.length !== 1024))
+                throw Error('invalid text arguments');
+            window.writeTextArguments = (first, end) => {
+                let checksum = 0;
+                const start = performance.now();
+                for (let i = first; i < end; ++i) {
+                    node.data = values[i];
+                    checksum += node.length;
+                }
+                const elapsed = performance.now() - start;
+                if (parent.firstChild !== node || node.length !== 1024 || node.data !== values[end - 1])
+                    throw Error('incorrect final text node');
+                return JSON.stringify([elapsed, checksum]);
+            };
+        })()''')
+    first, end = (16384, 17408) if warmup else (0, 16384)
+    start = time.perf_counter()
+    result = evaluate(f'window.writeTextArguments({first}, {end})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, checksum = json.loads(result)
+    if checksum != (end - first) * 1024 or (not warmup and not page_ms > 0):
+        raise RuntimeError(f'invalid text arguments: {result}')
+    return page_ms, elapsed
+
+
 def text_writes(evaluate, count=15000):
     # Preallocate distinct detached nodes and Latin1 strings outside both timers.
     result = evaluate(r'''(n => {
@@ -3473,6 +3506,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         'observer': ('10,000 unrelated text data changes at depth 100 with a live detached MutationObserver', observer),
         'text-lengths': ('60,000 checked UTF-16 lengths across 600 replacements and 600 appends', text_lengths),
         'text-siblings': ('32,768 checked textContent reads across 32 detached elements with 128 Text children each', text_siblings),
+        'text-arguments': ('16,384 unique 1,024-unit ASCII, Latin-1 and wide data writes with numeric length checks on one detached Text node', text_arguments),
         'text-writes': ('15,000 data writes on distinct preallocated detached text nodes without ranges', text_writes),
         'css-adoption': ('200 adoptedStyleSheets push/pop pairs over 64 retained sheets, identities and cascade checked after page timing', css_adoption),
         'css-rule-scan': ('50 passes over 256 retained CSS rules, checking each selector and color', css_rule_scan),
@@ -3541,6 +3575,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
               'observer': '100 changes, then disconnect and release warmup observer and trees',
               'text-lengths': '300 checked length reads on the same detached text node',
               'text-siblings': '1,024 checked textContent reads on the same detached elements',
+              'text-arguments': '1,024 writes with separate values after preallocating all inputs',
               'text-writes': '100 text writes, then release warmup detached nodes and closure',
               'css-adoption': '10 warmup pairs on the same sheets',
               'css-rule-scan': '2 passes over the same rules',
@@ -3725,7 +3760,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
                     evaluate('delete window.compareTextWrites')
                 elif workload in ('css-adoption', 'css-rule-scan', 'css-style-churn', 'computed-names',
                                   'string-churn', 'parsed-attributes', 'attribute-names', 'text-lengths',
-                                  'text-siblings'):
+                                  'text-siblings', 'text-arguments'):
                     measure(evaluate, warmup=True)
                 elif workload == 'listeners':
                     listeners(evaluate, 100)
@@ -3906,6 +3941,8 @@ if __name__ == '__main__':
                            help='read live text lengths across replacements and astral appends')
     workloads.add_argument('--text-siblings', dest='workload', action='store_const', const='text-siblings',
                            help='read textContent across 128 Text siblings and check nested subtree boundaries and mutations')
+    workloads.add_argument('--text-arguments', dest='workload', action='store_const', const='text-arguments',
+                           help='write 16,384 unique 1,024-unit ASCII, Latin-1 and wide values to one Text node and check lengths')
     workloads.add_argument('--text-writes', dest='workload', action='store_const', const='text-writes',
                            help='set data on 15,000 distinct preallocated detached text nodes without ranges, then validate values and a positive live Range')
     workloads.add_argument('--css-adoption', dest='workload', action='store_const', const='css-adoption',

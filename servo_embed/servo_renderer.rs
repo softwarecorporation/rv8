@@ -4434,6 +4434,20 @@ mod tests {
             if (text.length !== 5 || text.cloneNode().data !== 'Axy\ude00B') return 'replace';
             const records = observer.takeRecords();
             if (records.length !== 3 || records[1].oldValue !== 'A\ud83d') return 'observer';
+            text.data = null;
+            if (text.data !== '') return 'null conversion';
+            text.data = {toString() { tail.data = 'inner\ud800'; return 'outer'; }};
+            if (text.data !== 'outer' || tail.data !== 'inner\ud800') return 'nested setter';
+            const failure = new Error('conversion');
+            try {
+                text.data = {toString() { throw failure; }};
+                return 'missing exception';
+            } catch (e) {
+                if (e !== failure || text.data !== 'outer') return 'failed conversion';
+            }
+            text.data = 'é\0界';
+            text.appendData('!');
+            if (text.data !== 'é\0界!') return 'setter and method';
             return 'ok';
         })()"#)?;
         assert_eq!(result, "ok");
