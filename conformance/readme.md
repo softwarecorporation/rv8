@@ -64,6 +64,8 @@ files relative to `third_party/servo/tests/wpt/tests/`:
 cargo build --locked --release --features servo-render --bin rv8-conformance-renderer
 python3 conformance/wpt.py
 python3 conformance/wpt.py --dom-nodes --timeout 120
+python3 conformance/wpt.py --cssom
+python3 conformance/wpt.py --cssom --reference chromium
 python3 conformance/wpt.py --events
 python3 conformance/wpt.py --handlers
 python3 conformance/wpt.py --webidl
@@ -217,8 +219,9 @@ top-level HTML file in `dom/nodes` containing `testharnessreport.js`.
 The six `NodeList-static-length-getter-tampered` pages and the smoke tests
 for live Range updates declare a long WPT timeout.
 `--events` selects those HTML pages plus `.any.js` and `.window.js` in
-`dom/events`. `--handlers` uses the same rules in `html/webappapis/scripting/events`.
-Both exclude HTTPS, substituted and manual pages. Tests needing
+`dom/events`. `--handlers` uses the same rules in `html/webappapis/scripting/events`
+and `--cssom` in `css/cssom` (183 pages at the current pin, including tentative tests).
+All three exclude HTTPS, substituted and manual pages. Tests needing
 testdriver actions can fail or time out even in reference browsers.
 `--window-names --timeout 120` runs 19 static HTML pages for named and indexed
 Window access and prototype identity. The long deletion test performs 200,000 assertions. The suite

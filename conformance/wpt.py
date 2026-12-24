@@ -1490,6 +1490,8 @@ def main():
     suites = parser.add_mutually_exclusive_group()
     suites.add_argument('--dom-nodes', action='store_true',
                         help='run dom/nodes HTML pages that include the WPT reporter')
+    suites.add_argument('--cssom', action='store_true',
+                        help='run top-level static HTTP css/cssom testharness pages and window scripts')
     suites.add_argument('--events', action='store_true',
                         help='run static HTTP DOM event testharness pages and window scripts')
     suites.add_argument('--handlers', action='store_true',
@@ -1564,7 +1566,7 @@ def main():
     if args.max_rss_mib is not None and (args.reference or args.max_rss_mib <= 0):
         parser.error('--max-rss-mib requires RV8 and a positive budget')
     event_suite = args.events or args.handlers
-    discover = args.dom_nodes or args.webidl or args.encoding or event_suite
+    discover = args.dom_nodes or args.webidl or args.encoding or event_suite or args.cssom
     if args.pages and (args.selection or args.messaging or discover):
         parser.error('choose a suite or individual pages')
     if args.selection:
@@ -1580,15 +1582,17 @@ def main():
         directory = 'dom/nodes' if args.dom_nodes else 'webidl/ecmascript-binding'
         if args.encoding:
             directory = 'encoding'
+        elif args.cssom:
+            directory = 'css/cssom'
         elif args.events:
             directory = 'dom/events'
         elif args.handlers:
             directory = 'html/webappapis/scripting/events'
-        scripts = ('.any.js', '.window.js') if event_suite else ('.any.js',)
+        scripts = ('.any.js', '.window.js') if event_suite or args.cssom else ('.any.js',)
         for path in sorted((WPT / directory).glob('*')):
             if not args.dom_nodes and '.https.' in path.name:
                 continue
-            if event_suite and ('.sub.' in path.name or '-manual.' in path.name):
+            if (event_suite or args.cssom) and ('.sub.' in path.name or '-manual.' in path.name):
                 continue
             if not args.dom_nodes and path.name.endswith(scripts):
                 args.pages.append(str(path.relative_to(WPT).with_suffix('.html')))
