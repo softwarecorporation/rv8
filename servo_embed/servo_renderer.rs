@@ -2626,11 +2626,21 @@ mod tests {
                 }
                 let request = String::from_utf8_lossy(&request).to_ascii_lowercase();
                 let path = request.split_whitespace().nth(1).unwrap_or("/").to_string();
+                if path == "/alias.css" {
+                    let _ = write!(stream, "HTTP/1.1 302 Found\r\nLocation: /assets/theme.css\r\nConnection: close\r\n\r\n");
+                    continue;
+                }
+                if path == "/assets/theme.css" {
+                    let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/css\r\nConnection: close\r\n\r\nbody {{ background-image: url(pic.png) }}");
+                    continue;
+                }
                 if path == "/sheet.css" {
                     let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/css\r\nConnection: close\r\n\r\nb {{ color: green }}");
                     continue;
                 }
                 let body = match path.as_str() {
+                    "/module-child" => r#"<script>window.loadSheet = async () =>
+                        (await import('/sheet.css', {with: {type: 'css'}})).default;</script>"#,
                     "/realm" => r#"<title>Child</title><script>
                         window.marker = 'child';
                         try { parent.observed = parent.marker; } catch {}
@@ -4045,6 +4055,47 @@ mod tests {
             })()"#,
         )?;
         wait_for_page_value(&mut renderer, "window.framesMatched", "true", "timeline offsets")
+    }
+
+    #[test]
+    fn css_modules_use_response_urls_and_importing_realms() -> Result<(), String> {
+        let (local, _server) = start_session_server();
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate(&format!("http://{local}/first"))?;
+        renderer.evaluate_script_sync(r#"
+            (async () => {
+                const load = async url => (await import(url, {with: {type: 'css'}})).default;
+                const sheet = await load('/alias.css');
+                if (sheet !== await load('/alias.css')) return 'identity';
+                document.adoptedStyleSheets = [sheet];
+                const image = () => getComputedStyle(document.body).backgroundImage;
+                if (!image().includes('/assets/pic.png')) return image();
+                sheet.replaceSync('body { background-image: url(next.png) }');
+                if (!image().includes('/assets/next.png')) return image();
+                const parent = await load('/sheet.css');
+                const frame = document.createElement('iframe');
+                const ready = new Promise(resolve => frame.onload = resolve);
+                frame.src = '/module-child';
+                document.body.appendChild(frame);
+                await ready;
+                const child = frame.contentWindow, other = await child.loadSheet();
+                if (Object.getPrototypeOf(other) !== child.CSSStyleSheet.prototype) return 'realm';
+                for (const [doc, own, foreign] of [[document, parent, other], [child.document, other, parent]]) {
+                    doc.adoptedStyleSheets = [own];
+                    try { doc.adoptedStyleSheets = [foreign]; return 'foreign'; }
+                    catch (e) { if (e.name !== 'NotAllowedError') return e.name; }
+                    if (doc.adoptedStyleSheets[0] !== own) return 'partial';
+                }
+                return 'ok';
+            })().then(value => window.moduleCheck = value, e => window.moduleCheck = String(e));
+        "#)?;
+        wait_for_page_value(&mut renderer, "window.moduleCheck", "ok", "CSS module realm")?;
+        wait_for_page_value(
+            &mut renderer,
+            "performance.getEntriesByName(location.origin + '/sheet.css', 'resource')[0]?.initiatorType",
+            "script",
+            "CSS module fetch initiator",
+        )
     }
 
     #[test]
