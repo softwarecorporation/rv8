@@ -4030,6 +4030,21 @@ mod tests {
                 params.delete('a');
                 params.append('a', '1');
                 if (url.search !== '?b=&x=&a=1') return 'stale deletion';
+                params.set('a', 'lost');
+                url.href = 'https://c.test/?b=&x=&a=1';
+                if (params.get('a') !== '1') return 'pending edit survived replacement';
+                params.append('b', 'duplicate');
+                params.set('b', 'changed');
+                params.sort();
+                url.hash = 'after';
+                if (url.toJSON() !== 'https://c.test/?a=1&b=changed&x=#after') return 'stale sort';
+                params.append('last', 'x y');
+                if (url.search !== '?a=1&b=changed&x=&last=x+y') return 'stale suffix';
+                params.delete('x');
+                url.search = '?raw=~';
+                if (url.search !== '?raw=~') return 'eager normalization';
+                params.delete('missing');
+                if (url.search !== '?raw=%7E') return 'missing normalization';
                 url.href = 'https://c.test/';
                 return updated + ':' + params.size;
             })()"#,
