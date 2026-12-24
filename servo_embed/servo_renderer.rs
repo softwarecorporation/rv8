@@ -1787,12 +1787,24 @@ mod tests {
                 "(() => {
                     const input = document.createElement('input');
                     input.type = 'file';
+                    input.required = true;
+                    document.body.append(input);
+                    const validity = input.validity;
+                    if (!validity.valueMissing) return false;
+                    let events = 0;
+                    input.oninput = input.onchange = () => ++events;
                     const dt = new DataTransfer();
                     dt.items.add(new File(['x'], 'retained.txt'));
                     input.files = dt.files;
+                    if (validity.valueMissing || !input.matches(':valid')) return false;
+                    input.files = null;
+                    if (input.files !== dt.files || validity.valueMissing || events) return false;
                     input.setAttribute('type', 'FILE');
                     if (input.getAttribute('type') !== 'FILE' || input.type !== 'file' ||
                         input.files !== dt.files || input.files[0].name !== 'retained.txt') return false;
+                    input.value = '';
+                    if (!validity.valueMissing || input.files.length || events) return false;
+                    input.remove();
                     input.type = 'text';
                     input.value = 'abc';
                     input.setSelectionRange(1, 2);
