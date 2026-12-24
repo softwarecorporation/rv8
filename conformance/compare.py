@@ -870,6 +870,72 @@ def cached_imports(evaluate, count=1000):
     raise TimeoutError('cached imports did not finish')
 
 
+def module_fanout(evaluate, graphs=100):
+    script = '''(n => {
+        window.fanoutResult = 'pending';
+        const element = document.createElement('script');
+        element.textContent = `(async n => {
+            const urls = [];
+            const moduleURL = source => {
+                const url = URL.createObjectURL(new Blob([source], {type:'text/javascript'}));
+                urls.push(url);
+                return url;
+            };
+            try {
+                window.leafRuns = window.rootRuns = 0;
+                let fulfilled = 0, rejected = 0;
+                const start = performance.now();
+                for (let i = 1; i <= n; ++i) {
+                    const fails = i % 10 === 0;
+                    const leaf = moduleURL('++window.leafRuns; export const id = ' + i + ';');
+                    const root = moduleURL('import {id} from ' + JSON.stringify(leaf) +
+                        '; ++window.rootRuns; export {id};' + (fails ? 'throw Error("graph " + id);' : ''));
+                    const results = await Promise.allSettled(Array.from({length: 16}, () => import(root)));
+                    for (const result of results) {
+                        if (fails) {
+                            if (result.status !== 'rejected' || result.reason !== results[0].reason ||
+                                !(result.reason instanceof Error) || result.reason.message !== 'graph ' + i)
+                                throw Error('wrong rejection at graph ' + i + ': ' + result.reason);
+                            ++rejected;
+                        } else {
+                            if (result.status !== 'fulfilled' || result.value !== results[0].value || result.value.id !== i)
+                                throw Error('wrong namespace at graph ' + i + ': ' + result.reason);
+                            ++fulfilled;
+                        }
+                    }
+                    if (window.leafRuns !== i || window.rootRuns !== i)
+                        throw Error('wrong evaluation count at graph ' + i);
+                }
+                window.fanoutResult = JSON.stringify([performance.now() - start, fulfilled, rejected,
+                                                       window.leafRuns, window.rootRuns]);
+            } finally {
+                for (const url of urls) URL.revokeObjectURL(url);
+                delete window.leafRuns;
+                delete window.rootRuns;
+            }
+        })(${n}).catch(error => { window.fanoutResult = JSON.stringify(String(error)); });`;
+        document.head.appendChild(element);
+        element.remove();
+        return 'started';
+    })'''
+    start = time.perf_counter()
+    if evaluate(f'{script}({graphs})') != 'started':
+        raise RuntimeError('module fanout did not start')
+    while time.perf_counter() - start < 30:
+        result = evaluate('window.fanoutResult')
+        if result != 'pending':
+            elapsed = (time.perf_counter() - start) * 1000
+            data = json.loads(result)
+            failures = graphs // 10
+            expected = [(graphs - failures) * 16, failures * 16, graphs, graphs]
+            if not isinstance(data, list) or data[1:] != expected or not data[0] >= 0:
+                raise RuntimeError(f'invalid module fanout: {result}')
+            evaluate('delete window.fanoutResult')
+            return data[0], elapsed
+        time.sleep(0.005)
+    raise TimeoutError('module fanout did not finish')
+
+
 def import_map_resolve(evaluate, warmup=False):
     keys, calls = (32, 320) if warmup else (1024, 10240)
     prefix = 'warm-resolve-' if warmup else 'resolve-'
@@ -2540,6 +2606,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         'blob-stream': ('drain one pre-created 8 MiB Blob through stream().getReader() until done, retaining arbitrary chunks; every byte, repeated EOF and source/result mutation isolation checked outside page timing', blob_stream),
         'blob-text': ('100 sequential awaited text() reads from one pre-created 64 KiB Blob with UTF-8 BOM, non-ASCII scalars and malformed bytes; full output checked on every read', blob_text),
         'cached-imports': ('1000 awaited imports of a loaded nine-module graph; check namespace identity, live exports and single evaluation', cached_imports),
+        'module-fanout': ('100 fresh two-module Blob graphs, 16 concurrent imports each; every tenth graph throws; check namespace/error identity and single evaluation', module_fanout),
         'import-map-resolve': ('10,240 import.meta.resolve calls rotating over 1,024 distinct bare import-map keys; every full URL checked, no fetches', import_map_resolve),
         'module-url-resolve': ('20,000 unique relative import.meta.resolve calls from a long base; every full URL checked, no map or fetches', module_url_resolve),
         'blob-range': ('64 sequential awaited fetch Range and arrayBuffer reads of distinct 4 KiB ranges from one pre-created 8 MiB Blob URL; status, lengths, Content-Range and every byte checked outside page timing; URL revoked in finally', blob_range),
@@ -2591,6 +2658,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
               'blob-stream': 'one separate 64 KiB Blob stream, fully drained, checked and released',
               'blob-text': '8 reads from a separate 64 KiB Blob, fully checked and released',
               'cached-imports': '20 imports of a separate nine-module graph',
+              'module-fanout': '10 separate graphs with 16 callers each, including one throwing graph',
               'import-map-resolve': '320 checked resolutions over 32 disjoint warmup keys in the same map; map/module setup outside both timers',
               'module-url-resolve': '320 disjoint relative URLs; module, inputs and expected URLs prepared outside both timers and released before RSS snapshots',
               'blob-range': '4 reads from a separate 8 MiB Blob URL, fully checked and revoked',
@@ -2651,6 +2719,8 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         page_label, host_label = 'page cached imports and checks', 'host including graph creation and polls'
         if cached_import_batches > 1:
             page_label, host_label = 'total ' + page_label, 'total ' + host_label
+    elif workload == 'module-fanout':
+        page_label, host_label = 'page graph creation, imports and checks', 'host including revocation and polls'
     elif workload == 'import-map-resolve':
         page_label, host_label = 'page resolution and checks', 'host excluding map/module setup'
     elif workload == 'module-url-resolve':
@@ -2690,6 +2760,8 @@ def compare(runners, workload, rounds, cached_import_batches=1):
                     blob_text(evaluate, 8)
                 elif workload == 'cached-imports':
                     cached_imports(evaluate, 20)
+                elif workload == 'module-fanout':
+                    module_fanout(evaluate, 10)
                 elif workload in ('import-map-resolve', 'module-url-resolve'):
                     measure(evaluate, warmup=True)
                 elif workload == 'blob-range':
@@ -2840,6 +2912,8 @@ if __name__ == '__main__':
                            help='await 100 text() reads from one 64 KiB Blob with UTF-8 BOM, non-ASCII and malformed bytes, checking the full output each time')
     workloads.add_argument('--cached-imports', dest='workload', action='store_const', const='cached-imports',
                            help='reimport a loaded module graph and verify live bindings and namespace identity')
+    workloads.add_argument('--module-fanout', dest='workload', action='store_const', const='module-fanout',
+                           help='issue 16 concurrent imports per fresh Blob graph; verify namespace and rejection identity and single evaluation')
     workloads.add_argument('--import-map-resolve', dest='workload', action='store_const', const='import-map-resolve',
                            help='resolve 1,024 fresh bare import-map keys 10 times each in an inline module, checking every URL; map/module setup outside both timers, no fetches')
     workloads.add_argument('--module-url-resolve', dest='workload', action='store_const', const='module-url-resolve',

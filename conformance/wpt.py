@@ -100,6 +100,8 @@ IMPORT_MINIMUMS = {
     DYNAMIC_IMPORT + 'dynamic-imports-script-error.html': 11,
     DYNAMIC_IMPORT + 'blob-url.any.html': 6,
     DYNAMIC_IMPORT + 'blob-url-workers.window.html': 3,
+    DYNAMIC_IMPORT + 'code-cache-base-url.html': 6,
+    DYNAMIC_IMPORT + 'delay-load-event.html': 1,
     DYNAMIC_IMPORT + 'inline-event-handler.html': 1,
     DYNAMIC_IMPORT + 'microtasks/basic.any.html': 3,
     DYNAMIC_IMPORT + 'string-compilation-classic.html': 5,
@@ -135,6 +137,7 @@ MODULE_GRAPH_MINIMUMS = {
         'dynamic-import/microtasks/with-import-assertions.any',
         'late-namespace-request', 'late-star-export-request', 'currentScript-null',
         'module-vs-script-1', 'module-vs-script-2', 'import-subgraph-404',
+        'inline-async-execorder',
         'inline-async-onload', 'inline-no-async-onload', 'inline-defer-onload', 'nomodule-attribute',
     )},
     # Report both legacy precedence failures as-is: web-platform-tests/wpt#53447.
@@ -896,6 +899,12 @@ class Handler(BaseHTTPRequestHandler):
             # an unexpanded fixture or turn a timing assertion into a false pass.
             self.send_error(400)
             return
+        elif name == SCRIPT_ELEMENT + 'module/resources/slow-module.js' and url.query:
+            params = parse_qs(url.query, keep_blank_values=True)
+            if params.pop('unique', []) not in ([], ['1'], ['2']) or params != {'pipe': ['trickle(d2)']}:
+                self.send_error(400)
+                return
+            delay = 2
         elif name == SCRIPT_ELEMENT + 'module/resources/delayed-modulescript.py' and not url.query:
             # These graph tests request only the fixture's default delay.
             fixture = runpy.run_path(str(WPT / SCRIPT_ELEMENT / 'module/resources/delayed-modulescript.py'))
