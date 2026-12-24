@@ -122,6 +122,14 @@ MODULE_METADATA_MINIMUMS = {
     'workers/modules/dedicated-worker-import-meta.html': 3,
     'workers/modules/shared-worker-import-meta.html': 3,
 }
+SCRIPT_ELEMENT = 'html/semantics/scripting-1/the-script-element/'
+JSON_MODULE_MINIMUMS = {
+    SCRIPT_ELEMENT + 'json-module/' + page + '.html': minimum for page, minimum in {
+        'charset': 5, 'charset-bom.any': 3, 'invalid-content-type.any': 100,
+        'load-error-events': 8, 'module': 1, 'non-object.any': 5, 'parse-error': 1,
+        'repeated-imports.any': 5, 'script-element-json-src': 1, 'valid-content-type': 8,
+    }.items()
+}
 # All pinned Headers window pages; the original inspect-headers.py handles echoes.
 # headers-no-cors registers 19 more tests after loading its static JSON fixture.
 HEADER_MINIMUMS = {
@@ -595,6 +603,7 @@ PAGE_MINIMUMS = {
     **WORKER_MINIMUMS,
     **IMPORT_MINIMUMS,
     **MODULE_METADATA_MINIMUMS,
+    **JSON_MODULE_MINIMUMS,
     'encoding/idlharness.any.html': 57,
 }
 
@@ -767,7 +776,7 @@ class Handler(BaseHTTPRequestHandler):
             GET=FixtureQuery((key.encode('latin-1'), values[0].encode('latin-1'))
                              for key, values in query.items()),
             headers=FixtureHeaders(self.headers))
-        # Only this fixed, pinned fixture is executable; the URL never selects code.
+        # Use a fixed fixture path, never a filename supplied by the request.
         fixture = runpy.run_path(str(WPT / 'fetch/api/resources/inspect-headers.py'))
         headers, body = fixture['main'](request, None)
         if any(b'\r' in field or b'\n' in field for pair in headers for field in pair):
@@ -798,8 +807,48 @@ class Handler(BaseHTTPRequestHandler):
         name = unquote(url.path).lstrip('/')
         body = self.server.generated.get(name)
         content_type = mimetypes.guess_type(name)[0] or 'application/octet-stream'
-        # Reproduce the encoding and redirect fixtures without executing server-side Python.
-        if name == 'dom/nodes/encoding.py':
+        # Only serve the pinned JSON fixtures. Never open an arbitrary query path.
+        if name == SCRIPT_ELEMENT + 'serve-with-content-type.py':
+            params = parse_qs(url.query, encoding='latin-1')
+            filename = params.get('fn', [''])[0]
+            if filename not in ('json-module/module.json', 'json-module/utf-8.json',
+                                'json-module/windows-1250.json') or 'ct' not in params:
+                self.send_error(400)
+                return
+            body = (WPT / SCRIPT_ELEMENT / filename).read_bytes()
+            content_type = params['ct'][0]
+        elif name == SCRIPT_ELEMENT + 'json-module/module.json' and url.query.startswith('pipe='):
+            # WPT treats unescaped commas as pipe argument separators. Only
+            # support a single Content-Type replacement, never arbitrary pipes.
+            pipe = parse_qs(url.query, keep_blank_values=True, encoding='latin-1')['pipe'][0]
+            tokens = list(self.server.pipe_tokenizer().tokenize(pipe))
+            if (len(tokens) != 4 or tokens[:2] != [('function', 'header'), ('argument', 'Content-Type')]
+                    or not tokens[2] or tokens[2][0] != 'argument'):
+                self.send_error(400)
+                return
+            content_type = tokens[2][1]
+        elif name == SCRIPT_ELEMENT + 'serve-json-then-js.py':
+            key = parse_qs(url.query).get('key', [''])[0]
+            if not key:
+                self.send_error(400)
+                return
+            with self.server.stash_lock:
+                first = key not in self.server.module_keys
+                self.server.module_keys.add(key)
+            if first:
+                content_type, body = 'text/json', b'{"hello": "world"}'
+            else:
+                content_type, body = 'application/javascript', b"export default 'hello';"
+        elif name == SCRIPT_ELEMENT + 'json-module/load-error-events.py':
+            test = parse_qs(url.query).get('test', [''])[0]
+            if not re.fullmatch(r'[a-zA-Z0-9_]+', test):
+                self.send_error(400)
+                return
+            fixture = runpy.run_path(str(WPT / SCRIPT_ELEMENT / 'json-module/load-error-events.py'))
+            request = SimpleNamespace(GET=FixtureQuery({b'test': test.encode()}))
+            _, headers, body = fixture['main'](request, None)
+            content_type = dict(headers)[b'Content-Type'].decode('ascii')
+        elif name == 'dom/nodes/encoding.py':
             params = parse_qs(url.query, keep_blank_values=True, encoding='latin-1')
             if set(params) != {'label'}:
                 self.send_error(400)
@@ -818,6 +867,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header('Location', target)
             self.send_header('Content-Length', '0')
             self.end_headers()
+            return
+        if '\r' in content_type or '\n' in content_type:
+            self.send_error(400)
             return
         if body is None:
             path = local_file(name)
@@ -1027,6 +1079,8 @@ def main():
                         help='run dynamic module resolution, timing, failure and worker tests')
     suites.add_argument('--module-metadata', action='store_const', dest='selection', const=MODULE_METADATA_MINIMUMS,
                         help='run import.meta and top-level await tests in documents and workers')
+    suites.add_argument('--json-modules', action='store_const', dest='selection', const=JSON_MODULE_MINIMUMS,
+                        help='run JSON module parsing, MIME, encoding and module map tests')
     suites.add_argument('--search-params', action='store_const', dest='selection', const=SEARCH_PARAMS_MINIMUMS,
                         help='run URLSearchParams window tests and URL integration')
     suites.add_argument('--urls', action='store_const', dest='selection', const=URL_MINIMUMS,
@@ -1119,6 +1173,9 @@ def main():
             print(args.reference, browser.version)
         server.generated = generated
         server.generated_headers = generated_headers
+        server.module_keys = set()
+        server.stash_lock = threading.Lock()
+        server.pipe_tokenizer = runpy.run_path(str(WPT / 'tools/wptserve/wptserve/pipes.py'))['PipeTokenizer']
         threading.Thread(target=server.serve_forever, daemon=True).start()
         for page in pages:
             try:
