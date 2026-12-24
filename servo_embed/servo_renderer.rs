@@ -4382,6 +4382,36 @@ mod tests {
     }
 
     #[test]
+    fn font_face_descriptors_follow_their_rule_across_shared_sheet_edits() -> Result<(), String> {
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate("data:text/html,<body></body>")?;
+        let result = renderer.evaluate_script_sync(r#"(() => {
+            const [a, b] = [1, 2].map(() => {
+                const node = document.createElement('style');
+                node.textContent = '@font-face {font-family: Test; src: local(Example)}';
+                document.head.append(node);
+                return node.sheet;
+            });
+            const rule = a.cssRules[0], style = rule.style, other = b.cssRules[0].style;
+            style.fontWeight = '200 500';
+            style.fontWeight = '100 junk';
+            style.setProperty('font-display', 'swap', 'important');
+            if (style.fontWeight !== '200 500' || style.fontDisplay || other.fontWeight)
+                return 'descriptor edit';
+            rule.style = 'font-family: Last; src: local(Last)';
+            if (rule.style !== style || style.fontFamily !== 'Last' || style.fontWeight ||
+                other.fontFamily !== 'Test') return 'replacement';
+            a.deleteRule(0);
+            style.fontFamily = 'After';
+            if (style.parentRule !== rule || !rule.cssText.includes('After') ||
+                other.fontFamily !== 'Test') return 'detached';
+            return 'ok';
+        })()"#)?;
+        assert_eq!(result, "ok");
+        Ok(())
+    }
+
+    #[test]
     fn shared_style_edits_preserve_wrappers_and_isolate_the_other_sheet() -> Result<(), String> {
         let mut renderer = ServoRenderer::new(800, 600)?;
         renderer.navigate("data:text/html,<body><b></b></body>")?;
