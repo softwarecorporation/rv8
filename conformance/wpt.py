@@ -618,7 +618,7 @@ SMOKE_MINIMUMS = {
     'css/cssom-view/matchMedia-display-none-iframe.html': 2,
     'css/cssom-view/range-bounding-client-rect-with-display-contents.html': 1,
     'css/cssom-view/range-bounding-client-rect-with-nested-text.html': 1,
-    'css/cssom-view/range-client-rects-boundaries.html': 3,
+    'css/cssom-view/range-client-rects-boundaries.html': 4,
     'css/cssom-view/range-client-rects-surrogate-indexing.html': 1,
     'css/cssom-view/scrollParent.html': 12,
     'css/cssom-view/scrollParent-quirks-mode.html': 1,
