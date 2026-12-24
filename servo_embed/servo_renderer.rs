@@ -4468,7 +4468,13 @@ mod tests {
             }
             text.data = 'é\0界';
             text.appendData('!');
-            if (text.data !== 'é\0界!') return 'setter and method';
+            if (text.data !== 'é\0界!' || text.length !== 4) return 'setter and method';
+            for (const value of ['😀', 'abcd', '界!', '\ud800!', 'éé', '']) {
+                text.data = value;
+                if (text.length !== value.length || text.data !== value) return 'setter length';
+                text.appendData('😀');
+                if (text.length !== value.length + 2) return 'append length';
+            }
             return 'ok';
         })()"#)?;
         assert_eq!(result, "ok");

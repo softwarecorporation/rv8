@@ -2541,6 +2541,41 @@ def text_writes(evaluate, count=15000):
     return page_ms, elapsed
 
 
+def empty_style(evaluate, warmup=False):
+    if warmup:
+        evaluate('''(() => {
+            const style = document.head.appendChild(document.createElement('style'));
+            const observer = new MutationObserver(() => {});
+            observer.observe(style, {childList: true});
+            window.clearEmptyStyle = n => {
+                let cleared = 0;
+                const start = performance.now();
+                for (let i = 0; i < n; ++i) {
+                    if (i & 1) style.textContent = '';
+                    else style.innerHTML = '';
+                    cleared += !style.hasChildNodes();
+                }
+                const elapsed = performance.now() - start;
+                if (observer.takeRecords().length || style.sheet.cssRules.length)
+                    throw Error('unexpected child mutation or rule');
+                style.textContent = 'body { color: red }';
+                if (style.sheet.cssRules.length !== 1) throw Error('missing rule');
+                style.innerHTML = '';
+                if (style.sheet.cssRules.length || observer.takeRecords().length !== 2)
+                    throw Error('missed real changes');
+                return JSON.stringify([elapsed, cleared]);
+            };
+        })()''')
+    count = 100 if warmup else 10000
+    start = time.perf_counter()
+    result = evaluate(f'window.clearEmptyStyle({count})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, cleared = json.loads(result)
+    if cleared != count or (not warmup and not page_ms > 0):
+        raise RuntimeError(f'invalid empty style writes: {result}')
+    return page_ms, elapsed
+
+
 def css_adoption(evaluate, warmup=False):
     if warmup:
         result = evaluate('''(() => {
@@ -3533,6 +3568,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         'text-arguments': ('16,384 unique 1,024-unit ASCII, Latin-1 and wide data writes with numeric length checks on one detached Text node', text_arguments),
         'text-writes': ('15,000 data writes on distinct preallocated detached text nodes without ranges', text_writes),
         'css-adoption': ('200 adoptedStyleSheets push/pop pairs over 64 retained sheets, identities and cascade checked after page timing', css_adoption),
+        'empty-style': ('10,000 empty textContent and innerHTML writes on a connected empty style element', empty_style),
         'css-rule-scan': ('50 passes over 256 retained CSS rules, checking each selector and color', css_rule_scan),
         'computed-names': ('50 computed style enumerations with 512 custom properties, all names checked after timing', computed_names),
         'css-style-churn': ('1,600 unique 65-rule style blocks, checking computed margins after each insertion and removal', css_style_churn),
@@ -3602,6 +3638,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
               'text-arguments': '1,024 writes with separate values after preallocating all inputs',
               'text-writes': '100 text writes, then release warmup detached nodes and closure',
               'css-adoption': '10 warmup pairs on the same sheets',
+              'empty-style': '100 warmup writes and a real insertion and removal',
               'css-rule-scan': '2 passes over the same rules',
               'computed-names': '2 enumerations on the same element',
               'css-style-churn': '20 distinct warmup blocks',
@@ -3782,7 +3819,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
                 elif workload == 'text-writes':
                     text_writes(evaluate, 100)
                     evaluate('delete window.compareTextWrites')
-                elif workload in ('css-adoption', 'css-rule-scan', 'css-style-churn', 'computed-names',
+                elif workload in ('css-adoption', 'empty-style', 'css-rule-scan', 'css-style-churn', 'computed-names',
                                   'string-churn', 'parsed-attributes', 'attribute-names', 'text-lengths',
                                   'text-siblings', 'text-arguments'):
                     measure(evaluate, warmup=True)
@@ -3973,6 +4010,8 @@ if __name__ == '__main__':
                            help='set data on 15,000 distinct preallocated detached text nodes without ranges, then validate values and a positive live Range')
     workloads.add_argument('--css-adoption', dest='workload', action='store_const', const='css-adoption',
                            help='push and pop a constructed stylesheet 200 times over 64 retained sheets, then verify identities and cascade')
+    workloads.add_argument('--empty-style', dest='workload', action='store_const', const='empty-style',
+                           help='clear an empty style element repeatedly, then check real stylesheet and child mutations')
     workloads.add_argument('--css-rule-scan', dest='workload', action='store_const', const='css-rule-scan',
                            help='scan 256 retained selectors and declarations 50 times and check selector mutation')
     workloads.add_argument('--computed-names', dest='workload', action='store_const', const='computed-names',
