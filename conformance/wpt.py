@@ -1001,8 +1001,27 @@ WINDOW_NAME_MINIMUMS = {
     f'{WINDOW_DIR}/window-prototype-chain.html': 5,
 }
 
+RANGE_MINIMUMS = {
+    **{name: count for name, count in SMOKE_MINIMUMS.items() if name.startswith('dom/ranges/')},
+    **{f'dom/ranges/Range-{name}.html': count for name, count in {
+        'adopt-test': 4, 'attributes': 1, 'cloneContents': 187, 'cloneRange': 62,
+        'collapse': 186, 'commonAncestorContainer-2': 6, 'commonAncestorContainer': 63,
+        'compareBoundaryPoints': 9313, 'comparePoint-2': 3, 'comparePoint': 5580,
+        'constructor': 1, 'deleteContents': 125, 'detach': 1, 'extractContents-dynamic-end': 1,
+        'extractContents': 187, 'insertNode': 1840, 'intersectsNode-2': 1,
+        'intersectsNode-binding': 1, 'intersectsNode-shadow': 1, 'intersectsNode': 2356,
+        'isPointInRange': 5733, 'mutations-appendChild': 70, 'mutations-insertBefore': 76,
+        'mutations-removeChild': 20, 'mutations-replaceChild': 60, 'selectNode': 292,
+        'set': 10920, 'surroundContents': 1840,
+    }.items()},
+    'dom/ranges/StaticRange-constructor.html': 17,
+    'dom/ranges/Range-in-shadow-after-the-shadow-removed.html?mode=closed': 2,
+    'dom/ranges/Range-in-shadow-after-the-shadow-removed.html?mode=open': 2,
+}
+
 PAGE_MINIMUMS = {
     'dom/nodes/Document-createEvent.https.html': 279,
+    **RANGE_MINIMUMS,
     **WINDOW_NAME_MINIMUMS,
     **SMOKE_MINIMUMS,
     **ENCODING_STREAM_MINIMUMS,
@@ -1553,6 +1572,8 @@ def main():
     suites = parser.add_mutually_exclusive_group()
     suites.add_argument('--dom-nodes', action='store_true',
                         help='run dom/nodes HTML pages that include the WPT reporter')
+    suites.add_argument('--ranges', action='store_const', dest='selection', const=RANGE_MINIMUMS,
+                        help='run pinned DOM Range and StaticRange pages, including both shadow modes')
     suites.add_argument('--cssom', action='store_true',
                         help='run top-level static HTTP css/cssom testharness pages and window scripts')
     suites.add_argument('--events', action='store_true',
@@ -1632,7 +1653,9 @@ def main():
     discover = args.dom_nodes or args.webidl or args.encoding or event_suite or args.cssom
     if args.pages and (args.selection or args.messaging or discover):
         parser.error('choose a suite or individual pages')
-    if args.selection:
+    if args.selection is RANGE_MINIMUMS:
+        args.pages = list(RANGE_MINIMUMS)
+    elif args.selection:
         args.pages = list(dict.fromkeys(page.partition('?')[0] for page in args.selection))
     elif args.messaging:
         for directory in ('webmessaging', 'webmessaging/message-channels'):
@@ -1697,7 +1720,8 @@ done();'''.encode()
                 except ValueError as error:
                     parser.error(str(error))
                 continue
-        if Path(page).is_absolute() or not page.endswith(('.html', '.htm')) or not local_file(page):
+        path = page.partition('?')[0]
+        if Path(path).is_absolute() or not path.endswith(('.html', '.htm')) or not local_file(path):
             parser.error(f'expected a local WPT HTML file or .any.html/.window.html URL: {page}')
         pages.append(page)
     if (args.selection is URL_MINIMUMS or args.selection is INDEXEDDB_MINIMUMS) and sorted(pages) != sorted(args.selection):
