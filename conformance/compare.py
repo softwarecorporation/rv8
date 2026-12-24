@@ -2645,7 +2645,7 @@ def empty_style(evaluate, warmup=False):
                 return JSON.stringify([elapsed, cleared]);
             };
         })()''')
-    count = 100 if warmup else 10000
+    count = 100 if warmup else 50000
     start = time.perf_counter()
     result = evaluate(f'window.clearEmptyStyle({count})')
     elapsed = (time.perf_counter() - start) * 1000
@@ -3676,7 +3676,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         'text-arguments': ('16,384 unique 1,024-unit ASCII, Latin-1 and wide data writes with numeric length checks on one detached Text node', text_arguments),
         'text-writes': ('15,000 data writes on distinct preallocated detached text nodes without ranges', text_writes),
         'css-adoption': ('200 adoptedStyleSheets push/pop pairs over 64 retained sheets, identities and cascade checked after page timing', css_adoption),
-        'empty-style': ('10,000 empty textContent and innerHTML writes on a connected empty style element', empty_style),
+        'empty-style': ('50,000 empty textContent and innerHTML writes on a connected empty style element', empty_style),
         'rule-presence': ('32,768 in-operator checks on a retained CSSRuleList', rule_presence),
         'css-rule-scan': ('50 passes over 256 retained CSS rules, checking each selector and color', css_rule_scan),
         'computed-names': ('50 computed style enumerations with 512 custom properties, all names checked after timing', computed_names),
