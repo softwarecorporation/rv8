@@ -2389,6 +2389,48 @@ def text_lengths(evaluate, warmup=False):
     return page_ms, elapsed
 
 
+def text_siblings(evaluate, warmup=False):
+    if warmup:
+        evaluate('''(() => {
+            const rows = [], values = [];
+            for (let i = 0; i < 32; ++i) {
+                const row = document.createElement('div');
+                const value = String.fromCharCode(65 + i) + '0123456789'.repeat(12) + 'abcdefg';
+                for (const ch of value) row.appendChild(document.createTextNode(ch));
+                if (row.childNodes.length !== 128) throw Error('expected split text');
+                rows.push(row);
+                values.push(value);
+            }
+            window.readTextSiblings = count => {
+                let matches = 0;
+                const start = performance.now();
+                for (let i = 0; i < count; ++i)
+                    matches += rows[i & 31].textContent === values[i & 31];
+                const elapsed = performance.now() - start;
+                const row = rows[0], first = row.firstChild;
+                first.data = '界😀';
+                if (row.textContent !== '界😀' + values[0].slice(1)) throw Error('stale text');
+                first.data = values[0][0];
+                const outer = document.createElement('div');
+                outer.innerHTML = 'before<section>a<b>b<i>c</i>d</b><!--skip-->e</section>after';
+                const root = outer.firstElementChild;
+                if (root.textContent !== 'abcde') throw Error('wrong subtree bounds');
+                root.firstElementChild.remove();
+                if (root.textContent !== 'ae' || outer.textContent !== 'beforeaeafter')
+                    throw Error('wrong text after removal');
+                return JSON.stringify([elapsed, matches]);
+            };
+        })()''')
+    count = 1024 if warmup else 32768
+    start = time.perf_counter()
+    result = evaluate(f'window.readTextSiblings({count})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, matches = json.loads(result)
+    if matches != count or not page_ms > 0:
+        raise RuntimeError(f'invalid text siblings: {result}')
+    return page_ms, elapsed
+
+
 def text_writes(evaluate, count=15000):
     # Preallocate distinct detached nodes and Latin1 strings outside both timers.
     result = evaluate(r'''(n => {
@@ -3430,6 +3472,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         'live-tags': ('20,000 alternating getElementsByTagName calls on one detached root with live mutation checks', live_tags),
         'observer': ('10,000 unrelated text data changes at depth 100 with a live detached MutationObserver', observer),
         'text-lengths': ('60,000 checked UTF-16 lengths across 600 replacements and 600 appends', text_lengths),
+        'text-siblings': ('32,768 checked textContent reads across 32 detached elements with 128 Text children each', text_siblings),
         'text-writes': ('15,000 data writes on distinct preallocated detached text nodes without ranges', text_writes),
         'css-adoption': ('200 adoptedStyleSheets push/pop pairs over 64 retained sheets, identities and cascade checked after page timing', css_adoption),
         'css-rule-scan': ('50 passes over 256 retained CSS rules, checking each selector and color', css_rule_scan),
@@ -3497,6 +3540,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
               'live-tags': '80 tag calls, then release warmup detached DOM closure',
               'observer': '100 changes, then disconnect and release warmup observer and trees',
               'text-lengths': '300 checked length reads on the same detached text node',
+              'text-siblings': '1,024 checked textContent reads on the same detached elements',
               'text-writes': '100 text writes, then release warmup detached nodes and closure',
               'css-adoption': '10 warmup pairs on the same sheets',
               'css-rule-scan': '2 passes over the same rules',
@@ -3680,7 +3724,8 @@ def compare(runners, workload, rounds, cached_import_batches=1):
                     text_writes(evaluate, 100)
                     evaluate('delete window.compareTextWrites')
                 elif workload in ('css-adoption', 'css-rule-scan', 'css-style-churn', 'computed-names',
-                                  'string-churn', 'parsed-attributes', 'attribute-names', 'text-lengths'):
+                                  'string-churn', 'parsed-attributes', 'attribute-names', 'text-lengths',
+                                  'text-siblings'):
                     measure(evaluate, warmup=True)
                 elif workload == 'listeners':
                     listeners(evaluate, 100)
@@ -3859,6 +3904,8 @@ if __name__ == '__main__':
                            help='change unrelated detached text data 10,000 times at depth 100 with a live MutationObserver and validate records')
     workloads.add_argument('--text-lengths', dest='workload', action='store_const', const='text-lengths',
                            help='read live text lengths across replacements and astral appends')
+    workloads.add_argument('--text-siblings', dest='workload', action='store_const', const='text-siblings',
+                           help='read textContent across 128 Text siblings and check nested subtree boundaries and mutations')
     workloads.add_argument('--text-writes', dest='workload', action='store_const', const='text-writes',
                            help='set data on 15,000 distinct preallocated detached text nodes without ranges, then validate values and a positive live Range')
     workloads.add_argument('--css-adoption', dest='workload', action='store_const', const='css-adoption',
