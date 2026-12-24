@@ -3,7 +3,7 @@
 Reference engines need Python Playwright. Use --baseline for RV8 alone. Each sample
 starts a fresh process, opens one 800x600 page, warms it up and measures one
 batch. Neither timer includes launch or top-level navigation. The page timer measures
-synchronous page work except for encoder streams, srcset decode and iframe navigation.
+synchronous page work except for stream consumption, srcset decode and iframe navigation.
 Neither measures paint. The host timer includes automation and any polling.
 RSS is a snapshot, not peak or private memory. It counts shared pages more
 than once and compares a standalone RV8 renderer with a whole headless browser.
@@ -326,8 +326,8 @@ def encoder_stream(evaluate, iterations=32):
     raise TimeoutError(f'encoder stream did not finish {iterations} writes')
 
 
-def stream_queue(evaluate, iterations=200):
-    script = '''(n => {
+def stream_queue(evaluate, iterations=200, *, time_reads=False):
+    script = '''((n, timeReads) => {
         window.streamQueueResult = 'pending';
         const streams = [], controllers = [];
         // Capture controllers before timing; omit a strategy to use the default size.
@@ -351,6 +351,7 @@ def stream_queue(evaluate, iterations=200):
         // Consumption validates the actual queue, outside the enqueue timer.
         (async () => {
             let chunks = 0, checksum = 0;
+            const readStart = timeReads ? performance.now() : 0;
             for (let k = 0; k < n; ++k) {
                 const reader = streams[k].getReader();
                 for (let i = 0; i < 100; ++i) {
@@ -366,12 +367,13 @@ def stream_queue(evaluate, iterations=200):
                 await reader.closed;
                 reader.releaseLock();
             }
-            window.streamQueueResult = JSON.stringify([elapsed, n, chunks, checksum]);
+            const pageMs = timeReads ? performance.now() - readStart : elapsed;
+            window.streamQueueResult = JSON.stringify([pageMs, n, chunks, checksum]);
         })().catch(error => { window.streamQueueResult = JSON.stringify(String(error)); });
         return 'started';
     })'''
     start = time.perf_counter()
-    if evaluate(f'{script}({iterations})') != 'started':
+    if evaluate(f'{script}({iterations}, {json.dumps(time_reads)})') != 'started':
         raise RuntimeError('stream queue batch did not start')
     while time.perf_counter() - start < 15:
         result = evaluate('window.streamQueueResult')
@@ -1797,6 +1799,7 @@ def compare(runners, workload, rounds):
         'encoding': ('50,000 TextEncoder.encodeInto calls (offset views, UTF-8 boundaries)', encoding),
         'encoder-stream': ('32 sequential TextEncoderStream writes of 8 KiB ASCII (256 KiB), every byte and close checked', encoder_stream),
         'stream-queue': ('200 default ReadableStreams x 100 integer enqueues, desiredSize and close checked; consumption and checksum after page timing', stream_queue),
+        'stream-read': ('20,000 checked integer reads from 200 prefilled default ReadableStreams, through close; enqueue excluded from page timing', partial(stream_queue, time_reads=True)),
         'clone': ('5,000 structuredClone calls (cyclic graph, Date, Map, offset typed array)', structured_clone),
         'transfer': ('128 structuredClone transfers of one 1 MiB ArrayBuffer through successive graphs', structured_transfer),
         'response': ('2,000 empty Response constructions and status/body reads', empty_responses),
@@ -1836,6 +1839,7 @@ def compare(runners, workload, rounds):
               'evaluations': '20 sequential calls',
               'encoder-stream': '2 writes on a separate stream, fully consumed and closed',
               'stream-queue': '10 separate streams x 100 enqueues, fully consumed and closed',
+              'stream-read': '10 separate streams x 100 reads, fully consumed and closed',
               'transfer': '8 transfers on a separate buffer, then release warmup graph',
               'response': '100 empty responses', 'urls': '100 URLs', 'images': '50 detached images',
               'window-names': '500 named reads, then remove warmup DOM and closure',
@@ -1872,6 +1876,8 @@ def compare(runners, workload, rounds):
         page_label, host_label = 'page through consumption and close', 'host including polls'
     elif workload == 'stream-queue':
         page_label, host_label = 'page enqueue and close', 'host including consumption and polls'
+    elif workload == 'stream-read':
+        page_label, host_label = 'page consumption and close', 'host including enqueue and polls'
     elif workload in ('srcset', 'srcset-short'):
         page_label, host_label = 'page through decode', 'host including polls'
     elif workload == 'frames':
@@ -1887,8 +1893,8 @@ def compare(runners, workload, rounds):
                     encoding(evaluate, 100)
                 elif workload == 'encoder-stream':
                     encoder_stream(evaluate, 2)
-                elif workload == 'stream-queue':
-                    stream_queue(evaluate, 10)
+                elif workload in ('stream-queue', 'stream-read'):
+                    measure(evaluate, 10)
                 elif workload == 'clone':
                     structured_clone(evaluate, 100)
                 elif workload == 'transfer':
@@ -2013,6 +2019,8 @@ if __name__ == '__main__':
                            help='write and consume 32 sequential 8 KiB ASCII chunks through TextEncoderStream, validating every byte and close')
     workloads.add_argument('--stream-queue', dest='workload', action='store_const', const='stream-queue',
                            help='enqueue 100 integers into each of 200 default ReadableStreams, validating desiredSize, close and consumed checksum')
+    workloads.add_argument('--stream-read', dest='workload', action='store_const', const='stream-read',
+                           help='consume and check 20,000 integers from 200 prefilled default ReadableStreams through close, excluding enqueue from page timing')
     workloads.add_argument('--clone', dest='workload', action='store_const', const='clone',
                            help='measure validated structuredClone with cycles, shared references and copied buffers')
     workloads.add_argument('--transfer', dest='workload', action='store_const', const='transfer',

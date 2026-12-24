@@ -3314,6 +3314,38 @@ mod tests {
     }
 
     #[test]
+    fn terminal_stream_reads_release_iterator_locks_synchronously() -> Result<(), String> {
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate("data:text/html,<body></body>")?;
+        let locks = renderer.evaluate_script_sync(
+            r#"(() => {
+                const locks = [];
+                const reads = [];
+                for (const pending of [true, false]) {
+                    for (const fail of [false, true]) {
+                        let controller;
+                        const stream = new ReadableStream({start(c) { controller = c; }});
+                        const iterator = stream.values();
+                        const reason = {};
+                        let read = pending && iterator.next();
+                        if (fail) controller.error(reason);
+                        else controller.close();
+                        if (!pending) read = iterator.next();
+                        locks.push(stream.locked);
+                        reads.push(read.then(r => !fail && r.done && r.value === undefined,
+                                             e => fail && e === reason));
+                    }
+                }
+                Promise.all(reads).then(results => window.readResults = results.join());
+                return locks.join();
+            })()"#,
+        )?;
+        assert_eq!(locks, "false,false,false,false");
+        assert_eq!(renderer.evaluate_script_sync("window.readResults")?, "true,true,true,true");
+        Ok(())
+    }
+
+    #[test]
     fn retained_search_params_follow_href_replacement() -> Result<(), String> {
         let mut renderer = ServoRenderer::new(800, 600)?;
         renderer.navigate("data:text/html,<body></body>")?;
