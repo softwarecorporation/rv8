@@ -4056,16 +4056,24 @@ mod tests {
         renderer.evaluate_script_sync(&format!(r#"
             const style = document.createElement('style');
             style.onload = () => window.importsReady = true;
-            style.textContent = `@import '/sheet.css'; @import 'http://{other}/sheet.css';`;
+            style.textContent = `@import '/sheet.css'; @import 'http://{other}/sheet.css';
+                @import '/skip.css' supports(not (display: block)) print;`;
             document.head.appendChild(style);
+            window.pendingMedia = style.sheet.cssRules[0].media;
         "#))?;
         wait_for_page_value(&mut renderer, "window.importsReady", "true", "CSS imports")?;
         let result = renderer.evaluate_script_sync(r#"(() => {
-            const [first, second] = document.styleSheets[0].cssRules;
+            const [first, second, skipped] = document.styleSheets[0].cssRules;
+            if (skipped.styleSheet !== null || skipped.href !== '/skip.css' ||
+                skipped.supportsText !== 'not (display: block)' ||
+                skipped.media.mediaText !== 'print') return 'unsupported import';
             const local = first.styleSheet, remote = second.styleSheet;
             const media = local.media;
             local.media = 'screen';
             if (local.media !== media || media.mediaText !== 'screen') return 'media';
+            if (first.media !== pendingMedia || pendingMedia.mediaText !== 'screen') return 'pending';
+            first.media = 'print';
+            if (media.mediaText !== 'print') return 'forwarded media';
             if (local.ownerRule !== first || local.cssRules.length !== 1) return 'owner';
             for (const op of [() => remote.cssRules, () => remote.deleteRule(0),
                               () => remote.insertRule('i {}')]) {
