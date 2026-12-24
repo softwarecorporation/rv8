@@ -3371,6 +3371,62 @@ mod tests {
     }
 
     #[test]
+    fn writer_ready_tracks_backpressure_and_settles_after_write() -> Result<(), String> {
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate("data:text/html,<body></body>")?;
+        renderer.evaluate_script_sync(
+            r#"(async () => {
+                const events = [];
+                let inSink, drain;
+                const writer = new WritableStream({
+                    write(chunk) {
+                        if (chunk === 'observe') inSink = writer.ready;
+                        if (chunk === 'hold') return new Promise(resolve => drain = resolve);
+                    }
+                }).getWriter();
+                const initial = writer.ready;
+                await initial;
+                const write = writer.write('observe');
+                const pending = writer.ready;
+                pending.then(() => events.push('ready'));
+                write.then(() => events.push('write'));
+                await Promise.all([write, pending]);
+                if (pending === initial || pending !== inSink || pending !== writer.ready)
+                    throw Error('observed ready identity');
+
+                await writer.write('unobserved');
+                const fresh = writer.ready;
+                if (fresh === pending || fresh !== writer.ready) throw Error('stale ready');
+                fresh.then(() => events.push('fresh'));
+                await Promise.resolve();
+                events.push('checkpoint');
+
+                const held = writer.write('hold');
+                const closing = writer.ready;
+                const closed = writer.close();
+                await closing;
+                if (closing === fresh || closing !== writer.ready) throw Error('close ready identity');
+                drain();
+                await Promise.all([held, closed]);
+
+                const other = new WritableStream().getWriter();
+                const last = other.write(1);
+                const released = other.ready;
+                other.releaseLock();
+                await released.catch(e => events.push(e.name));
+                await last;
+                window.readyEvents = events.join();
+            })().catch(e => window.readyEvents = String(e)); 'started'"#,
+        )?;
+        wait_for_page_value(
+            &mut renderer,
+            "window.readyEvents",
+            "write,ready,fresh,checkpoint,TypeError",
+            "writer.ready identity and settlement order",
+        )
+    }
+
+    #[test]
     fn terminal_stream_reads_release_iterator_locks_synchronously() -> Result<(), String> {
         let mut renderer = ServoRenderer::new(800, 600)?;
         renderer.navigate("data:text/html,<body></body>")?;

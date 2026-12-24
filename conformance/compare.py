@@ -679,6 +679,95 @@ def blob_slices(evaluate, reads=128):
     raise TimeoutError(f'Blob slices did not finish {reads} reads and isolation checks')
 
 
+def blob_stream(evaluate, size=8 * 1024 * 1024):
+    script = '''(size => {
+        window.blobStreamResult = 'pending';
+        (async () => {
+            const source = new Uint8Array(size);
+            function expected(offset) {
+                return ((offset * 31) ^ (offset >>> 8) ^ ((offset >>> 16) * 17) ^ 0xa5) & 255;
+            }
+            for (let i = 0; i < size; ++i) source[i] = expected(i);
+            const blob = new Blob([source]);
+            source.fill(0);
+            const chunks = [];
+            let end;
+            const start = performance.now();
+            const stream = blob.stream(), reader = stream.getReader();
+            while (true) {
+                const step = await reader.read();
+                if (step.done) { end = step; break; }
+                chunks.push(step.value);
+            }
+            const elapsed = performance.now() - start;
+            // Chunk sizes are engine-defined; check all bytes using absolute offsets.
+            let total = 0;
+            for (const chunk of chunks) {
+                if (!(chunk instanceof Uint8Array) || total + chunk.byteLength > size)
+                    throw new Error('incorrect Blob stream chunk at ' + total);
+                for (let i = 0; i < chunk.byteLength; ++i) {
+                    if (chunk[i] !== expected(total + i))
+                        throw new Error('incorrect Blob stream byte at ' + (total + i));
+                }
+                total += chunk.byteLength;
+            }
+            const again = await reader.read();
+            await reader.closed;
+            if (blob.size !== size || total !== size || end.done !== true || end.value !== undefined
+                    || again.done !== true || again.value !== undefined)
+                throw new Error('incorrect Blob stream size or EOF');
+            reader.releaseLock();
+            if (stream.locked) throw new Error('Blob stream lock was not released');
+            // Mutating results must not change the Blob or be undone by a fresh stream.
+            for (const chunk of chunks) chunk.fill(0x3c);
+            const fresh = blob.stream().getReader();
+            let verified = 0;
+            while (true) {
+                const step = await fresh.read();
+                if (step.done) {
+                    if (step.done !== true || step.value !== undefined)
+                        throw new Error('incorrect fresh Blob stream EOF');
+                    break;
+                }
+                const chunk = step.value;
+                if (!(chunk instanceof Uint8Array) || verified + chunk.byteLength > size)
+                    throw new Error('incorrect fresh Blob stream chunk at ' + verified);
+                for (let i = 0; i < chunk.byteLength; ++i) {
+                    if (chunk[i] !== expected(verified + i))
+                        throw new Error('Blob stream result mutated its source at ' + (verified + i));
+                }
+                verified += chunk.byteLength;
+            }
+            fresh.releaseLock();
+            if (verified !== size) throw new Error('incorrect fresh Blob stream length');
+            for (const chunk of chunks) {
+                for (let i = 0; i < chunk.byteLength; ++i) {
+                    if (chunk[i] !== 0x3c)
+                        throw new Error('fresh Blob stream changed an earlier result');
+                }
+            }
+            window.blobStreamResult = JSON.stringify([elapsed, total, verified]);
+        })().catch(error => { window.blobStreamResult = JSON.stringify(String(error)); });
+        return 'started';
+    })'''
+    start = time.perf_counter()
+    if evaluate(f'{script}({size})') != 'started':
+        raise RuntimeError('Blob stream batch did not start')
+    while time.perf_counter() - start < 15:
+        result = evaluate('window.blobStreamResult')
+        if result != 'pending':
+            elapsed = (time.perf_counter() - start) * 1000
+            evaluate('delete window.blobStreamResult')
+            data = json.loads(result)
+            if (not isinstance(data, list) or len(data) != 3 or not data[0] >= 0
+                    or (size == 8 * 1024 * 1024 and data[0] == 0)
+                    or data[1:] != [size, size]):
+                raise RuntimeError(f'invalid Blob stream: {result}')
+            return data[0], elapsed
+        time.sleep(0.005)
+    raise TimeoutError(f'Blob stream did not drain {size} bytes and finish isolation checks')
+
+
 def blob_text(evaluate, reads=100):
     script = r'''(n => {
         window.blobTextResult = 'pending';
@@ -2269,6 +2358,7 @@ def compare(runners, workload, rounds):
         'stream-write': ('5,000 sequential awaited public writer.write(i) calls and close on one default WritableStream; FIFO, checksum and terminal locks checked; separate rejection-identity control outside both timers', stream_write),
         'header-iteration': ('100 passes over 64 reverse-inserted distinct ASCII Headers names with duplicate values; sorted names and combined values checked on every pass; separate live-mutation control outside both timers', header_iteration),
         'blob-slices': ('128 sequential arrayBuffer reads of distinct 4 KiB slices from one pre-created 8 MiB Blob, alternating direct and nested offsets; every byte and source/result mutation isolation checked outside page timing', blob_slices),
+        'blob-stream': ('drain one pre-created 8 MiB Blob through stream().getReader() until done, retaining arbitrary chunks; every byte, repeated EOF and source/result mutation isolation checked outside page timing', blob_stream),
         'blob-text': ('100 sequential awaited text() reads from one pre-created 64 KiB Blob with UTF-8 BOM, non-ASCII scalars and malformed bytes; full output checked on every read', blob_text),
         'blob-range': ('64 sequential awaited fetch Range and arrayBuffer reads of distinct 4 KiB ranges from one pre-created 8 MiB Blob URL; status, lengths, Content-Range and every byte checked outside page timing; URL revoked in finally', blob_range),
         'clone': ('5,000 structuredClone calls (cyclic graph, Date, Map, offset typed array)', structured_clone),
@@ -2316,6 +2406,7 @@ def compare(runners, workload, rounds):
               'stream-write': '100 writes on a separate sink, fully closed and checked',
               'header-iteration': '10 checked passes over a separate header list',
               'blob-slices': '8 reads from a separate 8 MiB Blob, fully checked and released',
+              'blob-stream': 'one separate 64 KiB Blob stream, fully drained, checked and released',
               'blob-text': '8 reads from a separate 64 KiB Blob, fully checked and released',
               'blob-range': '4 reads from a separate 8 MiB Blob URL, fully checked and revoked',
               'transfer': '8 transfers on a separate buffer, then release warmup graph',
@@ -2365,6 +2456,8 @@ def compare(runners, workload, rounds):
         page_label, host_label = 'page iteration and checks', 'host including setup and checks, excluding mutation control'
     elif workload == 'blob-slices':
         page_label, host_label = 'page slice and awaited arrayBuffer reads', 'host including setup, verification and polls'
+    elif workload == 'blob-stream':
+        page_label, host_label = 'page awaited stream drain through EOF', 'host including setup, verification, isolation reread and polls'
     elif workload == 'blob-text':
         page_label, host_label = 'page awaited text reads and checks', 'host including setup, checks and polls'
     elif workload == 'blob-range':
@@ -2396,6 +2489,8 @@ def compare(runners, workload, rounds):
                     header_iteration(evaluate, 10)
                 elif workload == 'blob-slices':
                     blob_slices(evaluate, 8)
+                elif workload == 'blob-stream':
+                    blob_stream(evaluate, 64 * 1024)
                 elif workload == 'blob-text':
                     blob_text(evaluate, 8)
                 elif workload == 'blob-range':
@@ -2536,6 +2631,8 @@ if __name__ == '__main__':
                            help='iterate 100 times over 64 reverse-inserted ASCII Headers names, checking sorted order and combined duplicate values; append/set/delete between next calls checked outside both timers')
     workloads.add_argument('--blob-slices', dest='workload', action='store_const', const='blob-slices',
                            help='read 128 distinct 4 KiB direct/nested slices from one pre-created 8 MiB Blob; verify every byte and mutation isolation outside page timing')
+    workloads.add_argument('--blob-stream', dest='workload', action='store_const', const='blob-stream',
+                           help='drain one pre-created 8 MiB Blob through stream().getReader() to EOF with arbitrary chunking; check every byte, repeated EOF and mutation isolation outside page timing')
     workloads.add_argument('--blob-text', dest='workload', action='store_const', const='blob-text',
                            help='await 100 text() reads from one 64 KiB Blob with UTF-8 BOM, non-ASCII and malformed bytes, checking the full output each time')
     workloads.add_argument('--blob-range', dest='workload', action='store_const', const='blob-range',
