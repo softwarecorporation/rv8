@@ -368,6 +368,15 @@ JSON_MODULE_MINIMUMS = {
         'repeated-imports.any': 5, 'script-element-json-src': 1, 'valid-content-type': 8,
     }.items()
 }
+# No substituted hosts.
+CSS_MODULE_MINIMUMS = {
+    SCRIPT_ELEMENT + 'css-module/' + page + '.html': minimum for page, minimum in {
+        'charset': 5, 'charset-bom': 3, 'content-type-checking': 5, 'css-module-parse-error': 3,
+        'css-module-worker-test': 3, 'import-css-module-basic': 5, 'import-css-module-dynamic': 2,
+        'integrity': 2, 'load-error-events': 8, 'relative-urls': 1, 'script-element-css-src': 1,
+    }.items()
+}
+
 # Pinned static pages, not the data-driven iframe runner or host substitutions.
 IMPORT_MAP_MINIMUMS = {
     'import-maps/' + page + '.html': minimum for page, minimum in {
@@ -946,6 +955,7 @@ PAGE_MINIMUMS = {
     **MODULE_METADATA_MINIMUMS,
     **MODULE_GRAPH_MINIMUMS,
     **JSON_MODULE_MINIMUMS,
+    **CSS_MODULE_MINIMUMS,
     **IMPORT_MAP_MINIMUMS,
     'encoding/idlharness.any.html': 57,
 }
@@ -1207,11 +1217,13 @@ class Handler(BaseHTTPRequestHandler):
             content_type = dict(headers)[b'Content-type'].decode('ascii')
             body = source.encode()
         elif name == SCRIPT_ELEMENT + 'serve-with-content-type.py':
-            # Only serve the pinned JSON fixtures. Never open an arbitrary query path.
+            # Only serve pinned module fixtures. Never open an arbitrary query path.
             params = parse_qs(url.query, encoding='latin-1')
             filename = params.get('fn', [''])[0]
             if filename not in ('json-module/module.json', 'json-module/utf-8.json',
-                                'json-module/windows-1250.json') or 'ct' not in params:
+                                'json-module/windows-1250.json', 'css-module/resources/basic.css',
+                                'css-module/resources/utf-8.css',
+                                'css-module/resources/windows-1250.css') or 'ct' not in params:
                 self.send_error(400)
                 return
             body = (WPT / SCRIPT_ELEMENT / filename).read_bytes()
@@ -1226,6 +1238,28 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_error(400)
                 return
             content_type = tokens[2][1]
+        elif name in (SCRIPT_ELEMENT + 'css-module/resources/worker.sub.js',
+                      SCRIPT_ELEMENT + 'css-module/resources/worker-dynamic-import.sub.js',
+                      SCRIPT_ELEMENT + 'css-module/resources/record-fetch.py'):
+            params = parse_qs(url.query)
+            key = params.get('key', [''])[0]
+            if not re.fullmatch(r'[a-fA-F0-9-]{36}', key):
+                self.send_error(400)
+                return
+            if name.endswith('.js'):
+                body = (WPT / name).read_bytes().replace(b'{{GET[key]}}', key.encode())
+                content_type = 'application/javascript'
+            elif params.get('action') == ['incCount']:
+                with self.server.stash_lock:
+                    self.server.css_fetches[key] += 1
+                content_type, body = 'text/css', b'#test { background-color: #FF0000; }'
+            elif params.get('action') == ['getCount']:
+                with self.server.stash_lock:
+                    count = self.server.css_fetches.pop(key, 0)
+                content_type, body = 'text/json', json.dumps({'count': count}).encode()
+            else:
+                self.send_error(400)
+                return
         elif name == SCRIPT_ELEMENT + 'serve-json-then-js.py':
             key = parse_qs(url.query).get('key', [''])[0]
             if not key:
@@ -1238,12 +1272,13 @@ class Handler(BaseHTTPRequestHandler):
                 content_type, body = 'text/json', b'{"hello": "world"}'
             else:
                 content_type, body = 'application/javascript', b"export default 'hello';"
-        elif name == SCRIPT_ELEMENT + 'json-module/load-error-events.py':
+        elif name in (SCRIPT_ELEMENT + 'json-module/load-error-events.py',
+                      SCRIPT_ELEMENT + 'css-module/resources/load-error-events.py'):
             test = parse_qs(url.query).get('test', [''])[0]
             if not re.fullmatch(r'[a-zA-Z0-9_]+', test):
                 self.send_error(400)
                 return
-            fixture = runpy.run_path(str(WPT / SCRIPT_ELEMENT / 'json-module/load-error-events.py'))
+            fixture = runpy.run_path(str(WPT / name))
             request = SimpleNamespace(GET=FixtureQuery({b'test': test.encode()}))
             _, headers, body = fixture['main'](request, None)
             content_type = dict(headers)[b'Content-Type'].decode('ascii')
@@ -1489,6 +1524,8 @@ def main():
                         help='run cyclic module, single evaluation and graph error tests')
     suites.add_argument('--json-modules', action='store_const', dest='selection', const=JSON_MODULE_MINIMUMS,
                         help='run JSON module parsing, MIME, encoding and module map tests')
+    suites.add_argument('--css-modules', action='store_const', dest='selection', const=CSS_MODULE_MINIMUMS,
+                        help='run CSS module parsing, adoption, MIME, encoding, integrity and URL tests')
     suites.add_argument('--import-maps', action='store_const', dest='selection', const=IMPORT_MAP_MINIMUMS,
                         help='run pinned static import map, merging, module map key, integrity and CSP tests')
     suites.add_argument('--search-params', action='store_const', dest='selection', const=SEARCH_PARAMS_MINIMUMS,
@@ -1600,6 +1637,7 @@ done();'''.encode()
         server.generated = generated
         server.generated_headers = generated_headers
         server.module_keys = set()
+        server.css_fetches = Counter()
         server.stash_lock = threading.Lock()
         server.pipe_tokenizer = runpy.run_path(str(WPT / 'tools/wptserve/wptserve/pipes.py'))['PipeTokenizer']
         threading.Thread(target=server.serve_forever, daemon=True).start()
