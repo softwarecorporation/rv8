@@ -252,6 +252,61 @@ def collection_names(evaluate):
     return page_ms, elapsed
 
 
+def manual_slots(evaluate, warmup=False):
+    cycles = 8 if warmup else 1024
+    start = time.perf_counter()
+    result = evaluate('''(cycles => {
+        const host = document.createElement('div');
+        host.hidden = true;
+        document.querySelector('main').appendChild(host);
+        try {
+            const shadow = host.attachShadow({mode: 'open', slotAssignment: 'manual'});
+            const first = shadow.appendChild(document.createElement('slot'));
+            const second = shadow.appendChild(document.createElement('slot'));
+            const nodes = [document.createElement('span'), document.createTextNode('b'),
+                document.createElement('span'), document.createTextNode('d')];
+            for (const node of nodes) host.appendChild(node);
+            const unrelated = [];
+            for (let i = 0; i < 512; ++i) {
+                const slot = shadow.appendChild(document.createElement('slot'));
+                const node = host.appendChild(document.createElement('span'));
+                unrelated.push([slot, node]);
+            }
+            for (const [slot, node] of unrelated) slot.assign(node);
+            const [a, b, c, d] = nodes;
+            const start = performance.now();
+            for (let i = 0; i < cycles; ++i) {
+                first.assign(a, b, c, d);
+                second.assign(d, b, a, c);
+                first.assign(b, a, d, c);
+                second.assign(c, d, a, b);
+            }
+            const elapsed = performance.now() - start;
+            let assigned = 0;
+            function check(slot, expected) {
+                const actual = slot.assignedNodes();
+                if (actual.length !== expected.length) throw Error('wrong assigned count');
+                for (let i = 0; i < expected.length; ++i)
+                    if (actual[i] !== expected[i] || expected[i].assignedSlot !== slot)
+                        throw Error('wrong assignment identity or order at ' + i);
+                assigned += actual.length;
+            }
+            check(first, []);
+            check(second, [c, d, a, b]);
+            for (const [slot, node] of unrelated) check(slot, [node]);
+            return JSON.stringify([elapsed, cycles * 4, shadow.childNodes.length,
+                host.childNodes.length, assigned, unrelated.length]);
+        } finally {
+            host.remove();
+        }
+    })(''' + str(cycles) + ')')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, *checks = json.loads(result)
+    if checks != [cycles * 4, 514, 516, 516, 512] or not page_ms >= 0 or (not warmup and not page_ms > 0):
+        raise RuntimeError(f'invalid manual slot reassignment: {result}')
+    return page_ms, elapsed
+
+
 def registry_upgrades(evaluate):
     evaluate('''(() => {
         document.body.innerHTML = '<div></div>'.repeat(8192) + '<x-late-511></x-late-511>';
@@ -3839,6 +3894,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         'registry-parse': ('parse 12,288 built-in elements after registering 1,024 custom elements outside timing', registry_parse),
         'registry-names': ('32,768 getName hit/miss pairs; round trip includes 1,024 custom element definitions', registry_names),
         'registry-upgrades': ('register 1,024 definitions with one pending upgrade after 8,192 ordinary elements', registry_upgrades),
+        'manual-slots': ('4,096 manual assign calls alternating four Element/Text nodes between two slots among 512 populated unrelated slots; counts, identities and final order checked after page timing', manual_slots),
         'child-reorder': ('1,024 moves from last to first with penultimate child reads, reverse scan after timing', child_reorder),
         'live-length': ('250,000 live children.length reads with 500 mutations', live_lengths),
         'strings': ('100,000 DOM string reads', string_reads),
@@ -3920,6 +3976,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
     }[workload]
     warmup = {'encoding': '500 encodeInto calls', 'clone': '100 structuredClone calls',
               'evaluations': '20 sequential calls',
+              'manual-slots': '32 assign calls on a separate fixture with 512 unrelated slots, fully checked and removed',
               'encoder-stream': '2 writes on a separate stream, fully consumed and closed',
               'stream-queue': '10 separate streams x 100 enqueues, fully consumed and closed',
               'stream-read': '10 separate streams x 100 reads, fully consumed and closed',
@@ -3993,6 +4050,8 @@ def compare(runners, workload, rounds, cached_import_batches=1):
     page_label, host_label = 'page', 'round trip'
     if workload == 'evaluations':
         page_label, host_label = 'page clock including automation', 'host round trips'
+    elif workload == 'manual-slots':
+        page_label, host_label = 'page synchronous assign calls', 'host including setup, checks and removal'
     elif workload == 'encoder-stream':
         page_label, host_label = 'page through consumption and close', 'host including polls'
     elif workload == 'stream-queue':
@@ -4062,6 +4121,8 @@ def compare(runners, workload, rounds, cached_import_batches=1):
             with runners[name]() as (pid, evaluate):
                 if workload == 'evaluations':
                     evaluations(evaluate, 20)
+                elif workload == 'manual-slots':
+                    manual_slots(evaluate, warmup=True)
                 elif workload == 'encoding':
                     encoding(evaluate, 100)
                 elif workload == 'encoder-stream':
@@ -4254,6 +4315,8 @@ if __name__ == '__main__':
                            help='look up registered and unknown custom element constructors')
     workloads.add_argument('--registry-upgrades', dest='workload', action='store_const', const='registry-upgrades',
                            help='register custom elements after parsing a large document')
+    workloads.add_argument('--manual-slots', dest='workload', action='store_const', const='manual-slots',
+                           help='reassign four nodes between two manual slots among 512 unrelated slots')
     workloads.add_argument('--child-reorder', dest='workload', action='store_const', const='child-reorder',
                            help='read the penultimate child after moving the last child to the front')
     workloads.add_argument('--text-tail', dest='workload', action='store_const', const='text-tail',
