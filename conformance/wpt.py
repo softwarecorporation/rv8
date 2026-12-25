@@ -1379,6 +1379,9 @@ STORAGE_PROPERTY_MINIMUMS = {
 }
 TYPED_INPUT_MINIMUMS = {
     'css/selectors/invalidation/user-valid-user-invalid.html': 1,
+    'editing/other/printable-key-default.html': 4,
+    **{f'editing/other/inserttext-last-mutation.html?whiteSpace={mode}': 16
+       for mode in ('normal', 'pre', 'pre-wrap', 'pre-line')},
     'html/semantics/forms/constraints/form-validation-validity-textarea-defaultValue.html': 5,
     'html/semantics/forms/the-textarea-element/change-to-empty-value.html': 1,
     **{f'html/semantics/forms/the-input-element/{name}.html': count for name, count in (
@@ -2175,10 +2178,15 @@ def main():
     discover = args.dom_nodes or args.webidl or args.encoding or args.static_directory
     if args.pages and (args.selection or args.messaging or discover):
         parser.error('choose a suite or individual pages')
-    if args.selection is RANGE_MINIMUMS:
-        args.pages = list(RANGE_MINIMUMS)
-    elif args.selection:
-        args.pages = list(dict.fromkeys(page.partition('?')[0] for page in args.selection))
+    if args.selection:
+        # Only generated JS wrappers expand variants below. Static pages need
+        # each pinned query string, even when several share the same file.
+        for page in args.selection:
+            path = page.partition('?')[0]
+            if path.endswith(('.any.html', '.window.html')) and not local_file(path):
+                page = path
+            args.pages.append(page)
+        args.pages = list(dict.fromkeys(args.pages))
     elif args.messaging:
         for directory in ('webmessaging', 'webmessaging/message-channels'):
             scripts = sorted((WPT / directory).glob('*.any.js'))
