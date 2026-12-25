@@ -1392,6 +1392,7 @@ STORAGE_PROPERTY_MINIMUMS = {
 TYPED_INPUT_MINIMUMS = {
     'css/selectors/invalidation/user-valid-user-invalid.html': 1,
     'editing/other/printable-key-default.html': 8,
+    'editing/other/delete-key-default.html': 10,
     **{f'editing/other/inserttext-last-mutation.html?whiteSpace={mode}': 16
        for mode in ('normal', 'pre', 'pre-wrap', 'pre-line')},
     'html/semantics/forms/constraints/form-validation-validity-textarea-defaultValue.html': 5,
@@ -1532,7 +1533,7 @@ test_driver_internal.click = async (element, {x, y}) => {
     return rv8Input(element, 'click:' + JSON.stringify([x, y]));
 };
 test_driver_internal.send_keys = async (element, keys) => {
-    if (!/^[ -~\uE003\uE004]+$/.test(keys)) throw Error('Expected printable ASCII, Tab or Backspace');
+    if (!/^[ -~\uE003\uE004\uE017]+$/.test(keys)) throw Error('Expected printable ASCII, Tab, Backspace or Delete');
     element.focus();
     if (document.activeElement !== element) throw Error('Key target did not receive focus');
     return rv8Input(element, 'keys:' + keys);
@@ -1999,9 +2000,9 @@ def run(url, timeout, renderer, max_rss_mib):
                 if result.startswith('click:'):
                     request(child, Click=json.loads(result[6:]))
                 elif result.startswith('keys:'):
-                    for keys in re.findall(r'[ -~]+|[\ue003\ue004]', result[5:]):
-                        if keys == '\ue003':
-                            request(child, Delete={'backward': True})
+                    for keys in re.findall(r'[ -~]+|[\ue003\ue004\ue017]', result[5:]):
+                        if keys in ('\ue003', '\ue017'):
+                            request(child, Delete={'backward': keys == '\ue003'})
                         elif keys == '\ue004':
                             request(child, Tab=None)
                         else:
@@ -2044,9 +2045,9 @@ def run_reference(url, timeout, browser):
                 elif not result.startswith('keys:'):
                     return json.loads(result)
                 else:
-                    for keys in re.findall(r'[ -~]+|[\ue003\ue004]', result[5:]):
-                        if keys == '\ue003':
-                            page.keyboard.press('Backspace')
+                    for keys in re.findall(r'[ -~]+|[\ue003\ue004\ue017]', result[5:]):
+                        if keys in ('\ue003', '\ue017'):
+                            page.keyboard.press('Backspace' if keys == '\ue003' else 'Delete')
                         elif keys == '\ue004':
                             page.keyboard.press('Tab')
                         else:
@@ -2177,7 +2178,7 @@ def main():
     suites.add_argument('--inputs', action='store_const', dest='selection', const=INPUT_MINIMUMS,
                         help='run input type, date, validity, reset, selection and FileList tests')
     suites.add_argument('--typed-inputs', action='store_const', dest='selection', const=TYPED_INPUT_MINIMUMS,
-                        help='run form tests that send printable ASCII or Backspace')
+                        help='run form and editing tests that send text, Tab, Backspace or Delete')
     suites.add_argument('--user-validity', action='store_const', dest='selection', const=USER_VALIDITY_MINIMUMS,
                         help='run :user-valid and :user-invalid tests with real clicks and keys')
     parser.add_argument('--timeout', type=int, help='override page budget (default 20s, 120s for long WPT pages)')
