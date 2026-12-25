@@ -3644,6 +3644,32 @@ def animation_samples(evaluate, warmup=False):
     return float(result), (time.perf_counter() - start) * 1000
 
 
+def animation_steps(evaluate, warmup=False):
+    count = 32 if warmup else 2048
+    start = time.perf_counter()
+    result = evaluate('''(count => {
+        const target = document.body.appendChild(document.createElement('div'));
+        const animation = target.animate({opacity: [0, 1]},
+            {duration: 2048, easing: 'steps(64, end)'});
+        try {
+            animation.pause();
+            animation.currentTime = 0;
+            const style = getComputedStyle(target);
+            if (+style.opacity !== 0) throw Error('initial sample missing');
+            const start = performance.now();
+            for (let i = 0; i < count; ++i) {
+                // Sample inside each step, away from rounded timeline boundaries.
+                animation.currentTime = i + 0.5;
+                if (!(Math.abs(animation.currentTime - i - 0.5) < 0.05) ||
+                    +style.opacity !== Math.floor(i / 32) / 64)
+                    throw Error('stale clock or stepped opacity at ' + i);
+            }
+            return String(performance.now() - start);
+        } finally { animation.cancel(); target.remove(); }
+    })(''' + str(count) + ')')
+    return float(result), (time.perf_counter() - start) * 1000
+
+
 def animation_cancels(evaluate, warmup=False):
     count = 32 if warmup else 2048
     start = time.perf_counter()
@@ -6329,6 +6355,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'named-spans': ('32,768 retained named spans without animations in a detached tree', named_spans),
         'animation-replacement': ('time to next frame after finishing 4,096 effects, every 16th persisted', animation_replacement),
         'animation-samples': ('512 checked opacity samples across 513 keyframes in shuffled order', animation_samples),
+        'animation-steps': ('2,048 checked seeks and opacity reads across 64 easing steps', animation_steps),
         'animation-seeks': ('4 seeks each on 2,048 targetless animations with time and state checks', animation_seeks),
         'animation-cancels': ('2,048 listener-free animation cancellations with idle state checks', animation_cancels),
         'scroll-offsets': ('1,024 instant element scrolls checking both coordinates after each move', scroll_offsets),
@@ -6472,6 +6499,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'named-spans': '128 spans in a separate tree',
               'animation-replacement': '64 effects on another target',
               'animation-samples': '16 samples on another target',
+              'animation-steps': '32 seeks on a separate target',
               'animation-seeks': '32 separate animations',
               'animation-cancels': '32 separate cancellations',
               'scroll-offsets': '64 checked scrolls in a separate box',
@@ -6650,7 +6678,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                 elif workload in ('slot-append', 'slot-pop', 'layout-reads', 'offset-sizes', 'inline-offsets',
                                   'scroll-offsets', 'scroll-reads', 'scroll-writes', 'scroll-pairs',
                                   'animation-seeks', 'animation-cancels', 'animation-samples', 'animation-replacement',
-                                  'named-spans', 'child-counts'):
+                                  'animation-steps', 'named-spans', 'child-counts'):
                     measure(evaluate, warmup=True)
                 elif workload == 'shadow-insert':
                     shadow_insert(evaluate, warmup=True)
@@ -7171,6 +7199,8 @@ if __name__ == '__main__':
                            help='time replacement through the next frame and check persisted and surviving effects')
     workloads.add_argument('--animation-samples', dest='workload', action='store_const', const='animation-samples',
                            help='seek a paused effect and read interpolated opacity at every midpoint')
+    workloads.add_argument('--animation-steps', dest='workload', action='store_const', const='animation-steps',
+                           help='check the clock and opacity within and across easing steps')
     workloads.add_argument('--animation-cancels', dest='workload', action='store_const', const='animation-cancels',
                            help='cancel paused animations with no event listeners and check the idle state')
     workloads.add_argument('--animation-seeks', dest='workload', action='store_const', const='animation-seeks',
