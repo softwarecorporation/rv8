@@ -2324,6 +2324,12 @@ def main():
                         help='run top-level static HTTP css/cssom testharness pages and window scripts')
     suites.add_argument('--cssom-view', action='store_const', dest='static_directory', const='css/cssom-view',
                         help='run top-level static HTTP CSSOM View testharness pages and window scripts')
+    suites.add_argument('--scroll-timelines', action='store_const', dest='static_directory',
+                        const='scroll-animations/scroll-timelines',
+                        help='run static HTTP scroll timeline testharness pages and window scripts')
+    suites.add_argument('--view-timelines', action='store_const', dest='static_directory',
+                        const='scroll-animations/view-timelines',
+                        help='run static HTTP view timeline testharness pages and window scripts')
     suites.add_argument('--custom-elements', action='store_const', dest='static_directory', const='custom-elements',
                         help='run top-level static HTTP custom element testharness pages and window scripts')
     suites.add_argument('--registries', action='store_const', dest='static_directory', const='custom-elements/registries',
