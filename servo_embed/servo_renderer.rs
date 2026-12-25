@@ -1734,7 +1734,13 @@ mod tests {
             }
         }
 
-        renderer.navigate("data:text/html,<!doctype html><style>body{margin:0}meter,progress{display:block;width:200px;height:20px;border:0}</style><meter min='1' max='3' value='2'></meter><progress max='4' value='3'></progress>")?;
+        renderer.navigate(concat!(
+            "data:text/html,<!doctype html><style>body{margin:0}",
+            "meter,progress{display:block;width:200px;height:20px;border:0}</style>",
+            "<meter min='1' max='3' value='1'></meter><progress max='4' value='1'></progress>",
+            "<script>document.querySelector('meter').value=2;",
+            "document.querySelector('progress').value=3</script>"
+        ))?;
         let frame = renderer.capture_frame(2).ok_or("no gauge frame")?;
         for (y, boundary) in [(10, 100), (30, 150)] {
             let green = |x: usize| {
@@ -2280,7 +2286,9 @@ mod tests {
                 "(() => {
                     const meter = document.createElement('meter');
                     meter.min = Number.MAX_VALUE;
-                    const equal = meter.optimum === Number.MAX_VALUE;
+                    const equal = meter.optimum === Number.MAX_VALUE && meter.value === meter.min;
+                    meter.setAttribute('value', 'invalid');
+                    if (meter.value !== meter.min) return false;
                     meter.max = Number.MAX_VALUE;
                     meter.min = -Number.MAX_VALUE;
                     return equal && meter.optimum === 0 && meter.getAttribute('min') === String(meter.min);

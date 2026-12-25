@@ -410,6 +410,37 @@ def collection_ends(evaluate, warmup=False, *, attributes=False):
     return page_ms, elapsed
 
 
+def meter_updates(evaluate, warmup=False, *, clamped=False):
+    count = 256 if warmup else 4096
+    start = time.perf_counter()
+    result = evaluate('''((count, clamped) => {
+        const meter = document.body.appendChild(document.createElement('meter'));
+        meter.max = 100;
+        meter.low = 25;
+        meter.high = 75;
+        meter.optimum = 90;
+        let matches = 0;
+        const start = performance.now();
+        for (let i = 0; i < count; ++i) {
+            const n = i % 101;
+            meter.value = clamped ? n + 101 : n;
+            matches += meter.value === (clamped ? 100 : n);
+        }
+        const elapsed = performance.now() - start;
+        const raw = meter.getAttribute('value');
+        meter.max = 250;
+        const expanded = meter.value;
+        meter.remove();
+        return JSON.stringify([elapsed, matches, raw, expanded]);
+    })(''' + f'{count}, {json.dumps(clamped)})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, matches, raw, expanded = json.loads(result)
+    last = (count - 1) % 101 + (101 if clamped else 0)
+    if matches != count or raw != str(last) or expanded != last or not page_ms >= 0:
+        raise RuntimeError(f'invalid meter update: {result}')
+    return page_ms, elapsed
+
+
 def table_section_rows(evaluate, warmup=False, *, retained=False):
     count, iterations = (32, 128) if warmup else (128, 512)
     start = time.perf_counter()
@@ -5295,6 +5326,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'collection-names': ('32,768 namedItem hits and misses on 1,024 live children with 32 ID changes', collection_names),
         'collection-ends': ('4,096 indexed identity and length reads on a retained detached class collection, alternating inward: 0, 4095, 1, 4094, ...; bounds, reorder, removal, class and ID mutations checked outside page timing', collection_ends),
         'collection-attributes': ('4,096 data-noise writes on a nonmatching b, each followed by tail identity and length checks on a retained detached class collection of 4,096 matches; bounds, reorder, removal, class and ID mutations checked outside page timing', partial(collection_ends, attributes=True)),
+        'meter-updates': ('4096 connected meter writes across three regions with checked value reads', meter_updates),
+        'meter-clamped': ('4096 distinct consecutive meter writes above max with checked value reads', partial(meter_updates, clamped=True)),
         'table-section-rows': ('512 repeated tbody.rows length and tail item checks on 128 detached rows, two cells per row and two spans per cell; mutation controls outside page timing', table_section_rows),
         'table-section-rows-retained': ('512 retained tbody.rows length and tail item checks on 128 detached rows, two cells per row and two spans per cell; mutation controls outside page timing', partial(table_section_rows, retained=True)),
         'collapsed-ranges': ('8,192 collapsed element Range geometry reads among 512 hidden siblings', collapsed_ranges),
@@ -5421,6 +5454,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'token-noops': '256 checked iterations on a separate element',
               'collection-ends': '32 checked inward reads and length checks on a separate detached fixture, with full bounds and mutation controls',
               'collection-attributes': '32 warmup writes with tail and length checks on a separate detached fixture, with full bounds and mutation controls',
+              'meter-updates': '256 warmup writes on a separate meter',
+              'meter-clamped': '256 warmup writes on a separate meter',
               'table-section-rows': '128 checked iterations on a separate 32-row fixture, with full mutation controls',
               'table-section-rows-retained': '128 checked iterations on a separate 32-row fixture, with full mutation controls',
               'caret-rects': '64 warmup reads on a separate fixture',
@@ -5535,6 +5570,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         page_label, host_label = 'page inward reads and length checks (zero = below clock resolution)', 'host including setup and mutation controls'
     elif workload == 'collection-attributes':
         page_label, host_label = 'page data-noise writes and tail and length checks (zero = below clock resolution)', 'host including setup and mutation controls'
+    elif workload in ('meter-updates', 'meter-clamped'):
+        page_label, host_label = 'page writes and checks', 'host including setup, max expansion and removal'
     elif workload in ('table-section-rows', 'table-section-rows-retained'):
         page_label, host_label = 'page rows reads and checks (zero = below clock resolution)', 'host including setup and mutation controls'
     elif workload in ('slot-flatten', 'slot-wide'):
@@ -5644,7 +5681,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
             with runners[name]() as (pid, evaluate):
                 if workload == 'evaluations':
                     evaluations(evaluate, 20)
-                elif workload in ('token-noops', 'token-reads', 'sparse-iterator', 'collection-ends', 'collection-attributes', 'table-section-rows', 'table-section-rows-retained', 'matrix-dictionary', 'slot-flatten', 'slot-wide', 'caret-rects'):
+                elif workload in ('token-noops', 'token-reads', 'sparse-iterator', 'collection-ends', 'collection-attributes', 'meter-updates', 'meter-clamped', 'table-section-rows', 'table-section-rows-retained', 'matrix-dictionary', 'slot-flatten', 'slot-wide', 'caret-rects'):
                     measure(evaluate, warmup=True)
                 elif workload == 'manual-slots':
                     manual_slots(evaluate, warmup=True)
@@ -5872,6 +5909,10 @@ if __name__ == '__main__':
                            help='read 4,096 class matches from alternating ends inward, timing indexed identity and length checks; verify bounds and mutations outside page timing')
     workloads.add_argument('--collection-attributes', dest='workload', action='store_const', const='collection-attributes',
                            help='write data-noise 4,096 times on a nonmatching b, checking class collection tail identity and length after each write; verify bounds and mutations outside page timing')
+    workloads.add_argument('--meter-updates', dest='workload', action='store_const', const='meter-updates',
+                           help='write and read a connected meter across all three regions')
+    workloads.add_argument('--meter-clamped', dest='workload', action='store_const', const='meter-clamped',
+                           help='vary the raw meter value while its visible fill remains clamped')
     workloads.add_argument('--table-section-rows', dest='workload', action='store_const', const='table-section-rows',
                            help='repeat tbody.rows length and tail item checks 512 times on 128 rows; validate live mutations outside page timing')
     workloads.add_argument('--table-section-rows-retained', dest='workload', action='store_const', const='table-section-rows-retained',
