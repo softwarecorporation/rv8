@@ -1012,6 +1012,7 @@ SMOKE_MINIMUMS = {
     'dom/nodes/insertion-removing-steps/Node-appendChild-script-and-iframe.html': 4,
     'dom/nodes/Document-createElement-namespace.html': 51,
     'dom/nodes/Document-createElementNS.html': 596,
+    'dom/nodes/rv8-element-local-name.html': 2,
     'dom/nodes/Node-cloneNode-XMLDocument.html': 1,
     'dom/nodes/Node-cloneNode-svg.html': 4,
     'html/semantics/document-metadata/the-style-element/style-child-text.html': 2,
