@@ -3534,6 +3534,34 @@ def scroll_reads(evaluate, warmup=False, move=False):
     return float(result), (time.perf_counter() - start) * 1000
 
 
+def connect_subtree(evaluate, warmup=False):
+    count = 128 if warmup else 16384
+    evaluate('''(count => {
+        const root = window.subtree = document.createElement('section');
+        root.innerHTML = '<i></i>'.repeat(count);
+        if (root.childElementCount !== count || root.lastChild.isConnected)
+            throw Error('invalid detached subtree');
+        return 'ready';
+    })(''' + str(count) + ')')
+    start = time.perf_counter()
+    result = evaluate('''(() => {
+        const root = window.subtree;
+        const start = performance.now();
+        document.body.appendChild(root);
+        const elapsed = performance.now() - start;
+        if (!root.firstChild.isConnected || !root.lastChild.isConnected)
+            throw Error('incomplete insertion');
+        return JSON.stringify([elapsed, root.childElementCount]);
+    })()''')
+    elapsed = (time.perf_counter() - start) * 1000
+    page, actual = json.loads(result)
+    if actual != count:
+        raise RuntimeError(f'wrong connected subtree size: {actual}')
+    if warmup:
+        evaluate('window.subtree.remove(); delete window.subtree')
+    return page, elapsed
+
+
 def sibling_order(evaluate, warmup=False):
     count = 16 if warmup else 2048
     evaluate('''(() => {
@@ -6497,6 +6525,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'dirty-deep': ('64 layout flushes after edits at depths 128 and 135', dirty_branches),
         'dirty-shallow': ('64 layout flushes after edits at depths 2 and 9', partial(dirty_branches, depth=2)),
         'id-queries': ('512 ID hit/miss pairs beside changing duplicate IDs after 3,000 rows', id_queries),
+        'connect-subtree': ('attach one prepared subtree with 16,384 leaves, checking count and connectivity', connect_subtree),
         'sibling-order': ('4,096 checked adjacent and nonadjacent sibling comparisons at path length 128', sibling_order),
         'child-counts': ('1,024 checked element counts across alternating element and comment mutations on 4,096 children', child_counts),
         'named-spans': ('32,768 retained named spans without animations in a detached tree', named_spans),
@@ -6647,6 +6676,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'dirty-deep': 'four checked flushes on separate branches',
               'dirty-shallow': 'four checked flushes on separate branches',
               'id-queries': '16 pairs on a separate tree',
+              'connect-subtree': '128 leaves in a separate tree, then removed',
               'sibling-order': '16 pairs on a separate tree',
               'child-counts': '16 reads in a separate fragment',
               'named-spans': '128 spans in a separate tree',
@@ -6830,7 +6860,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                 elif workload == 'slot-removal':
                     slot_removal(evaluate, warmup=True)
                 elif workload in ('slot-append', 'slot-pop', 'layout-reads', 'offset-sizes', 'inline-offsets',
-                                  'dirty-deep', 'dirty-shallow', 'id-queries', 'sibling-order',
+                                  'dirty-deep', 'dirty-shallow', 'id-queries', 'sibling-order', 'connect-subtree',
                                   'scroll-offsets', 'scroll-reads', 'scroll-writes', 'scroll-pairs',
                                   'animation-seeks', 'animation-cancels', 'animation-samples', 'animation-replacement',
                                   'animation-steps', 'animation-sparse', 'named-spans', 'child-counts'):
@@ -7354,6 +7384,8 @@ if __name__ == '__main__':
                            help='repeat the dirty branch check near the root')
     workloads.add_argument('--id-queries', dest='workload', action='store_const', const='id-queries',
                            help='check document ID hits and misses while unrelated duplicate IDs change')
+    workloads.add_argument('--connect-subtree', dest='workload', action='store_const', const='connect-subtree',
+                           help='attach a detached tree with 16,384 leaves in one operation')
     workloads.add_argument('--sibling-order', dest='workload', action='store_const', const='sibling-order',
                            help='compare siblings in a deep tree and verify order after moving one')
     workloads.add_argument('--child-counts', dest='workload', action='store_const', const='child-counts',
