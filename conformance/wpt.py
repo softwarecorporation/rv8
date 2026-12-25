@@ -1164,6 +1164,7 @@ SMOKE_MINIMUMS = {
     'shadow-dom/form-control-order.html': 1,
     'shadow-dom/HTMLSlotElement-interface.html': 18,
     'shadow-dom/MouseEvent-prototype-offsetX-offsetY.html': 3,
+    'shadow-dom/rv8-retained-slot-style.html': 2,
     'shadow-dom/imperative-slot-api.html': 16,
     'shadow-dom/imperative-slot-api-slotchange.html': 13,
     'shadow-dom/imperative-slot-fallback-clear.html': 2,
