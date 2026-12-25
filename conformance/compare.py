@@ -3434,6 +3434,33 @@ def query_appends(evaluate, count=2048):
     return page_ms, elapsed
 
 
+def scroll_reads(evaluate, warmup=False):
+    count = 64 if warmup else 8192
+    start = time.perf_counter()
+    result = evaluate('''(count => {
+        const host = document.body.appendChild(document.createElement('div'));
+        try {
+            host.innerHTML = '<div style="overflow:auto;height:10px;width:10px"><div style="height:90px"></div></div>'.repeat(2048);
+            const first = host.firstChild, last = host.lastChild;
+            first.scrollTop = 17;
+            last.scrollTop = 39;
+            if (last.scrollTop !== 39) throw Error('missing scroll node');
+            const start = performance.now();
+            for (let i = 0; i < count; i++) {
+                if (last.scrollTop !== 39) throw Error('wrong offset at ' + i);
+            }
+            const elapsed = performance.now() - start;
+            last.scrollTop = 24;
+            if (last.scrollTop !== 24 || first.scrollTop !== 17) throw Error('stale offset');
+            const extra = host.insertBefore(first.cloneNode(true), first);
+            if (extra.scrollTop !== 0 || first.scrollTop !== 17 || last.scrollTop !== 24)
+                throw Error('stale node after insertion');
+            return String(elapsed);
+        } finally { host.remove(); }
+    })(''' + str(count) + ')')
+    return float(result), (time.perf_counter() - start) * 1000
+
+
 def scroll_offsets(evaluate, warmup=False):
     count = 64 if warmup else 1024
     start = time.perf_counter()
@@ -6043,6 +6070,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'drag-files': ('256 DataTransfer.files metadata reads for a 128 KiB file', drag_files),
         'handlers': ('5,000 detached buttons with onclick attributes, 1,000 direct handler calls', handlers),
         'frames': ('50 sequential same-origin iframe loads', frames),
+        'scroll-reads': ('8,192 checked reads of the last of 2,048 scroll boxes, then verify movement and insertion', scroll_reads),
         'scroll-offsets': ('1,024 instant element scrolls checking both coordinates after each move', scroll_offsets),
         'frame-size': ('8,192 checked iframe viewport size reads with 16 alternating widths', frame_size),
         'frame-count': ('100,000 window.length reads with 16 child frames', frame_count),
@@ -6174,6 +6202,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'drag-files': '8 reads on a separate drag data store',
               'handlers': '50 detached buttons and 10 direct handler calls',
               'frames': '3 iframe loads',
+              'scroll-reads': '64 reads in a separate tree',
               'scroll-offsets': '64 checked scrolls in a separate box',
               'frame-size': '1,024 checked dimension pairs in the same iframe',
               'frame-count': '16 blank frames and 1,000 warmup reads',
@@ -6347,7 +6376,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                     manual_slots(evaluate, warmup=True)
                 elif workload == 'slot-removal':
                     slot_removal(evaluate, warmup=True)
-                elif workload in ('slot-append', 'slot-pop', 'scroll-offsets'):
+                elif workload in ('slot-append', 'slot-pop', 'scroll-offsets', 'scroll-reads'):
                     measure(evaluate, warmup=True)
                 elif workload == 'shadow-insert':
                     shadow_insert(evaluate, warmup=True)
@@ -6848,6 +6877,8 @@ if __name__ == '__main__':
                            help='measure detached buttons with identical onclick attributes and invoke every fifth handler directly')
     workloads.add_argument('--frames', dest='workload', action='store_const', const='frames',
                            help='navigate one iframe through 50 local documents, then remove it')
+    workloads.add_argument('--scroll-reads', dest='workload', action='store_const', const='scroll-reads',
+                           help='read the last scroll box repeatedly, then change its offset and insert a sibling')
     workloads.add_argument('--scroll-offsets', dest='workload', action='store_const', const='scroll-offsets',
                            help='move an element scrollport and verify both coordinates after every move')
     workloads.add_argument('--frame-size', dest='workload', action='store_const', const='frame-size',
