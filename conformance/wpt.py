@@ -1179,6 +1179,12 @@ COLLECTION_MINIMUMS = {
     'dom/collections/HTMLCollection-supported-property-names.html': 6,
     'dom/collections/domstringmap-supported-property-names.html': 5,
     'dom/collections/namednodemap-supported-property-names.html': 3,
+    'dom/lists/DOMTokenList-Iterable.html': 6,
+    'dom/lists/DOMTokenList-coverage-for-attributes.html': 175,
+    'dom/lists/DOMTokenList-iteration.html': 6,
+    'dom/lists/DOMTokenList-live-reflection.window.html': 3,
+    'dom/lists/DOMTokenList-stringifier.html': 1,
+    'dom/lists/DOMTokenList-value.html': 1,
     'dom/nodes/NodeList-Iterable.html': 8,
     'dom/nodes/NodeList-live-mutations.window.html': 4,
     'html/dom/elements/global-attributes/dataset.html': 8,
@@ -2030,8 +2036,8 @@ done();'''.encode()
                     parser.error(str(error))
                 continue
         path = page.partition('?')[0]
-        if Path(path).is_absolute() or not path.endswith(('.html', '.htm', '.xhtml')) or not local_file(path):
-            parser.error(f'expected a local WPT HTML or XHTML file or .any.html/.window.html URL: {page}')
+        if Path(path).is_absolute() or not path.endswith(('.html', '.htm', '.xhtml', '.svg')) or not local_file(path):
+            parser.error(f'expected a local WPT HTML, XHTML or SVG file or .any.html/.window.html URL: {page}')
         pages.append(page)
     if (args.selection is URL_MINIMUMS or args.selection is INDEXEDDB_MINIMUMS) and sorted(pages) != sorted(args.selection):
         parser.error('URL variants differ from the pinned WPT suite')
