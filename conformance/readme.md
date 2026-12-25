@@ -80,6 +80,7 @@ python3 conformance/wpt.py --worker-microtasks
 python3 conformance/wpt.py --offscreen --timeout 30
 python3 conformance/wpt.py --messaging
 python3 conformance/wpt.py --urls
+python3 conformance/wpt.py --reflection --timeout 120
 python3 conformance/wpt.py --search-params
 python3 conformance/wpt.py --image-decode --timeout 60
 python3 conformance/wpt.py --lazy-images --timeout 60
@@ -248,6 +249,10 @@ Smoke also checks live base URL changes using `www.localhost` as the distinct
 loopback host for `{{domains[www]}}`.
 The runner checks the variant list and each subset's minimum count so loading
 a fixture alone cannot pass a page.
+`--reflection` runs the ten HTML attribute reflection pages with a minimum
+of 56,660 assertions in total. It excludes `reflection-original.html`, which
+identifies the split pages as authoritative. Failures count even when the
+test harness itself finishes successfully.
 `--search-params` runs 94 checks on 12 URLSearchParams pages, including the
 constructor page shared with smoke, parameter mutation and URL serialization.
 `--messaging` runs HTTP window `.any.js` pages in `webmessaging` and its
@@ -392,6 +397,10 @@ Use `--hyperlinks` for 512 warmup and 8,192 timed reads alternating between
 an anchor and an area. Every 256 iterations the page changes the document
 base and both relative links. Each iteration checks `href`, `pathname`,
 `search` and `hash`. Host timing includes fixture creation and cleanup.
+Use `--reflected-urls` for 512 warmup and 8,192 timed reads per property:
+`q.cite`, `blockquote.cite`, `link.href` and `input.src`. Each uses a fresh
+inert document. The base changes every 256 reads and the relative attribute
+every 512. Every read must match the expected absolute URL.
 Use `--query-appends` for 128 warmup and 2,048 timed `searchParams.append()`
 calls on a URL with an existing query and fragment. Page timing includes the
 final `href` read. Host timing also includes checking every encoded pair.

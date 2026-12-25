@@ -3019,6 +3019,34 @@ def hyperlinks(evaluate, iterations=8192):
     return page, elapsed
 
 
+def reflected_urls(evaluate, iterations=8192):
+    script = '''(count => {
+        const expected = ['https://one.test/a/item?q=1#old', 'https://two.test/b/item?q=1#old',
+                          'https://one.test/a/next?x=2#new', 'https://two.test/b/next?x=2#new'];
+        let elapsed = 0;
+        for (const [tag, key] of [['q', 'cite'], ['blockquote', 'cite'], ['link', 'href'], ['input', 'src']]) {
+            const doc = document.implementation.createHTMLDocument('');
+            const base = doc.head.appendChild(doc.createElement('base'));
+            const el = doc.body.appendChild(doc.createElement(tag));
+            const start = performance.now();
+            for (let i = 0; i < count; ++i) {
+                const state = Math.floor(i / 256) % 4;
+                if (i % 256 === 0) base.href = state % 2 ? 'https://two.test/b/' : 'https://one.test/a/';
+                if (i % 512 === 0) el.setAttribute(key, state < 2 ? 'item?q=1#old' : 'next?x=2#new');
+                if (el[key] !== expected[state]) throw Error(tag + '.' + key + ' at ' + i + ': ' + el[key]);
+            }
+            elapsed += performance.now() - start;
+        }
+        return elapsed;
+    })'''
+    start = time.perf_counter()
+    page = float(evaluate(f'{script}({iterations})'))
+    elapsed = (time.perf_counter() - start) * 1000
+    if not page >= 0:
+        raise RuntimeError('invalid reflected URL duration')
+    return page, elapsed
+
+
 def urls(evaluate, iterations=2000):
     script = '''(n => {
         let calls = 0, checksum = 0;
@@ -5213,6 +5241,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'response-read': ('Response.arrayBuffer() consumes 1,024 offset Uint8Array chunks of 8 KiB (8 MiB), every byte checked after page timing', response_read),
         'urls': ('2,000 URL constructions and href/pathname/search/hash reads (no searchParams)', urls),
         'hyperlinks': ('8,192 anchor/area href, pathname, search and hash checks with 32 base writes', hyperlinks),
+        'reflected-urls': ('8,192 checked URL reads each on q, blockquote, link and input across base and attribute writes', reflected_urls),
         'query-appends': ('2,048 URL-backed searchParams appends through the final href read; full query checked outside page timing', query_appends),
         'window-names': ('10,000 live window[name] reads over 100 unique div IDs', window_names),
         'fragment-ids': ('10,000 detached DocumentFragment.getElementById reads over 1,000 unique div IDs', fragment_ids),
@@ -5316,6 +5345,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'idb-index': '32 checked calls over a separate 32-record database, then delete it',
               'response': '100 empty responses', 'urls': '100 URLs', 'images': '50 detached images',
               'hyperlinks': '512 alternating anchor and area checks with two base writes',
+              'reflected-urls': '512 checked reads per property on separate inert documents',
               'query-appends': '128 checked appends on a separate URL',
               'xml-serialization': '2 fully checked passes over a separate 128-child XML document',
               'response-read': '8 chunks on a separate stream, fully consumed and checked',
@@ -5470,6 +5500,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         page_label, host_label = 'page label checks and moves', 'host including setup, removal and cleanup'
     elif workload == 'hyperlinks':
         page_label, host_label = 'page hyperlink checks and base writes', 'host including setup and cleanup'
+    elif workload == 'reflected-urls':
+        page_label, host_label = 'page URL reads and mutations', 'host including inert document creation'
     elif workload == 'explicit-labels':
         page_label, host_label = 'page label checks and ID changes', 'host including setup, reorder and cleanup'
     elif workload == 'label-control':
@@ -5569,6 +5601,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                     urls(evaluate, 100)
                 elif workload == 'hyperlinks':
                     hyperlinks(evaluate, 512)
+                elif workload == 'reflected-urls':
+                    reflected_urls(evaluate, 512)
                 elif workload == 'query-appends':
                     query_appends(evaluate, 128)
                 elif workload == 'xml-serialization':
@@ -5841,6 +5875,8 @@ if __name__ == '__main__':
                            help='measure URL construction and validate string fields without reading searchParams')
     workloads.add_argument('--hyperlinks', dest='workload', action='store_const', const='hyperlinks',
                            help='read live anchor and area URL fields across document base changes')
+    workloads.add_argument('--reflected-urls', dest='workload', action='store_const', const='reflected-urls',
+                           help='check reflected URL attributes across independent base and attribute changes')
     workloads.add_argument('--query-appends', dest='workload', action='store_const', const='query-appends',
                            help='append 2,048 URL-backed query pairs and verify the complete serialized URL')
     workloads.add_argument('--window-names', dest='workload', action='store_const', const='window-names',
