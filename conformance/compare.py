@@ -3503,6 +3503,40 @@ def rect_lists(evaluate, warmup=False):
     return float(result), (time.perf_counter() - start) * 1000
 
 
+def inline_wrap(evaluate, warmup=False):
+    count = 64 if warmup else 4096
+    start = time.perf_counter()
+    result = evaluate('''(count => {
+        const host = document.body.appendChild(document.createElement('div'));
+        try {
+            host.style.cssText = 'font:16px/20px monospace;width:500px';
+            host.innerHTML = '<em>' + '<span>xxxx</span> '.repeat(count) + '</em>';
+            const words = host.firstChild.children;
+            const first = words[0], middle = words[count / 2], last = words[count - 1];
+            const box = first.getBoundingClientRect();
+            const step = words[1].getBoundingClientRect().left - box.left;
+            if (!(step > box.width && box.width > 0 && words.length === count)) throw Error('word spacing');
+            let elapsed = 0;
+            for (const columns of [1, 8, 1, 8]) {
+                const width = step * columns - (step - box.width) / 2;
+                const start = performance.now();
+                host.style.width = width + 'px';
+                const height = host.offsetHeight;
+                elapsed += performance.now() - start;
+                if (height !== count / columns * 20) throw Error('wrong line count: ' + height);
+                for (const [word, index] of [[first, 0], [middle, count / 2], [last, count - 1]]) {
+                    const rects = Array.from(word.getClientRects()).filter(r => r.width > 0);
+                    if (rects.length !== 1 || Math.abs(rects[0].width - box.width) > 0.1 ||
+                        Math.abs(rects[0].top - box.top - Math.floor(index / columns) * 20) > 0.1)
+                        throw Error('wrong word position at ' + index);
+                }
+            }
+            return String(elapsed);
+        } finally { host.remove(); }
+    })(''' + str(count) + ')')
+    return float(result), (time.perf_counter() - start) * 1000
+
+
 def offset_sizes(evaluate, warmup=False):
     count = 64 if warmup else 4096
     start = time.perf_counter()
@@ -6684,6 +6718,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'offset-sizes': ('4,096 checked offset size pairs under 96 static ancestors and 32 resizes', offset_sizes),
         'inline-offsets': ('1,024 checked position triples inside a 256-line inline', inline_offsets),
         'rect-lists': ('four alternating Element and Range geometry lists of 4,096 lines, verifying snapshot and hidden states outside timing', rect_lists),
+        'inline-wrap': ('four forced layouts of 4,096 sibling spans inside one inline, alternating one and eight words per line', inline_wrap),
         'scroll-reads': ('8,192 checked reads of the last of 2,048 scroll boxes, then verify movement and insertion', scroll_reads),
         'scroll-writes': ('1,024 checked moves of the last of 2,048 scroll boxes', lambda evaluate, warmup=False: scroll_reads(evaluate, warmup, move=True)),
         'scroll-pairs': ('1,024 checked pairs of alternating scroll writes', scroll_pairs),
@@ -6844,6 +6879,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'offset-sizes': '64 size pairs in a separate subtree',
               'inline-offsets': '32 position triples in a separate subtree',
               'rect-lists': 'four lists of 64 lines in a separate subtree',
+              'inline-wrap': 'four layouts of 64 words in a separate subtree',
               'scroll-reads': '64 reads in a separate tree',
               'scroll-writes': '64 moves in a separate tree',
               'scroll-pairs': '64 pairs in a separate tree',
@@ -7037,7 +7073,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                     manual_slots(evaluate, warmup=True)
                 elif workload == 'slot-removal':
                     slot_removal(evaluate, warmup=True)
-                elif workload in ('slot-append', 'slot-late', 'slot-pop', 'layout-reads', 'offset-sizes', 'inline-offsets', 'rect-lists',
+                elif workload in ('slot-append', 'slot-late', 'slot-pop', 'layout-reads', 'offset-sizes', 'inline-offsets', 'rect-lists', 'inline-wrap',
                                   'dirty-deep', 'dirty-shallow', 'id-queries', 'scoped-ids', 'duplicate-ids', 'sibling-order', 'connect-subtree', 'connect-policy',
                                   'scroll-offsets', 'scroll-reads', 'scroll-writes', 'scroll-pairs',
                                   'animation-seeks', 'animation-cancels', 'animation-samples', 'animation-replacement',
@@ -7556,6 +7592,8 @@ if __name__ == '__main__':
                            help='read offsets inside a multiline inline across padding changes')
     workloads.add_argument('--rect-lists', dest='workload', action='store_const', const='rect-lists',
                            help='read Element and Range client rectangles on 4,096 lines')
+    workloads.add_argument('--inline-wrap', dest='workload', action='store_const', const='inline-wrap',
+                           help='wrap 4,096 inline siblings at two widths and verify word positions')
     workloads.add_argument('--offset-sizes', dest='workload', action='store_const', const='offset-sizes',
                            help='read a nested border box size across ancestor width changes')
     workloads.add_argument('--layout-reads', dest='workload', action='store_const', const='layout-reads',
