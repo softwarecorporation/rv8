@@ -1733,6 +1733,19 @@ mod tests {
                 }
             }
         }
+
+        renderer.navigate("data:text/html,<!doctype html><style>body{margin:0}meter,progress{display:block;width:200px;height:20px;border:0}</style><meter min='1' max='3' value='2'></meter><progress max='4' value='3'></progress>")?;
+        let frame = renderer.capture_frame(2).ok_or("no gauge frame")?;
+        for (y, boundary) in [(10, 100), (30, 150)] {
+            let green = |x: usize| {
+                let at = (y * frame.width as usize + x) * 4;
+                let px = &frame.pixels[at..at + 3];
+                px[1] > px[0] && px[1] > px[2]
+            };
+            if !green(boundary - 2) || green(boundary + 2) {
+                return Err(format!("expected the fill at y={y} to end at x={boundary}"));
+            }
+        }
         Ok(())
     }
 
