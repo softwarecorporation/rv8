@@ -3573,6 +3573,38 @@ def css_rule_scan(evaluate, warmup=False):
     return page_ms, elapsed
 
 
+def font_rules(evaluate, warmup=False):
+    script = '''(n => {
+        if (n === 8) {
+            const bulk = document.createElement('style');
+            bulk.textContent = Array.from({length:8192}, (_, i) => `.r${i}{color:red}`).join('');
+            const edits = document.createElement('style');
+            document.head.append(bulk, edits);
+            if (bulk.sheet.cssRules.length !== 8192) throw Error('missing background rules');
+            window.fontEditSheet = edits.sheet;
+        }
+        const fonts = document.fonts, sheet = window.fontEditSheet;
+        if (fonts.size || sheet.cssRules.length) throw Error('unexpected initial state');
+        const rule = '@font-face{font-family:Probe;src:local("ProbeMissing")}';
+        const start = performance.now();
+        for (let i = 0; i < n; ++i) {
+            sheet.insertRule(rule, 0);
+            if (fonts.size !== 1) throw Error('missing font after insertion');
+            sheet.deleteRule(0);
+            if (fonts.size !== 0) throw Error('stale font after deletion');
+        }
+        return JSON.stringify([performance.now() - start, n]);
+    })'''
+    cycles = 8 if warmup else 256
+    start = time.perf_counter()
+    result = evaluate(f'{script}({cycles})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page, count = json.loads(result)
+    if count != cycles or not page >= 0:
+        raise RuntimeError(f'invalid font rule edits: {result}')
+    return page, elapsed
+
+
 def font_demand(evaluate, warmup=False):
     count = 2 if warmup else 64
     script = '''(n => {
@@ -4537,6 +4569,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'rule-presence': ('32,768 in-operator checks on a retained CSSRuleList', rule_presence),
         'css-rule-scan': ('50 passes over 256 retained CSS rules, checking each selector and color', css_rule_scan),
         'font-check': ('8,192 FontFaceSet.check hit/miss pairs across 512 unloaded families', font_check),
+        'font-rules': ('256 font rule insert/delete pairs with synchronous size checks beside 8,192 unchanged rules', font_rules),
         'font-demand': ('64 CSS font URLs, only the last family used for four glyphs', font_demand),
         'font-repeat': ('8,192 Unicode hit/miss pairs on one shorthand among 512 families', partial(font_check, repeated=True)),
         'computed-names': ('50 computed style enumerations with 512 custom properties, all names checked after timing', computed_names),
@@ -4620,6 +4653,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'rule-presence': '64 checks after parsing, plus one rule read',
               'css-rule-scan': '2 passes over the same rules',
               'font-check': '512 hit/miss pairs on a separate set of faces, then clear',
+              'font-rules': 'parse the background stylesheet and check eight edit pairs',
               'font-demand': 'two distinct warmup URLs with one family used',
               'font-repeat': '512 Unicode hit/miss pairs on a separate set of faces, then clear',
               'computed-names': '2 enumerations on the same element',
@@ -4723,6 +4757,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         page_label, host_label = 'page font checks', 'host including setup and mutation checks'
     elif workload == 'font-demand':
         page_label, host_label = 'page insertion through ready and layout', 'host including polls and setup'
+    elif workload == 'font-rules':
+        page_label, host_label = 'page edits and size checks', 'host including evaluation'
     elif workload == 'css-style-churn':
         page_label, host_label = 'page edits and cascade checks', 'host including evaluation'
     elif workload in ('srcset', 'srcset-short'):
@@ -4826,7 +4862,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                     text_writes(evaluate, 100)
                     evaluate('delete window.compareTextWrites')
                 elif workload in ('css-adoption', 'empty-style', 'rule-presence', 'css-rule-scan', 'css-style-churn', 'computed-names',
-                                  'font-check', 'font-repeat', 'font-demand', 'string-churn', 'parsed-attributes', 'attribute-names', 'text-lengths',
+                                  'font-check', 'font-repeat', 'font-demand', 'font-rules', 'string-churn', 'parsed-attributes', 'attribute-names', 'text-lengths',
                                   'text-siblings', 'text-arguments'):
                     measure(evaluate, warmup=True)
                 elif workload == 'listeners':
@@ -5073,6 +5109,8 @@ if __name__ == '__main__':
                            help='alternate 8,192 unloaded font family hits with 8,192 misses, then verify mutations')
     workloads.add_argument('--font-demand', dest='workload', action='store_const', const='font-demand',
                            help='measure font requests and layout readiness with one of 64 families in use')
+    workloads.add_argument('--font-rules', dest='workload', action='store_const', const='font-rules',
+                           help='insert and delete font rules beside a large unchanged stylesheet')
     workloads.add_argument('--font-repeat', dest='workload', action='store_const', const='font-repeat',
                            help='check one shorthand repeatedly with alternating Unicode coverage, then verify mutations')
     workloads.add_argument('--computed-names', dest='workload', action='store_const', const='computed-names',
