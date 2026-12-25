@@ -3582,6 +3582,42 @@ def named_spans(evaluate, warmup=False):
     return float(result), (time.perf_counter() - start) * 1000
 
 
+def animation_replacement(evaluate, warmup=False):
+    count = 64 if warmup else 4096
+    start = time.perf_counter()
+    evaluate('''(count => {
+        window.replacementResult = 'pending';
+        const target = document.body.appendChild(document.createElement('div'));
+        const items = Array.from({length: count}, (_, i) => {
+            const a = target.animate({opacity: [0, 1]}, {duration: 1000, fill: 'both'});
+            a.finish();
+            if (i % 16 === 0) a.persist();
+            return a;
+        });
+        const start = performance.now();
+        requestAnimationFrame(() => {
+            const elapsed = performance.now() - start;
+            const live = target.getAnimations();
+            const expected = items.filter((_, i) => i % 16 === 0 || i === count - 1);
+            const valid = live.length === expected.length && live.every((a, i) => a === expected[i]) &&
+                items.every((a, i) => a.replaceState ===
+                    (i % 16 === 0 ? 'persisted' : i === count - 1 ? 'active' : 'removed'));
+            target.remove();
+            window.replacementResult = JSON.stringify([elapsed, valid]);
+        });
+        return 'started';
+    })(''' + str(count) + ')')
+    while time.perf_counter() - start < 30:
+        result = evaluate('window.replacementResult')
+        if result != 'pending':
+            elapsed, valid = json.loads(result)
+            if not valid or not elapsed >= 0:
+                raise RuntimeError(f'invalid animation replacement: {result}')
+            return elapsed, (time.perf_counter() - start) * 1000
+        time.sleep(0.005)
+    raise TimeoutError('animation replacement did not reach the next frame')
+
+
 def animation_samples(evaluate, warmup=False):
     count = 16 if warmup else 512
     start = time.perf_counter()
@@ -6291,6 +6327,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'scroll-pairs': ('1,024 checked pairs of alternating scroll writes', scroll_pairs),
         'child-counts': ('1,024 checked element counts across alternating element and comment mutations on 4,096 children', child_counts),
         'named-spans': ('32,768 retained named spans without animations in a detached tree', named_spans),
+        'animation-replacement': ('time to next frame after finishing 4,096 effects, every 16th persisted', animation_replacement),
         'animation-samples': ('512 checked opacity samples across 513 keyframes in shuffled order', animation_samples),
         'animation-seeks': ('4 seeks each on 2,048 targetless animations with time and state checks', animation_seeks),
         'animation-cancels': ('2,048 listener-free animation cancellations with idle state checks', animation_cancels),
@@ -6433,6 +6470,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'scroll-pairs': '64 pairs in a separate tree',
               'child-counts': '16 reads in a separate fragment',
               'named-spans': '128 spans in a separate tree',
+              'animation-replacement': '64 effects on another target',
               'animation-samples': '16 samples on another target',
               'animation-seeks': '32 separate animations',
               'animation-cancels': '32 separate cancellations',
@@ -6611,7 +6649,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                     slot_removal(evaluate, warmup=True)
                 elif workload in ('slot-append', 'slot-pop', 'layout-reads', 'offset-sizes', 'inline-offsets',
                                   'scroll-offsets', 'scroll-reads', 'scroll-writes', 'scroll-pairs',
-                                  'animation-seeks', 'animation-cancels', 'animation-samples', 'named-spans', 'child-counts'):
+                                  'animation-seeks', 'animation-cancels', 'animation-samples', 'animation-replacement',
+                                  'named-spans', 'child-counts'):
                     measure(evaluate, warmup=True)
                 elif workload == 'shadow-insert':
                     shadow_insert(evaluate, warmup=True)
@@ -7128,6 +7167,8 @@ if __name__ == '__main__':
                            help='check childElementCount across alternating element and comment edits')
     workloads.add_argument('--named-spans', dest='workload', action='store_const', const='named-spans',
                            help='retain a detached tree of named spans through the memory sample')
+    workloads.add_argument('--animation-replacement', dest='workload', action='store_const', const='animation-replacement',
+                           help='time replacement through the next frame and check persisted and surviving effects')
     workloads.add_argument('--animation-samples', dest='workload', action='store_const', const='animation-samples',
                            help='seek a paused effect and read interpolated opacity at every midpoint')
     workloads.add_argument('--animation-cancels', dest='workload', action='store_const', const='animation-cancels',

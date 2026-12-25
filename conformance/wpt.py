@@ -1305,6 +1305,7 @@ SMOKE_MINIMUMS = {
     'web-animations/animation-model/rv8/direction.html': 1,
     'web-animations/animation-model/rv8/geometry.html': 1,
     'web-animations/animation-model/rv8/opacity.html': 2,
+    'web-animations/animation-model/rv8/replacement.html': 1,
     'web-animations/animation-model/rv8/render.html': 4,
     'web-animations/animation-model/rv8/late-events.html': 2,
     'web-animations/animation-model/rv8/pseudo-cascade.html': 7,
