@@ -1308,6 +1308,7 @@ SMOKE_MINIMUMS = {
     'web-animations/timing-model/animations/setting-the-playback-rate-of-an-animation.html': 8,
     'web-animations/timing-model/animations/setting-the-target-effect-of-an-animation.html': 7,
     'web-animations/timing-model/animations/setting-the-timeline-of-an-animation.html': 16,
+    'web-animations/timing-model/animations/start-time-compat.html': 1,
     'web-animations/timing-model/animations/the-current-time-of-an-animation.html': 5,
     'web-animations/timing-model/animations/updating-the-finished-state.html': 27,
     'web-animations/timing-model/time-transformations/transformed-progress.html': 33,
