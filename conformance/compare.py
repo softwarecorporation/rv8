@@ -3475,6 +3475,36 @@ def css_style_churn(evaluate, warmup=False):
     return page_ms, elapsed
 
 
+def keyframe_writes(evaluate, warmup=False):
+    script = '''(count => {
+        const sheet = document.createElement('style'), box = document.createElement('div');
+        sheet.textContent = '@keyframes fade { from { opacity: 0 } to { opacity: 1 } }';
+        document.head.append(sheet);
+        box.style.animation = 'fade 2s linear -1s paused';
+        document.body.append(box);
+        const rule = sheet.sheet.cssRules[0].cssRules[1], live = getComputedStyle(box);
+        if (live.opacity !== '0.5') throw Error('initial animation');
+        const start = performance.now();
+        for (let i = 0; i < count; ++i) {
+            rule.keyText = i % 2 ? '100%' : 'to';
+            if (live.opacity !== '0.5') throw Error('changed animation');
+        }
+        const elapsed = performance.now() - start;
+        rule.keyText = '50%';
+        if (live.opacity !== '1') throw Error('missed keyframe edit');
+        rule.keyText = 'to';
+        if (live.opacity !== '0.5') throw Error('missed keyframe restoration');
+        box.remove(); sheet.remove();
+        return String(elapsed);
+    })'''
+    start = time.perf_counter()
+    page_ms = float(evaluate(f'{script}({16 if warmup else 256})'))
+    elapsed = (time.perf_counter() - start) * 1000
+    if not page_ms >= 0:
+        raise RuntimeError('invalid keyframe timing')
+    return page_ms, elapsed
+
+
 def inline_css_text(evaluate, warmup=False):
     if warmup:
         evaluate('''(() => {
@@ -4628,6 +4658,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'font-subsets': ('4,096 Unicode hit/miss pairs on one family with 512 subsets', partial(font_check, subsets='sparse')),
         'font-overlap': ('4,096 hit/miss pairs with 512 faces covering the same character', partial(font_check, subsets='overlap')),
         'inline-css-text': ('4,096 checked inline cssText reads with 128 declarations and 64 mutations', inline_css_text),
+        'keyframe-writes': ('256 equivalent keyframe edits with live animation reads, then change and restore', keyframe_writes),
         'computed-names': ('50 computed style enumerations with 512 custom properties, all names checked after timing', computed_names),
         'css-style-churn': ('1,600 unique 65-rule style blocks, checking computed margins after each insertion and removal', css_style_churn),
         'collections': ('20,000 distinct NodeLists with alternating selectors and indexed reads', collections),
@@ -4715,6 +4746,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'font-subsets': '512 Unicode hit/miss pairs on a separate set of faces, then clear',
               'font-overlap': '512 overlapping hit/miss pairs on a separate set of faces, then clear',
               'inline-css-text': '128 checked reads on a separate detached element',
+              'keyframe-writes': '16 equivalent writes on a separate paused animation',
               'computed-names': '2 enumerations on the same element',
               'css-style-churn': '20 distinct warmup blocks',
               'string-churn': '128 disjoint attribute values',
@@ -4921,7 +4953,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                     text_writes(evaluate, 100)
                     evaluate('delete window.compareTextWrites')
                 elif workload in ('css-adoption', 'empty-style', 'rule-presence', 'css-rule-scan', 'css-style-churn', 'computed-names',
-                                  'inline-css-text',
+                                  'inline-css-text', 'keyframe-writes',
                                   'font-check', 'font-repeat', 'font-subsets', 'font-overlap', 'font-demand', 'font-rules', 'string-churn', 'parsed-attributes', 'attribute-names', 'text-lengths',
                                   'text-siblings', 'text-arguments'):
                     measure(evaluate, warmup=True)
@@ -5179,6 +5211,8 @@ if __name__ == '__main__':
                            help='check overlapping ranges on 512 faces, then verify single-face mutations')
     workloads.add_argument('--inline-css-text', dest='workload', action='store_const', const='inline-css-text',
                            help='check inline cssText across 64 mutations, raw style cloning and removal')
+    workloads.add_argument('--keyframe-writes', dest='workload', action='store_const', const='keyframe-writes',
+                           help='alternate equivalent keyframe selectors and check a live paused animation')
     workloads.add_argument('--computed-names', dest='workload', action='store_const', const='computed-names',
                            help='enumerate computed style 50 times with 512 custom properties and verify every name')
     workloads.add_argument('--css-style-churn', dest='workload', action='store_const', const='css-style-churn',
