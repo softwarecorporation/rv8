@@ -334,6 +334,8 @@ time in the main document. It does not implement the full WebDriver protocol.
 
 ## Compare synchronous page work
 
+The [release measurements](../docs/benchmarks.md) cover row creation, flattened slot reads (`--slot-bulk`) and geometry lists (`--rect-lists`). Use the same workload and build flags on both sides of a comparison.
+
 On macOS with Python Playwright and its Chromium headless shell installed, run
 `python3 conformance/compare.py target/release/rv8-conformance-renderer`.
 Add `--engines chromium webkit firefox` to time all three Playwright browsers

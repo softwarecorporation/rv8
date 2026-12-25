@@ -44,6 +44,8 @@ What works today, checked on macOS:
 
 The eight completion gates for Rover's use of RV8, with which ones pass and what each still needs, are in [docs/rover-gates.md](docs/rover-gates.md).
 
+See [renderer benchmarks](docs/benchmarks.md) for measurements against Chromium, WebKit and Firefox, including page time, memory growth and the cost of running the whole fixture.
+
 - Servo parses, lays out and paints static pages through the `servo-render` feature. `viewportd` returns frames and page metadata for local and remote pages.
 - V8 compiles classic scripts and links static JavaScript modules in the page realm. Servo fetches dependencies. Dynamic imports, import attributes and `import.meta` remain incomplete. Generated DOM bindings still use the fork's JSAPI calling convention. Run `cargo test --features servo-render servo_v8_linking_smoke` to check page execution, an inline module and native event dispatch. See [conformance](conformance/readme.md) for Web Platform Tests and DOM benchmarks.
 - A page script can create an element and attach it to the document, and the element appears in the rendered frame. `page_script_created_element_renders` checks it.
