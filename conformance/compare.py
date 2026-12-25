@@ -602,8 +602,9 @@ def matrix_dictionary(evaluate, warmup=False):
     return page_ms, elapsed
 
 
-def slot_flatten(evaluate, warmup=False, *, width=4):
-    reads = 64 if warmup else (8192 if width == 4 else 4096)
+def slot_flatten(evaluate, warmup=False, *, width=4, reads=8192):
+    if warmup:
+        reads = min(64, reads // 8)
     start = time.perf_counter()
     result = evaluate('''((reads, width) => {
         let controls = 0;
@@ -612,6 +613,10 @@ def slot_flatten(evaluate, warmup=False, *, width=4):
             if (actual.length !== expected.length) throw Error('wrong flatten length');
             for (let i = 0; i < expected.length; ++i)
                 if (actual[i] !== expected[i]) throw Error('wrong flatten identity/order at ' + i);
+            const elements = slot.assignedElements({flatten});
+            const filtered = expected.filter(node => node.nodeType === 1);
+            if (elements.length !== filtered.length || elements.some((node, i) => node !== filtered[i]))
+                throw Error('wrong assigned element identity/order');
             ++controls;
         }
         for (const mode of ['named', 'manual']) {
@@ -6499,7 +6504,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'registry-upgrades': ('register 1,024 definitions with one pending upgrade after 8,192 ordinary elements', registry_upgrades),
         'matrix-dictionary': ('16,384 DOMMatrix.multiplySelf calls with an inherited getter and an own translation', matrix_dictionary),
         'slot-flatten': ('8,192 assignedNodes({flatten:true}) reads of four selected nodes among 512 unrelated host children; every result identity/order checked, nested named/manual fallback and assignment mutations checked outside page timing', slot_flatten),
-        'slot-wide': ('4,096 flattened reads of 128 assigned nodes among 512 unrelated children, checking every identity and position', partial(slot_flatten, width=128)),
+        'slot-wide': ('4,096 flattened reads of 128 assigned nodes among 512 unrelated children, checking every identity and position', partial(slot_flatten, width=128, reads=4096)),
+        'slot-bulk': ('128 flattened reads of 2,048 assigned nodes, checking every identity and position', partial(slot_flatten, width=2048, reads=128)),
         'manual-slots': ('4,096 manual assign calls alternating four Element/Text nodes between two slots among 512 populated unrelated slots; counts, identities and final order checked after page timing', manual_slots),
         'slot-renames': ('8,192 slot name changes with immediate assignedSlot reads across four groups of 16 children', slot_renames),
         'slot-removal': ('128 leaf slot removals with immediate assignedSlot reads among 128 populated unrelated slots; 512 assignments checked before and after timing', slot_removal),
@@ -6666,6 +6672,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'matrix-dictionary': '128 checked translations on a separate matrix',
               'slot-flatten': '64 checked reads plus full mutation controls on separate fixtures, removed',
               'slot-wide': '64 checked reads plus full mutation controls on separate fixtures, removed',
+              'slot-bulk': '16 checked reads plus full mutation controls on separate fixtures, removed',
               'manual-slots': '32 assign calls on a separate fixture with 512 unrelated slots, fully checked and removed',
               'slot-removal': '8 removals on a separate fixture with 128 unrelated slots, fully checked and removed',
               'slot-append': '32 appends on a separate fixture, fully checked and removed',
@@ -6825,7 +6832,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         page_label, host_label = 'page writes and checks', 'host including setup, max expansion and removal'
     elif workload in ('table-section-rows', 'table-section-rows-retained'):
         page_label, host_label = 'page rows reads and checks (zero = below clock resolution)', 'host including setup and mutation controls'
-    elif workload in ('slot-flatten', 'slot-wide'):
+    elif workload in ('slot-flatten', 'slot-wide', 'slot-bulk'):
         page_label, host_label = 'page flattened reads and checks', 'host including setup, mutation controls and cleanup'
     elif workload == 'manual-slots':
         page_label, host_label = 'page synchronous assign calls', 'host including setup, checks and removal'
@@ -6964,7 +6971,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
             with runners[name]() as (pid, evaluate):
                 if workload == 'evaluations':
                     evaluations(evaluate, 20)
-                elif workload in ('token-noops', 'token-reads', 'sparse-iterator', 'collection-ends', 'collection-attributes', 'radio-selection', 'meter-updates', 'meter-clamped', 'table-section-rows', 'table-section-rows-retained', 'matrix-dictionary', 'slot-flatten', 'slot-wide', 'caret-rects'):
+                elif workload in ('token-noops', 'token-reads', 'sparse-iterator', 'collection-ends', 'collection-attributes', 'radio-selection', 'meter-updates', 'meter-clamped', 'table-section-rows', 'table-section-rows-retained', 'matrix-dictionary', 'slot-flatten', 'slot-wide', 'slot-bulk', 'caret-rects'):
                     measure(evaluate, warmup=True)
                 elif workload == 'manual-slots':
                     manual_slots(evaluate, warmup=True)
@@ -7243,6 +7250,8 @@ if __name__ == '__main__':
                            help='time 8,192 flattened reads of four selected nodes among 512 unrelated host children; verify nested fallback and named/manual assignment mutations')
     workloads.add_argument('--slot-wide', dest='workload', action='store_const', const='slot-wide',
                            help='time 4,096 flattened reads of 128 selected nodes with the same mutation controls')
+    workloads.add_argument('--slot-bulk', dest='workload', action='store_const', const='slot-bulk',
+                           help='time 128 flattened reads of 2,048 selected nodes with the same mutation controls')
     workloads.add_argument('--manual-slots', dest='workload', action='store_const', const='manual-slots',
                            help='reassign four nodes between two manual slots among 512 unrelated slots')
     workloads.add_argument('--slot-renames', dest='workload', action='store_const', const='slot-renames',
