@@ -285,6 +285,40 @@ def token_reads(evaluate, warmup=False):
     return page_ms, elapsed
 
 
+def token_noops(evaluate, warmup=False):
+    count = 256 if warmup else 8192
+    start = time.perf_counter()
+    result = evaluate('''(count => {
+        const node = document.createElement('div');
+        const names = Array.from({length: 256}, (_, i) => 'token' + i);
+        const raw = '  ' + names.join('  ') + ' token1 ';
+        node.className = raw;
+        const list = node.classList;
+        const observer = new MutationObserver(() => {});
+        observer.observe(node, {attributes: true});
+        let matches = 0;
+        const start = performance.now();
+        for (let i = 0; i < count; ++i) {
+            matches += list.toggle(names[i % names.length], true) === true;
+            matches += list.toggle('missing', false) === false;
+            matches += list.replace('missing', 'other') === false;
+        }
+        const ms = performance.now() - start;
+        if (observer.takeRecords().length || list.value !== raw)
+            throw Error('unexpected write or normalization');
+        if (!list.toggle('missing', true) || !list.replace('missing', 'other') ||
+            list.toggle('other', false) || observer.takeRecords().length !== 3 ||
+            list.value !== names.join(' ')) throw Error('missing update');
+        observer.disconnect();
+        return JSON.stringify([ms, matches]);
+    })(''' + str(count) + ')')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, matches = json.loads(result)
+    if matches != count * 3 or not page_ms >= 0:
+        raise RuntimeError(f'invalid token mutations: {result}')
+    return page_ms, elapsed
+
+
 def sparse_iterator(evaluate, warmup=False):
     cycles = 4 if warmup else 128
     start = time.perf_counter()
@@ -5004,6 +5038,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'list-properties': ('50,000 distinct missing NodeList names and 50,000 length reads', list_properties),
         'child-growth': ('4,096 appends with live childNodes tail, midpoint, bounds and length checks', child_growth),
         'token-reads': ('16,384 checked length, item and alternating hit/miss contains calls on a live 256-token class list', token_reads),
+        'token-noops': ('8,192 checked forced-toggle pairs and absent replacements on 256 tokens, with mutation record controls', token_noops),
         'sparse-iterator': ('128 bidirectional SHOW_TEXT scans across 8,192 elements with 32 text nodes, checking 8,192 identities and 256 ends', sparse_iterator),
         'collection-names': ('32,768 namedItem hits and misses on 1,024 live children with 32 ID changes', collection_names),
         'collection-ends': ('4,096 indexed identity and length reads on a retained detached class collection, alternating inward: 0, 4095, 1, 4094, ...; bounds, reorder, removal, class and ID mutations checked outside page timing', collection_ends),
@@ -5125,6 +5160,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'evaluations': '20 sequential calls',
               'sparse-iterator': 'four checked cycles on a separate tree',
               'token-reads': '256 checked iterations on a separate element',
+              'token-noops': '256 checked iterations on a separate element',
               'collection-ends': '32 checked inward reads and length checks on a separate detached fixture, with full bounds and mutation controls',
               'collection-attributes': '32 warmup writes with tail and length checks on a separate detached fixture, with full bounds and mutation controls',
               'caret-rects': '64 warmup reads on a separate fixture',
@@ -5225,6 +5261,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
     page_label, host_label = 'page', 'round trip'
     if workload == 'evaluations':
         page_label, host_label = 'page clock including automation', 'host round trips'
+    elif workload == 'token-noops':
+        page_label, host_label = 'page token no-ops and checks', 'host including setup and mutation controls'
     elif workload == 'token-reads':
         page_label, host_label = 'page token reads and checks', 'host including setup and mutation controls'
     elif workload == 'sparse-iterator':
@@ -5332,7 +5370,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
             with runners[name]() as (pid, evaluate):
                 if workload == 'evaluations':
                     evaluations(evaluate, 20)
-                elif workload in ('token-reads', 'sparse-iterator', 'collection-ends', 'collection-attributes', 'matrix-dictionary', 'slot-flatten', 'slot-wide', 'caret-rects'):
+                elif workload in ('token-noops', 'token-reads', 'sparse-iterator', 'collection-ends', 'collection-attributes', 'matrix-dictionary', 'slot-flatten', 'slot-wide', 'caret-rects'):
                     measure(evaluate, warmup=True)
                 elif workload == 'manual-slots':
                     manual_slots(evaluate, warmup=True)
@@ -5541,6 +5579,8 @@ if __name__ == '__main__':
                            help='read a live childNodes list after each of 4,096 mixed text and element appends')
     workloads.add_argument('--collection-names', dest='workload', action='store_const', const='collection-names',
                            help='check namedItem hits and misses on live children while changing the last ID')
+    workloads.add_argument('--token-noops', dest='workload', action='store_const', const='token-noops',
+                           help='check forced toggle and absent replace without writing a live class list')
     workloads.add_argument('--token-reads', dest='workload', action='store_const', const='token-reads',
                            help='check length, item and contains on a 256-token class list, then replace and remove the attribute')
     workloads.add_argument('--sparse-iterator', dest='workload', action='store_const', const='sparse-iterator',

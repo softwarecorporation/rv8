@@ -845,6 +845,7 @@ SMOKE_MINIMUMS = {
     'dom/nodes/Element-setAttribute.html': 2,
     'dom/nodes/Element-children.html': 2,
     'dom/nodes/Element-classlist.html': 1420,
+    'custom-elements/reactions/DOMTokenList.html': 19,
     'dom/nodes/Node-childNodes.html': 6,
     'dom/nodes/Node-cloneNode.html': 135,
     'dom/nodes/Node-lookupNamespaceURI.html': 75,
