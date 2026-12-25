@@ -835,6 +835,24 @@ SMOKE_MINIMUMS = {
     'css/cssom/computed-style-003.html': 1,
     'css/cssom/computed-style-004.html': 2,
     'css/cssom/getComputedStyle-dynamic-subdoc.html': 1,
+    'dom/events/scrolling/instant-scroll-targets.html': 1,
+    'dom/events/scrolling/scrollend-event-fired-after-instant-scroll-in-microtask.html': 1,
+    'dom/events/scrolling/scroll-event-fired-to-element.html': 4,
+    'dom/events/scrolling/scrollend-fires-to-text-input.html': 5,
+    **{
+        f'dom/events/scrolling/scrollend-event-fired-for-{page}.html?include={target}-{action}-{behavior}': 1
+        for page, actions in [('programmatic-scroll', ('scrollTo', 'scrollBy')),
+                              ('scroll-attr-change', ('scrollTop', 'scrollLeft'))]
+        for action in actions
+        for target in ('root', 'subframe')
+        for behavior in ('auto', 'smooth')
+    },
+    'dom/events/scrolling/scrollend-event-fired-for-scrollIntoView.html?include=nested-scrollIntoView': 1,
+    **{
+        f'dom/events/scrolling/scrollend-event-fired-for-scrollIntoView.html?include={target}-inline-{edge}-block-{edge}-behavior-{behavior}': 1
+        for target in ('root', 'subframe')
+        for edge, behavior in [('end', 'auto'), ('start', 'smooth')]
+    },
     'visual-viewport/cached-iframe-size.html': 1,
     'visual-viewport/viewport-no-resize-event-on-overflow-recalc.html': 1,
     'visual-viewport/viewport-read-size-causes-layout.html': 1,
