@@ -562,6 +562,11 @@ SMOKE_MINIMUMS = {
     'html/infrastructure/urls/dynamic-changes-to-base-urls/dynamic-urls.sub.html': 19,
     'custom-elements/reactions/customized-builtins/HTMLModElement.html': 8,
     'custom-elements/reactions/customized-builtins/HTMLEmbedElement.html': 8,
+    'custom-elements/reactions/customized-builtins/HTMLAreaElement.html': 16,
+    'custom-elements/reactions/customized-builtins/HTMLBaseElement.html': 4,
+    'custom-elements/reactions/customized-builtins/HTMLImageElement.html': 22,
+    'custom-elements/reactions/customized-builtins/HTMLMetaElement.html': 6,
+    'custom-elements/reactions/customized-builtins/HTMLParamElement.html': 4,
     'custom-elements/CustomElementRegistry.html': 46,
     'custom-elements/CustomElementRegistry-getName.html': 4,
     'custom-elements/Document-createElement.html': 36,
@@ -1102,6 +1107,18 @@ SEARCH_PARAMS_MINIMUMS = {
     'url/urlsearchparams-sort.any.html': 17,
     'url/urlsearchparams-stringifier.any.html': 14,
 }
+REFLECTION_MINIMUMS = {
+    'html/dom/reflection-embedded.html': 8922,
+    'html/dom/reflection-forms-weekmonth.html': 1579,
+    'html/dom/reflection-forms.html': 8271,
+    'html/dom/reflection-grouping.html': 5358,
+    'html/dom/reflection-metadata.html': 3110,
+    'html/dom/reflection-misc.html': 4877,
+    'html/dom/reflection-obsolete.html': 2621,
+    'html/dom/reflection-sections.html': 5604,
+    'html/dom/reflection-tabular.html': 6116,
+    'html/dom/reflection-text.html': 10202,
+}
 URL_MINIMUMS = {
     'url/a-element.html': 889,
     'url/a-element-origin.html': 402,
@@ -1351,6 +1368,7 @@ PAGE_MINIMUMS = {
     **ENCODING_STREAM_MINIMUMS,
     **STREAM_MINIMUMS,
     **SEARCH_PARAMS_MINIMUMS,
+    **REFLECTION_MINIMUMS,
     **URL_MINIMUMS,
     **IMAGE_DECODE_MINIMUMS,
     **LAZY_IMAGE_MINIMUMS,
@@ -2017,6 +2035,8 @@ def main():
                         help='run URLSearchParams window tests and URL integration')
     suites.add_argument('--urls', action='store_const', dest='selection', const=URL_MINIMUMS,
                         help='run URL parsing, origin, setter and serialization tests')
+    suites.add_argument('--reflection', action='store_const', dest='selection', const=REFLECTION_MINIMUMS,
+                        help='run the split HTML attribute reflection suites')
     suites.add_argument('--image-decode', action='store_const', dest='selection', const=IMAGE_DECODE_MINIMUMS,
                         help='run HTML image decode, source changes, picture and attachment tests')
     suites.add_argument('--lazy-images', action='store_const', dest='selection', const=LAZY_IMAGE_MINIMUMS,
