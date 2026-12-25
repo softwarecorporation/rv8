@@ -98,4 +98,20 @@ Host time includes automation, setup, mutation checks and cleanup. RSS growth ra
 
 The slot fixture appends each child before assigning its slot name. In a separate five-run trace on an M1 Pro, creating and assigning 512, 1,024 and 2,048 selected children took 16.13, 56.05 and 220.26 ms. At 2,048 children the checked reads took 5.42 ms, mutation checks took 2.46 ms and cleanup took 0.26 ms. Use `--slot-late` to isolate assignment after insertion. `--slot-bulk` times only the reads in its page timer.
 
-Debug experiments, including nested inline layout and scroll-driven animation scheduling, are excluded from these release results.
+## Inline layout got faster, but setup and checks still dominate
+
+Use the current harness with release binaries from the linked revisions. Each row compares ten alternating pairs on the M5 Pro with concurrent builds. Save the earlier binary as `$before` and the later one as `$after`, then run `python3 conformance/compare.py "$after" --baseline "$before" --inline-wrap` or substitute `--string-churn`. For the five-round comparison, replace `--baseline "$before"` with `--engines chromium webkit firefox`.
+
+| Workload and RV8 releases | Earlier page ms | Later page ms | Host median ms | RSS growth median MiB |
+| --- | ---: | ---: | ---: | ---: |
+| `--string-churn` [cdacb1d](https://github.com/softwarecorporation/rv8/commit/cdacb1d9285cad1c631f2be5a2f5a8a6812325b9) → [194cc65](https://github.com/softwarecorporation/rv8/commit/194cc65852030fad2053984d23bbaa1fbdf8e221) | 78.50 [64.53, 159.83] | 37.94 [33.99, 50.68] | 79.78 → 38.66 | 26.66 → 9.41 |
+| `--inline-wrap` [194cc65](https://github.com/softwarecorporation/rv8/commit/194cc65852030fad2053984d23bbaa1fbdf8e221) → [213f0a0](https://github.com/softwarecorporation/rv8/commit/213f0a0c10dfe8cd46c56ea5f765bdd8d71504cd) | 242.26 [219.53, 951.37] | 16.10 [14.01, 21.71] | 378.17 → 107.18 | 27.85 → 27.71 |
+
+The string test writes and reads back 16,384 distinct 1,024-unit Latin-1 attribute values. V8 now passes the string directly to the generated binding instead of retaining every value in the engine's string table. The layout test wraps 4,096 sibling spans four times, alternating one and eight words per line. RV8 now follows inline parents instead of scanning closed siblings. The layout release also changed buffer reuse, attribute allocation and input frame requests. Its RSS ranges overlap.
+
+| Later release, page / host median ms | RV8 | Chromium | WebKit | Firefox |
+| --- | ---: | ---: | ---: | ---: |
+| Attribute values | 34.53 / 35.12 | 22.30 / 24.68 | 10.00 / 12.99 | 26.00 / 50.41 |
+| Inline wrapping | 17.19 / 115.56 | 11.60 / 26.56 | 30.00 / 55.03 | 186.00 / 239.49 |
+
+The inline page timer covers width changes and forced height reads. Host time also includes parsing, initial layout, checking word positions, cleanup and automation. RV8 beat WebKit inside the layout timer but took more than twice as long for the whole operation.
