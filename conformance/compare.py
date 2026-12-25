@@ -3475,6 +3475,45 @@ def css_style_churn(evaluate, warmup=False):
     return page_ms, elapsed
 
 
+def inline_css_text(evaluate, warmup=False):
+    if warmup:
+        evaluate('''(() => {
+            const prefix = Array.from({length: 127}, (_, i) => `--p${i}: ${i}; `).join('');
+            const expected = [prefix + '--v: 0;', prefix + '--v: 1;'];
+            window.readInlineCss = count => {
+                const el = document.createElement('div'), style = el.style;
+                style.cssText = expected[0];
+                if (style.length !== 128 || style.cssText !== expected[0]) throw Error('initial style');
+                let bit = 0;
+                const start = performance.now();
+                for (let i = 0; i < count; ++i) {
+                    if (i % 64 === 0) {
+                        bit ^= 1;
+                        style.setProperty('--v', String(bit));
+                    }
+                    if (style.cssText !== expected[bit]) throw Error('stale cssText at ' + i);
+                }
+                const ms = performance.now() - start;
+                el.setAttribute('style', 'WIDTH:1px; bad:value');
+                const clone = el.cloneNode(false);
+                if (style.cssText !== 'width: 1px;' || clone.style.cssText !== 'width: 1px;')
+                    throw Error('raw style normalization');
+                style.removeProperty('width');
+                if (style.cssText !== '' || clone.style.cssText !== 'width: 1px;') throw Error('property removal');
+                clone.removeAttribute('style');
+                if (clone.style.cssText !== '') throw Error('attribute removal');
+                return String(ms);
+            };
+        })()''')
+    count = 128 if warmup else 4096
+    start = time.perf_counter()
+    page_ms = float(evaluate(f'window.readInlineCss({count})'))
+    elapsed = (time.perf_counter() - start) * 1000
+    if not (page_ms > 0 or warmup and page_ms == 0):
+        raise RuntimeError('invalid inline cssText timing')
+    return page_ms, elapsed
+
+
 def computed_names(evaluate, warmup=False):
     if warmup:
         evaluate('''(() => {
@@ -4588,6 +4627,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'font-repeat': ('8,192 Unicode hit/miss pairs on one shorthand among 512 families', partial(font_check, repeated=True)),
         'font-subsets': ('4,096 Unicode hit/miss pairs on one family with 512 subsets', partial(font_check, subsets='sparse')),
         'font-overlap': ('4,096 hit/miss pairs with 512 faces covering the same character', partial(font_check, subsets='overlap')),
+        'inline-css-text': ('4,096 checked inline cssText reads with 128 declarations and 64 mutations', inline_css_text),
         'computed-names': ('50 computed style enumerations with 512 custom properties, all names checked after timing', computed_names),
         'css-style-churn': ('1,600 unique 65-rule style blocks, checking computed margins after each insertion and removal', css_style_churn),
         'collections': ('20,000 distinct NodeLists with alternating selectors and indexed reads', collections),
@@ -4674,6 +4714,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'font-repeat': '512 Unicode hit/miss pairs on a separate set of faces, then clear',
               'font-subsets': '512 Unicode hit/miss pairs on a separate set of faces, then clear',
               'font-overlap': '512 overlapping hit/miss pairs on a separate set of faces, then clear',
+              'inline-css-text': '128 checked reads on a separate detached element',
               'computed-names': '2 enumerations on the same element',
               'css-style-churn': '20 distinct warmup blocks',
               'string-churn': '128 disjoint attribute values',
@@ -4880,6 +4921,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                     text_writes(evaluate, 100)
                     evaluate('delete window.compareTextWrites')
                 elif workload in ('css-adoption', 'empty-style', 'rule-presence', 'css-rule-scan', 'css-style-churn', 'computed-names',
+                                  'inline-css-text',
                                   'font-check', 'font-repeat', 'font-subsets', 'font-overlap', 'font-demand', 'font-rules', 'string-churn', 'parsed-attributes', 'attribute-names', 'text-lengths',
                                   'text-siblings', 'text-arguments'):
                     measure(evaluate, warmup=True)
@@ -5135,6 +5177,8 @@ if __name__ == '__main__':
                            help='check 4,096 hit/miss pairs across 512 Unicode subsets of one family, then verify mutations')
     workloads.add_argument('--font-overlap', dest='workload', action='store_const', const='font-overlap',
                            help='check overlapping ranges on 512 faces, then verify single-face mutations')
+    workloads.add_argument('--inline-css-text', dest='workload', action='store_const', const='inline-css-text',
+                           help='check inline cssText across 64 mutations, raw style cloning and removal')
     workloads.add_argument('--computed-names', dest='workload', action='store_const', const='computed-names',
                            help='enumerate computed style 50 times with 512 custom properties and verify every name')
     workloads.add_argument('--css-style-churn', dest='workload', action='store_const', const='css-style-churn',
