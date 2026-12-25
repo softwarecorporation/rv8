@@ -253,6 +253,61 @@ def collection_names(evaluate):
     return page_ms, elapsed
 
 
+def collection_ends(evaluate, warmup=False):
+    count = 32 if warmup else 4096
+    start = time.perf_counter()
+    result = evaluate('''(n => {
+        const root = document.createElement('div');
+        const nodes = Array.from({length: n}, () => {
+            const node = document.createElement('span');
+            node.className = 'hit';
+            return root.appendChild(node);
+        });
+        root.appendChild(document.createElement('b'));
+        const list = root.getElementsByClassName('hit');
+        let matches = 0, lengths = 0;
+        const start = performance.now();
+        for (let i = 0; i < n; ++i) {
+            const j = i % 2 ? n - 1 - (i >> 1) : i >> 1;
+            matches += list[j] === nodes[j];
+            lengths += list.length === n;
+        }
+        const elapsed = performance.now() - start;
+        let controls = 0;
+        function check(expected) {
+            if (list.length !== expected.length) throw Error('stale collection length');
+            for (let i = 0; i < expected.length; ++i)
+                if (list[i] !== expected[i] || list.item(i) !== expected[i])
+                    throw Error('stale collection identity/order at ' + i);
+            if (list.item(expected.length) !== null || list[expected.length] !== undefined ||
+                expected.length in list || list.item(-1) !== null || list[-1] !== undefined)
+                throw Error('incorrect collection bounds');
+            ++controls;
+        }
+        check(nodes);
+        root.prepend(nodes[n - 1]);
+        check([nodes[n - 1], ...nodes.slice(0, n - 1)]);
+        nodes[1].remove();
+        const retained = [nodes[n - 1], nodes[0], ...nodes.slice(2, n - 1)];
+        check(retained);
+        nodes[0].className = 'miss';
+        check(retained.filter(node => node !== nodes[0]));
+        nodes[0].className = 'hit';
+        check(retained);
+        nodes[0].id = 'renamed';
+        if (list.namedItem('renamed') !== nodes[0]) throw Error('stale collection name');
+        nodes[0].id = 'changed';
+        if (list.namedItem('renamed') !== null || list.namedItem('changed') !== nodes[0])
+            throw Error('stale renamed collection name');
+        return JSON.stringify([elapsed, matches, lengths, controls]);
+    })(''' + str(count) + ')')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, *checks = json.loads(result)
+    if checks != [count, count, 5] or not page_ms >= 0:
+        raise RuntimeError(f'invalid alternating-end class collection reads: {result}')
+    return page_ms, elapsed
+
+
 def matrix_dictionary(evaluate, warmup=False):
     count = 128 if warmup else 16384
     start = time.perf_counter()
@@ -4881,6 +4936,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'list-properties': ('50,000 distinct missing NodeList names and 50,000 length reads', list_properties),
         'child-growth': ('4,096 appends with live childNodes tail, midpoint, bounds and length checks', child_growth),
         'collection-names': ('32,768 namedItem hits and misses on 1,024 live children with 32 ID changes', collection_names),
+        'collection-ends': ('4,096 indexed identity and length reads on a retained detached class collection, alternating inward: 0, 4095, 1, 4094, ...; bounds, reorder, removal, class and ID mutations checked outside page timing', collection_ends),
         'collapsed-ranges': ('8,192 collapsed element Range geometry reads among 512 hidden siblings', collapsed_ranges),
         'caret-rects': ('8,192 checked getClientRect reads on four saved CaretPositions, then verify relayout', caret_rects),
         'range-bounds': ('100 shrinking Range bounding boxes across 512 rendered text rows', range_bounds),
@@ -4996,6 +5052,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
     }[workload]
     warmup = {'encoding': '500 encodeInto calls', 'clone': '100 structuredClone calls',
               'evaluations': '20 sequential calls',
+              'collection-ends': '32 checked inward reads and length checks on a separate detached fixture, with full bounds and mutation controls',
               'caret-rects': '64 warmup reads on a separate fixture',
               'matrix-dictionary': '128 checked translations on a separate matrix',
               'slot-flatten': '64 checked reads plus full mutation controls on separate fixtures, removed',
@@ -5094,6 +5151,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
     page_label, host_label = 'page', 'round trip'
     if workload == 'evaluations':
         page_label, host_label = 'page clock including automation', 'host round trips'
+    elif workload == 'collection-ends':
+        page_label, host_label = 'page inward reads and length checks (zero = below clock resolution)', 'host including setup and mutation controls'
     elif workload in ('slot-flatten', 'slot-wide'):
         page_label, host_label = 'page flattened reads and checks', 'host including setup, mutation controls and cleanup'
     elif workload == 'manual-slots':
@@ -5193,7 +5252,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
             with runners[name]() as (pid, evaluate):
                 if workload == 'evaluations':
                     evaluations(evaluate, 20)
-                elif workload in ('matrix-dictionary', 'slot-flatten', 'slot-wide', 'caret-rects'):
+                elif workload in ('collection-ends', 'matrix-dictionary', 'slot-flatten', 'slot-wide', 'caret-rects'):
                     measure(evaluate, warmup=True)
                 elif workload == 'manual-slots':
                     manual_slots(evaluate, warmup=True)
@@ -5402,6 +5461,8 @@ if __name__ == '__main__':
                            help='read a live childNodes list after each of 4,096 mixed text and element appends')
     workloads.add_argument('--collection-names', dest='workload', action='store_const', const='collection-names',
                            help='check namedItem hits and misses on live children while changing the last ID')
+    workloads.add_argument('--collection-ends', dest='workload', action='store_const', const='collection-ends',
+                           help='read 4,096 class matches from alternating ends inward, timing indexed identity and length checks; verify bounds and mutations outside page timing')
     workloads.add_argument('--collapsed-ranges', dest='workload', action='store_const', const='collapsed-ranges',
                            help='check collapsed range geometry among 512 hidden siblings')
     workloads.add_argument('--caret-rects', dest='workload', action='store_const', const='caret-rects',
