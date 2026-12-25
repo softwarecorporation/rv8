@@ -1448,6 +1448,13 @@ def string_churn(evaluate, warmup=False):
     start = time.perf_counter()
     result = evaluate(r'''(count => {
         const el = document.createElement('span');
+        const name = {toString() {
+            el.setAttribute('data-inner', 'inner');
+            return 'p:outer';
+        }};
+        el.setAttributeNS('urn:test', name, '界\0🚀');
+        if (el.getAttribute('data-inner') !== 'inner' || el.getAttributeNS('urn:test', 'outer') !== '界\0🚀')
+            throw Error('nested conversion changed an attribute argument');
         const prefix = 'é\0ÿ'.repeat(340);
         const start = performance.now();
         let units = 0;
