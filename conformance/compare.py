@@ -3284,6 +3284,30 @@ def text_joins(evaluate, warmup=False, *, normalize=False):
     return page_ms, elapsed
 
 
+def text_replace(evaluate, warmup=False):
+    count = 32 if warmup else 512
+    start = time.perf_counter()
+    result = evaluate('''(count => {
+        const tail = 'é🍐漢'.repeat(4096);
+        const text = new Text('abcde' + tail);
+        const range = new Range();
+        range.setStart(text, 4);
+        range.setEnd(text, text.length);
+        const start = performance.now();
+        for (let i = 0; i < count; ++i) {
+            text.replaceData(1, 2, i % 2 ? 'bc' : 'xy');
+            if (text.substringData(1, 2) !== (i % 2 ? 'bc' : 'xy')) throw Error('wrong edit');
+        }
+        return JSON.stringify([performance.now() - start, text.data === 'abcde' + tail &&
+            range.startOffset === 4 && range.endOffset === tail.length + 5]);
+    })(''' + str(count) + ')')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, valid = json.loads(result)
+    if not valid or not page_ms >= 0:
+        raise RuntimeError(f'invalid text replacement: {result}')
+    return page_ms, elapsed
+
+
 def text_append(evaluate, warmup=False):
     count = 64 if warmup else 8192
     start = time.perf_counter()
@@ -5874,6 +5898,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'text-normalize': ('normalize 4,096 text nodes containing 2,048 split emoji', partial(text_joins, normalize=True)),
         'normalize-runs': ('normalize 2,048 pairs of text nodes separated by br under a live Range', normalize_runs),
         'text-append': ('8,192 mixed Unicode appends, checking UTF-16 length after each', text_append),
+        'text-replace': ('512 checked two-letter edits before 16,384 UTF-16 units with a live Range', text_replace),
         'html-serialization': ('16 innerHTML reads of 256 paragraphs with a changing escaped tail', html_serialization),
         'xml-serialization': ('8 XMLSerializer passes over 4,096 cloned XML children, mutating the root attribute and checking the exact escaped output on every pass', xml_serialization),
         'encoding': ('50,000 TextEncoder.encodeInto calls (offset views, UTF-8 boundaries)', encoding),
@@ -6037,6 +6062,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'text-normalize': 'normalize a separate fragment of 64 split emoji',
               'normalize-runs': 'normalize a separate fragment of 64 pairs with checked endpoints',
               'text-append': '64 checked appends to a separate text node',
+              'text-replace': '32 checked replacements on a separate text node',
               'html-serialization': '2 checked reads of a separate eight-paragraph fragment',
               'xml-serialization': '2 fully checked passes over a separate 128-child XML document',
               'response-read': '8 chunks on a separate stream, fully consumed and checked',
@@ -6153,6 +6179,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         page_label, host_label = 'page text reads', 'host including fragment setup and exact checks'
     elif workload == 'text-append':
         page_label, host_label = 'page appends and length checks', 'host including setup and exact text check'
+    elif workload == 'text-replace':
+        page_label, host_label = 'page replacements and substring checks', 'host including setup, text and Range checks'
     elif workload in ('text-normalize', 'normalize-runs'):
         page_label, host_label = 'page normalize', 'host including fragment setup and exact checks'
     elif workload == 'html-serialization':
@@ -6344,7 +6372,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                     reflected_urls(evaluate, 512)
                 elif workload == 'query-appends':
                     query_appends(evaluate, 128)
-                elif workload in ('xml-serialization', 'html-serialization', 'text-joins', 'text-normalize', 'normalize-runs', 'text-append'):
+                elif workload in ('xml-serialization', 'html-serialization', 'text-joins', 'text-normalize', 'normalize-runs', 'text-append', 'text-replace'):
                     measure(evaluate, warmup=True)
                 elif workload == 'window-names':
                     window_names(evaluate, 5)
@@ -6568,6 +6596,8 @@ if __name__ == '__main__':
                            help='merge split surrogate pairs and check surviving text and node identity')
     workloads.add_argument('--text-append', dest='workload', action='store_const', const='text-append',
                            help='append Unicode chunks and check each UTF-16 length and the final content')
+    workloads.add_argument('--text-replace', dest='workload', action='store_const', const='text-replace',
+                           help='replace a short prefix while preserving a Unicode tail and live Range')
     workloads.add_argument('--normalize-runs', dest='workload', action='store_const', const='normalize-runs',
                            help='merge separated text runs and check live Range endpoints')
     workloads.add_argument('--html-serialization', dest='workload', action='store_const', const='html-serialization',
