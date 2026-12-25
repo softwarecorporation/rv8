@@ -803,6 +803,42 @@ def range_bounds(evaluate):
     return page_ms, elapsed
 
 
+def caret_rects(evaluate, warmup=False):
+    reads = 64 if warmup else 8192
+    start = time.perf_counter()
+    result = evaluate('''(reads => {
+        const span = document.body.appendChild(document.createElement('span'));
+        span.style.cssText = 'position:fixed;left:10px;top:10px;font:20px/1 monospace';
+        span.textContent = 'abcdefgh';
+        try {
+            const box = span.getBoundingClientRect();
+            const carets = [1, 3, 5, 7].map(offset => {
+                const x = box.left + box.width * offset / 8;
+                const caret = document.caretPositionFromPoint(x + 1, box.top + box.height / 2);
+                if (caret.offsetNode !== span.firstChild || caret.offset !== offset)
+                    throw Error('wrong caret boundary at ' + offset);
+                return {caret, x};
+            });
+            let matches = 0;
+            const start = performance.now();
+            for (let i = 0; i < reads; ++i) {
+                const {caret, x} = carets[i & 3];
+                const rect = caret.getClientRect();
+                if (rect.height > 0 && Math.abs(rect.left - x) < 1) ++matches;
+            }
+            const elapsed = performance.now() - start;
+            span.style.left = '60px';
+            const moved = carets.every(({caret, x}) => Math.abs(caret.getClientRect().left - x - 50) < 1);
+            return JSON.stringify([elapsed, matches, moved]);
+        } finally { span.remove(); }
+    })(''' + str(reads) + ')')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, matches, moved = json.loads(result)
+    if matches != reads or not moved or not (page_ms >= 0 if warmup else page_ms > 0):
+        raise RuntimeError(f'invalid caret geometry: {result}')
+    return page_ms, elapsed
+
+
 def collapsed_ranges(evaluate):
     start = time.perf_counter()
     result = evaluate('''(() => {
@@ -4247,6 +4283,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         'child-growth': ('4,096 appends with live childNodes tail, midpoint, bounds and length checks', child_growth),
         'collection-names': ('32,768 namedItem hits and misses on 1,024 live children with 32 ID changes', collection_names),
         'collapsed-ranges': ('8,192 collapsed element Range geometry reads among 512 hidden siblings', collapsed_ranges),
+        'caret-rects': ('8,192 checked getClientRect reads on four saved CaretPositions, then verify relayout', caret_rects),
         'range-bounds': ('100 shrinking Range bounding boxes across 512 rendered text rows', range_bounds),
         'range-text': ('8,192 whole-node Range bounds on a 4,096-character uppercase line', range_text),
         'range-prefix': ('8,192 Range bounds for the first 32 of 4,096 uppercase characters', partial(range_text, length=32)),
@@ -4340,6 +4377,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
     }[workload]
     warmup = {'encoding': '500 encodeInto calls', 'clone': '100 structuredClone calls',
               'evaluations': '20 sequential calls',
+              'caret-rects': '64 warmup reads on a separate fixture',
               'slot-flatten': '64 checked reads plus full mutation controls on separate fixtures, removed',
               'manual-slots': '32 assign calls on a separate fixture with 512 unrelated slots, fully checked and removed',
               'slot-removal': '8 removals on a separate fixture with 128 unrelated slots, fully checked and removed',
@@ -4497,8 +4535,8 @@ def compare(runners, workload, rounds, cached_import_batches=1):
             with runners[name]() as (pid, evaluate):
                 if workload == 'evaluations':
                     evaluations(evaluate, 20)
-                elif workload == 'slot-flatten':
-                    slot_flatten(evaluate, warmup=True)
+                elif workload in ('slot-flatten', 'caret-rects'):
+                    measure(evaluate, warmup=True)
                 elif workload == 'manual-slots':
                     manual_slots(evaluate, warmup=True)
                 elif workload == 'slot-removal':
@@ -4687,6 +4725,8 @@ if __name__ == '__main__':
                            help='check namedItem hits and misses on live children while changing the last ID')
     workloads.add_argument('--collapsed-ranges', dest='workload', action='store_const', const='collapsed-ranges',
                            help='check collapsed range geometry among 512 hidden siblings')
+    workloads.add_argument('--caret-rects', dest='workload', action='store_const', const='caret-rects',
+                           help='read saved caret geometry and check it follows layout changes')
     workloads.add_argument('--range-bounds', dest='workload', action='store_const', const='range-bounds',
                            help='check the bounding rectangle of a shrinking selection across 512 text rows')
     workloads.add_argument('--range-text', dest='workload', action='store_const', const='range-text',
