@@ -4772,6 +4772,60 @@ def pattern_values(evaluate, iterations=20000):
     return page_ms, elapsed
 
 
+def form_names(evaluate, iterations=8192):
+    start = time.perf_counter()
+    result = evaluate('''(iterations => {
+        const root = document.querySelector('main');
+        const form = root.appendChild(document.createElement('form'));
+        const add = name => {
+            const input = document.createElement('input');
+            input.name = name;
+            return form.appendChild(input);
+        };
+        try {
+            for (let i = 0; i < 256; ++i) add('benchOther' + i);
+            const singleton = add('benchSingle');
+            const first = add('benchDuplicate'), second = add('benchDuplicate');
+            const checkGroup = (a, b) => {
+                const group = form['benchDuplicate'];
+                return group !== undefined && group.length === 2 &&
+                    group[0] === a && group[1] === b && group[2] === undefined;
+            };
+            if (form['benchSingle'] !== singleton || form['benchMissing'] !== undefined ||
+                !checkGroup(first, second)) throw Error('incorrect form name setup');
+            let matches = 0;
+            const start = performance.now();
+            for (let i = 0; i < iterations; ++i) {
+                matches += form['benchSingle'] === singleton;
+                matches += form['benchMissing'] === undefined;
+                matches += checkGroup(first, second);
+            }
+            const elapsed = performance.now() - start;
+            const missing = add('benchMissing');
+            if (form['benchMissing'] !== missing) throw Error('stale missing form name');
+            missing.remove();
+            if (form['benchMissing'] !== undefined) throw Error('removed form name');
+            form.appendChild(first);
+            if (!checkGroup(second, first)) throw Error('stale duplicate order');
+            second.remove();
+            if (form['benchDuplicate'] !== first) throw Error('duplicate did not become singleton');
+            first.remove();
+            if (form['benchDuplicate'] !== undefined) throw Error('duplicate did not disappear');
+            singleton.remove();
+            const replacement = add('benchSingle');
+            if (form['benchSingle'] !== replacement) throw Error('stale singleton identity');
+            return JSON.stringify([elapsed, matches]);
+        } finally {
+            form.remove();
+        }
+    })(''' + str(iterations) + ')')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, matches = json.loads(result)
+    if matches != iterations * 3 or not page_ms >= 0:
+        raise RuntimeError(f'invalid form name reads: {result}')
+    return page_ms, elapsed
+
+
 def named_controls(evaluate, nodes=5000):
     start = time.perf_counter()
     result = evaluate('''(nodes => {
@@ -5460,6 +5514,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'rotating-rects': ('250,000 distinct fractional DOMRect.x writes and reads across 8 rectangles',
                            partial(fractional, rotating=True)),
         'pattern-values': ('20,000 changing value assignments and patternMismatch reads on one connected text input', pattern_values),
+        'form-names': ('8,192 repeated singleton, missing and duplicate form[name] reads each among 256 unrelated controls, checking element identity and duplicate contents without list identity; mutation controls outside page timing', form_names),
         'named-controls': ('three live validation passes over 500 named checkboxes among 5,000 siblings', named_controls),
         'document-title': ('512 reads each with missing, late and early titles among 4,096 siblings', document_title),
         'document-names': ('eight document own-key enumerations across 1,024 named forms', document_names),
@@ -5571,6 +5626,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'fractional': '5,000 disjoint warmup values, then release warmup rectangle and closure',
               'rotating-rects': '5,000 disjoint warmup values, then release warmup rectangles and closure',
               'pattern-values': '100 writes, then remove warmup input and closure',
+              'form-names': '128 checked read triples and full mutation controls on a separate form, then remove',
               'named-controls': 'three passes over 10 checkboxes among 100 siblings, then clear',
               'document-title': '32 reads per position on a separate fixture, then clear',
               'document-names': 'eight reads on 64 forms, then one untimed read on the full fixture',
@@ -5679,6 +5735,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         page_label, host_label = 'page push/pop and return checks', 'host including identity and cascade checks'
     elif workload == 'css-rule-scan':
         page_label, host_label = 'page scans and checks', 'host including selector mutation checks'
+    elif workload == 'form-names':
+        page_label, host_label = 'page named reads and checks', 'host including setup, mutation controls and cleanup'
     elif workload == 'named-controls':
         page_label, host_label = 'page live checkbox validation', 'host including setup, rename and removal'
     elif workload == 'document-title':
@@ -5842,6 +5900,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                 elif workload == 'pattern-values':
                     pattern_values(evaluate, 100)
                     evaluate("document.querySelector('main').textContent = ''; delete window.comparePatternValues")
+                elif workload == 'form-names':
+                    form_names(evaluate, 128)
                 elif workload == 'named-controls':
                     named_controls(evaluate, 100)
                 elif workload == 'document-title':
@@ -6152,6 +6212,8 @@ if __name__ == '__main__':
                            help='repeat --fractional across 8 rectangles, checking the sum and each final x value')
     workloads.add_argument('--pattern-values', dest='workload', action='store_const', const='pattern-values',
                            help='change a connected text input value 20,000 times and read patternMismatch on its retained validity state')
+    workloads.add_argument('--form-names', dest='workload', action='store_const', const='form-names',
+                           help='repeat singleton, missing and duplicate form[name] reads 8,192 times each; check identities, duplicate contents and untimed mutations without requiring list identity')
     workloads.add_argument('--named-controls', dest='workload', action='store_const', const='named-controls',
                            help='validate a live getElementsByName checkbox group repeatedly')
     workloads.add_argument('--document-title', dest='workload', action='store_const', const='document-title',
