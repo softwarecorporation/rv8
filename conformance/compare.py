@@ -13,6 +13,7 @@ than once and compares a standalone RV8 renderer with a whole headless browser.
 """
 
 import argparse
+import filecmp
 import json
 import os
 import subprocess
@@ -5510,6 +5511,8 @@ if __name__ == '__main__':
     if args.workload == 'touch-lists' and not args.baseline:
         parser.error('--touch-lists requires --baseline; desktop Chromium and Firefox reject '
                      'createEvent("TouchEvent") and WebKit returns null TouchLists')
+    if args.baseline and filecmp.cmp(args.binary, args.baseline, shallow=False):
+        print('Warning: identical renderer binaries. These pairs measure noise, not a change.')
     print('RV8:', args.binary)
     with ExitStack() as stack:
         url, font_requests = URL, None
