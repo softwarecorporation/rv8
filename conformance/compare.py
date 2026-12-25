@@ -3651,6 +3651,15 @@ def id_queries(evaluate, warmup=False, scoped=False, duplicate=False):
             throw Error('wrong duplicate order');
         b.before(tail);
         if (document.querySelector('#b') !== tail) throw Error('stale first duplicate');
+        if (duplicate) {
+            const first = b.appendChild(document.createElement('i'));
+            const second = tail.appendChild(document.createElement('i'));
+            if (scope.querySelector('#b > i') !== second) throw Error('wrong child match');
+            tail.before(b);
+            const matches = scope.querySelectorAll('#b i');
+            if (matches.length !== 2 || matches[0] !== first || matches[1] !== second)
+                throw Error('stale descendant order');
+        }
         if (scoped) {
             document.body.prepend(b);
             if (scope.querySelector('#b') !== tail || target.querySelector('#target') !== null)
