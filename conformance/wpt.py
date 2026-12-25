@@ -987,6 +987,14 @@ SMOKE_MINIMUMS = {
     'domparsing/xmldomparser.html': 1,
     'domparsing/xml-parse-serialize-roundtrip.html': 2,
     'domparsing/XMLSerializer-native-traversal.html': 16,
+    'domparsing/xml-serialization.xhtml': 17,
+    'domparsing/innerhtml-03.xhtml': 8,
+    'domparsing/insert_adjacent_html-xhtml.xhtml': 30,
+    'domparsing/xml-fragment-context.html': 8,
+    'html/semantics/scripting-1/the-template-element/additions-to-parsing-xhtml-documents/node-document.html': 5,
+    'html/semantics/scripting-1/the-template-element/additions-to-parsing-xhtml-documents/template-child-nodes.html': 4,
+    'html/semantics/scripting-1/the-template-element/additions-to-parsing-xhtml-documents/tag-name.xhtml': 1,
+    'html/semantics/scripting-1/the-template-element/reflect-html-for.tentative.html': 364,
     SCRIPT_ELEMENT + 'execution-timing/106-defer-import.html': 1,
     SCRIPT_ELEMENT + 'execution-timing/106-defer-noimport.html': 1,
     'html/semantics/forms/the-label-element/label-attributes.sub.html': 20,
@@ -2002,8 +2010,8 @@ done();'''.encode()
                     parser.error(str(error))
                 continue
         path = page.partition('?')[0]
-        if Path(path).is_absolute() or not path.endswith(('.html', '.htm')) or not local_file(path):
-            parser.error(f'expected a local WPT HTML file or .any.html/.window.html URL: {page}')
+        if Path(path).is_absolute() or not path.endswith(('.html', '.htm', '.xhtml')) or not local_file(path):
+            parser.error(f'expected a local WPT HTML or XHTML file or .any.html/.window.html URL: {page}')
         pages.append(page)
     if (args.selection is URL_MINIMUMS or args.selection is INDEXEDDB_MINIMUMS) and sorted(pages) != sorted(args.selection):
         parser.error('URL variants differ from the pinned WPT suite')
