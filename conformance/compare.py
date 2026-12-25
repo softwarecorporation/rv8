@@ -3539,7 +3539,17 @@ def scroll_reads(evaluate, warmup=False, move=False):
     return float(result), (time.perf_counter() - start) * 1000
 
 
-def connect_subtree(evaluate, warmup=False):
+def connect_subtree(evaluate, warmup=False, *, policy=False):
+    if policy:
+        evaluate('''(() => {
+            const probe = document.createElement('span');
+            probe.setAttribute('nonce', 'fixture');
+            document.body.appendChild(probe);
+            if (probe.getAttribute('nonce') !== '' || probe.nonce !== 'fixture')
+                throw Error('header policy did not hide the nonce');
+            probe.remove();
+            return 'ready';
+        })()''')
     count = 128 if warmup else 16384
     evaluate('''(count => {
         const root = window.subtree = document.createElement('section');
@@ -6414,7 +6424,7 @@ def detached_reads(evaluate, iterations=1000):
 
 
 @contextmanager
-def frame_server():
+def frame_server(*, policy=False):
     import threading
     from wpt import Handler, WPTServer
 
@@ -6427,6 +6437,9 @@ def frame_server():
     with WPTServer(('127.0.0.1', 0), CountingHandler) as server:
         server.font_requests = []
         server.generated_headers = {}
+        if policy:
+            sources = ' '.join(f'https://img{i}.invalid' for i in range(64))
+            server.generated_headers['host.html'] = [('Content-Security-Policy', 'img-src ' + sources)]
         server.generated = {
             'host.html': b'<!doctype html><body>',
             'frame.html': b'<!doctype html><script>localStorage.order += location.search</script>',
@@ -6637,6 +6650,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'scoped-ids': ('512 element ID hit/miss pairs beside changing duplicate IDs after 3,000 rows', partial(id_queries, scoped=True)),
         'duplicate-ids': ('512 scoped duplicate ID hit/miss pairs beside unrelated ID changes after 3,000 rows', partial(id_queries, scoped=True, duplicate=True)),
         'connect-subtree': ('attach one prepared subtree with 16,384 leaves, checking count and connectivity', connect_subtree),
+        'connect-policy': ('attach 16,384 leaves under a verified 64-source image policy', partial(connect_subtree, policy=True)),
         'sibling-order': ('4,096 checked adjacent and nonadjacent sibling comparisons at path length 128', sibling_order),
         'receiver-pairs': ('250,000 checked nodeType reads alternating Text and Comment', receiver_pairs),
         'child-counts': ('1,024 checked element counts across alternating element and comment mutations on 4,096 children', child_counts),
@@ -6794,6 +6808,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'scoped-ids': '16 pairs on a separate tree',
               'duplicate-ids': '16 pairs on a separate tree',
               'connect-subtree': '128 leaves in a separate tree, then removed',
+              'connect-policy': '128 leaves in a separate tree, then removed',
               'sibling-order': '16 pairs on a separate tree',
               'receiver-pairs': '10,000 reads on a separate pair',
               'child-counts': '16 reads in a separate fragment',
@@ -6978,7 +6993,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                 elif workload == 'slot-removal':
                     slot_removal(evaluate, warmup=True)
                 elif workload in ('slot-append', 'slot-pop', 'layout-reads', 'offset-sizes', 'inline-offsets',
-                                  'dirty-deep', 'dirty-shallow', 'id-queries', 'scoped-ids', 'duplicate-ids', 'sibling-order', 'connect-subtree',
+                                  'dirty-deep', 'dirty-shallow', 'id-queries', 'scoped-ids', 'duplicate-ids', 'sibling-order', 'connect-subtree', 'connect-policy',
                                   'scroll-offsets', 'scroll-reads', 'scroll-writes', 'scroll-pairs',
                                   'animation-seeks', 'animation-cancels', 'animation-samples', 'animation-replacement',
                                   'animation-steps', 'animation-sparse', 'named-spans', 'child-counts', 'receiver-pairs'):
@@ -7514,6 +7529,8 @@ if __name__ == '__main__':
                            help='check scoped duplicate order while unrelated IDs change')
     workloads.add_argument('--connect-subtree', dest='workload', action='store_const', const='connect-subtree',
                            help='attach a detached tree with 16,384 leaves in one operation')
+    workloads.add_argument('--connect-policy', dest='workload', action='store_const', const='connect-policy',
+                           help='attach the same subtree under a 64-source image policy header')
     workloads.add_argument('--sibling-order', dest='workload', action='store_const', const='sibling-order',
                            help='compare siblings in a deep tree and verify order after moving one')
     workloads.add_argument('--receiver-pairs', dest='workload', action='store_const', const='receiver-pairs',
@@ -7566,8 +7583,8 @@ if __name__ == '__main__':
     print('RV8:', args.binary)
     with ExitStack() as stack:
         url, font_requests = URL, None
-        if args.workload in ('frames', 'frame-size', 'font-demand', 'module-blockers') or args.workload.startswith('idb-'):
-            url, font_requests = stack.enter_context(frame_server())
+        if args.workload in ('frames', 'frame-size', 'font-demand', 'module-blockers', 'connect-policy') or args.workload.startswith('idb-'):
+            url, font_requests = stack.enter_context(frame_server(policy=args.workload == 'connect-policy'))
         runners = {'RV8': lambda: rv8(args.binary, url)}
         if args.baseline:
             print('Baseline:', args.baseline)
