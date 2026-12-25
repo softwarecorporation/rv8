@@ -1017,11 +1017,8 @@ SMOKE_MINIMUMS = {
     'html/semantics/scripting-1/the-template-element/reflect-html-for.tentative.html': 364,
     SCRIPT_ELEMENT + 'execution-timing/106-defer-import.html': 1,
     SCRIPT_ELEMENT + 'execution-timing/106-defer-noimport.html': 1,
-    SCRIPT_ELEMENT + 'execution-timing/131.html': 1,
-    SCRIPT_ELEMENT + 'execution-timing/137.html': 1,
-    SCRIPT_ELEMENT + 'execution-timing/138.html': 1,
-    SCRIPT_ELEMENT + 'execution-timing/141.html': 1,
-    SCRIPT_ELEMENT + 'execution-timing/143.html': 1,
+    **{f'{SCRIPT_ELEMENT}execution-timing/{i}.html': 1 for i in range(131, 147)},
+    SCRIPT_ELEMENT + 'execution-timing/146-href.html': 1,
     'html/syntax/parsing/unclosed-svg-script.html': 5,
     'html/semantics/forms/the-label-element/label-attributes.sub.html': 20,
     'html/semantics/forms/the-label-element/labelable-elements.html': 26,
@@ -1220,7 +1217,16 @@ COLLECTION_MINIMUMS = {
     'svg/scripted/script-invalid-script-type.html': 1,
     'svg/scripted/script-runs-in-shadow-tree.html': 1,
     'svg/interact/script-common.html': 1,
+    'svg/interact/script-content.svg': 1,
     'svg/interact/script-load-error-events.html': 5,
+    'svg/interact/scripted/async-01.svg': 1,
+    'svg/interact/scripted/async-02.html': 1,
+    'svg/interact/scripted/async-03.html': 1,
+    'svg/interact/scripted/async-04.html': 1,
+    'svg/interact/scripted/defer-01.svg': 1,
+    'svg/interact/scripted/defer-02.html': 1,
+    'svg/interact/scripted/module-01.svg': 1,
+    'svg/interact/scripted/module-02.html': 1,
     'svg/types/scripted/SVGElement.className-01.svg': 1,
     'trusted-types/trusted-types-svg-script-set-href.html': 18,
 }
@@ -1478,7 +1484,7 @@ class PageTimeout(HTMLParser):
     seconds = 20
 
     def handle_starttag(self, tag, attrs):
-        if tag == 'meta':
+        if tag in ('meta', 'h:meta'):
             meta = dict(attrs)
             if meta.get('name') == 'timeout' and meta.get('content') == 'long':
                 self.seconds = 120
@@ -1621,6 +1627,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(400)
             return
         elif name in (SCRIPT_ELEMENT + 'execution-timing/css/background.css',
+                      SCRIPT_ELEMENT + 'execution-timing/scripts/include-2.js',
                       SCRIPT_ELEMENT + 'execution-timing/css/import.css') and url.query:
             if parse_qs(url.query, keep_blank_values=True) != {'pipe': ['trickle(d2)']}:
                 self.send_error(400)
@@ -1694,6 +1701,18 @@ class Handler(BaseHTTPRequestHandler):
                 content_type, body = 'text/json', b'{"hello": "world"}'
             else:
                 content_type, body = 'application/javascript', b"export default 'hello';"
+        elif name == 'svg/interact/scripted/log.py':
+            params = parse_qs(url.query, keep_blank_values=True)
+            if not re.fullmatch(r'[0-9]{1,6}', params.get('id', [''])[0]) or params.get('sec') not in (['0'], ['1'], ['2'], ['3']):
+                self.send_error(400)
+                return
+            query = FixtureQuery({b'id': params['id'][0].encode(), b'sec': params['sec'][0].encode()})
+            headers = []
+            response = SimpleNamespace(headers=SimpleNamespace(append=lambda k, v: headers.append((k, v))))
+            fixture = runpy.run_path(str(WPT / name))
+            body = fixture['main'](SimpleNamespace(GET=query), response)
+            self.send_fixture(headers, body.encode())
+            return
         elif name == 'svg/interact/resources/load-error-events.py':
             params = parse_qs(url.query, keep_blank_values=True)
             test = params.get('test', [''])[0]
