@@ -836,6 +836,7 @@ SMOKE_MINIMUMS = {
     'css/cssom/computed-style-004.html': 2,
     'css/cssom/getComputedStyle-dynamic-subdoc.html': 1,
     'css/cssom-view/scroll-options-axes.html': 6,
+    'css/cssom-view/scroll-attribute-axes.html': 5,
     'css/cssom-view/scroll-nested-transforms.html': 1,
     'css/cssom-view/scroll-offset-after-reinsertion.html': 4,
     'css/cssom-view/scroll-offset-after-display-change.html': 5,
