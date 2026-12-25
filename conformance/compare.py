@@ -3475,6 +3475,34 @@ def css_style_churn(evaluate, warmup=False):
     return page_ms, elapsed
 
 
+def style_fragments(evaluate, warmup=False):
+    if warmup:
+        evaluate('''(() => {
+            const style = document.createElement('style');
+            style.append('main { padding-left: ');
+            for (let i = 0; i < 256; i++) style.append(' ');
+            const last = document.createTextNode('1px }');
+            style.append(last);
+            document.head.append(style);
+            const live = getComputedStyle(document.querySelector('main'));
+            window.editFragments = count => {
+                const start = performance.now();
+                for (let i = 0; i < count; i++) {
+                    const value = `${2 + i % 7}px`;
+                    last.data = value + ' }';
+                    if (live.paddingLeft !== value) throw Error('stale style at ' + i);
+                }
+                return String(performance.now() - start);
+            };
+        })()''')
+    start = time.perf_counter()
+    page_ms = float(evaluate(f'window.editFragments({16 if warmup else 512})'))
+    elapsed = (time.perf_counter() - start) * 1000
+    if not page_ms >= 0:
+        raise RuntimeError('invalid style fragment timing')
+    return page_ms, elapsed
+
+
 def keyframe_writes(evaluate, warmup=False):
     script = '''(count => {
         const sheet = document.createElement('style'), box = document.createElement('div');
@@ -4658,6 +4686,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'font-subsets': ('4,096 Unicode hit/miss pairs on one family with 512 subsets', partial(font_check, subsets='sparse')),
         'font-overlap': ('4,096 hit/miss pairs with 512 faces covering the same character', partial(font_check, subsets='overlap')),
         'inline-css-text': ('4,096 checked inline cssText reads with 128 declarations and 64 mutations', inline_css_text),
+        'style-fragments': ('512 edits to the last of 258 text nodes with live padding checks', style_fragments),
         'keyframe-writes': ('256 equivalent keyframe edits with live animation reads, then change and restore', keyframe_writes),
         'computed-names': ('50 computed style enumerations with 512 custom properties, all names checked after timing', computed_names),
         'css-style-churn': ('1,600 unique 65-rule style blocks, checking computed margins after each insertion and removal', css_style_churn),
@@ -4746,6 +4775,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'font-subsets': '512 Unicode hit/miss pairs on a separate set of faces, then clear',
               'font-overlap': '512 overlapping hit/miss pairs on a separate set of faces, then clear',
               'inline-css-text': '128 checked reads on a separate detached element',
+              'style-fragments': '16 edits on the same stylesheet',
               'keyframe-writes': '16 equivalent writes on a separate paused animation',
               'computed-names': '2 enumerations on the same element',
               'css-style-churn': '20 distinct warmup blocks',
@@ -4850,7 +4880,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         page_label, host_label = 'page insertion through ready and layout', 'host including polls and setup'
     elif workload == 'font-rules':
         page_label, host_label = 'page edits and size checks', 'host including evaluation'
-    elif workload == 'css-style-churn':
+    elif workload in ('css-style-churn', 'style-fragments'):
         page_label, host_label = 'page edits and cascade checks', 'host including evaluation'
     elif workload in ('srcset', 'srcset-short'):
         page_label, host_label = 'page through decode', 'host including polls'
@@ -4953,7 +4983,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                     text_writes(evaluate, 100)
                     evaluate('delete window.compareTextWrites')
                 elif workload in ('css-adoption', 'empty-style', 'rule-presence', 'css-rule-scan', 'css-style-churn', 'computed-names',
-                                  'inline-css-text', 'keyframe-writes',
+                                  'inline-css-text', 'keyframe-writes', 'style-fragments',
                                   'font-check', 'font-repeat', 'font-subsets', 'font-overlap', 'font-demand', 'font-rules', 'string-churn', 'parsed-attributes', 'attribute-names', 'text-lengths',
                                   'text-siblings', 'text-arguments'):
                     measure(evaluate, warmup=True)
@@ -5211,6 +5241,8 @@ if __name__ == '__main__':
                            help='check overlapping ranges on 512 faces, then verify single-face mutations')
     workloads.add_argument('--inline-css-text', dest='workload', action='store_const', const='inline-css-text',
                            help='check inline cssText across 64 mutations, raw style cloning and removal')
+    workloads.add_argument('--style-fragments', dest='workload', action='store_const', const='style-fragments',
+                           help='edit a fragmented style block and check the cascade after every write')
     workloads.add_argument('--keyframe-writes', dest='workload', action='store_const', const='keyframe-writes',
                            help='alternate equivalent keyframe selectors and check a live paused animation')
     workloads.add_argument('--computed-names', dest='workload', action='store_const', const='computed-names',
