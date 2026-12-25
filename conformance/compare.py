@@ -3534,6 +3534,25 @@ def scroll_reads(evaluate, warmup=False, move=False):
     return float(result), (time.perf_counter() - start) * 1000
 
 
+def named_spans(evaluate, warmup=False):
+    count = 128 if warmup else 32768
+    start = time.perf_counter()
+    result = evaluate('''(count => {
+        const root = window.heldSpans = document.createElement('div');
+        const start = performance.now();
+        for (let i = 0; i < count; ++i) {
+            const span = document.createElement('span');
+            span.setAttribute('name', i % 2 ? 'a' : 'b');
+            root.appendChild(span);
+        }
+        const elapsed = performance.now() - start;
+        if (root.childElementCount !== count || root.firstChild.getAttribute('name') !== 'b' ||
+            root.lastChild.getAttribute('name') !== 'a') throw Error('wrong retained spans');
+        return String(elapsed);
+    })(''' + str(count) + ')')
+    return float(result), (time.perf_counter() - start) * 1000
+
+
 def animation_samples(evaluate, warmup=False):
     count = 16 if warmup else 512
     start = time.perf_counter()
@@ -6241,6 +6260,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'scroll-reads': ('8,192 checked reads of the last of 2,048 scroll boxes, then verify movement and insertion', scroll_reads),
         'scroll-writes': ('1,024 checked moves of the last of 2,048 scroll boxes', lambda evaluate, warmup=False: scroll_reads(evaluate, warmup, move=True)),
         'scroll-pairs': ('1,024 checked pairs of alternating scroll writes', scroll_pairs),
+        'named-spans': ('32,768 retained named spans without animations in a detached tree', named_spans),
         'animation-samples': ('512 checked opacity samples across 513 keyframes in shuffled order', animation_samples),
         'animation-seeks': ('4 seeks each on 2,048 targetless animations with time and state checks', animation_seeks),
         'animation-cancels': ('2,048 listener-free animation cancellations with idle state checks', animation_cancels),
@@ -6381,6 +6401,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'scroll-reads': '64 reads in a separate tree',
               'scroll-writes': '64 moves in a separate tree',
               'scroll-pairs': '64 pairs in a separate tree',
+              'named-spans': '128 spans in a separate tree',
               'animation-samples': '16 samples on another target',
               'animation-seeks': '32 separate animations',
               'animation-cancels': '32 separate cancellations',
@@ -6559,7 +6580,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                     slot_removal(evaluate, warmup=True)
                 elif workload in ('slot-append', 'slot-pop', 'layout-reads', 'offset-sizes', 'inline-offsets',
                                   'scroll-offsets', 'scroll-reads', 'scroll-writes', 'scroll-pairs',
-                                  'animation-seeks', 'animation-cancels', 'animation-samples'):
+                                  'animation-seeks', 'animation-cancels', 'animation-samples', 'named-spans'):
                     measure(evaluate, warmup=True)
                 elif workload == 'shadow-insert':
                     shadow_insert(evaluate, warmup=True)
@@ -7072,6 +7093,8 @@ if __name__ == '__main__':
                            help='move one scroll box among many siblings and check every offset')
     workloads.add_argument('--scroll-pairs', dest='workload', action='store_const', const='scroll-pairs',
                            help='alternate writes to two scroll boxes and read both offsets')
+    workloads.add_argument('--named-spans', dest='workload', action='store_const', const='named-spans',
+                           help='retain a detached tree of named spans through the memory sample')
     workloads.add_argument('--animation-samples', dest='workload', action='store_const', const='animation-samples',
                            help='seek a paused effect and read interpolated opacity at every midpoint')
     workloads.add_argument('--animation-cancels', dest='workload', action='store_const', const='animation-cancels',
