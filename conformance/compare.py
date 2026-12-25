@@ -6,7 +6,7 @@ batch, or --cached-import-batches batches in the same session for --cached-impor
 Repeated import batches each create a fresh graph; reported times are batch totals.
 Neither timer includes launch or top-level navigation. The page timer measures
 synchronous page work except for stream consumption, Blob reads, imports, worker transfers,
-IndexedDB cursor walks, puts, key and value reads, srcset decode and iframe navigation.
+IndexedDB cursor walks, puts, key and value reads, font loading, srcset decode and iframe navigation.
 Neither measures paint. The host timer includes automation and any polling.
 RSS is a snapshot, not peak or private memory. It counts shared pages more
 than once and compares a standalone RV8 renderer with a whole headless browser.
@@ -3573,6 +3573,44 @@ def css_rule_scan(evaluate, warmup=False):
     return page_ms, elapsed
 
 
+def font_demand(evaluate, warmup=False):
+    count = 2 if warmup else 64
+    script = '''(n => {
+        window.fontResult = 'pending';
+        const span = document.createElement('span');
+        span.textContent = 'iiii';
+        span.style.font = `40px Family${n}x${n-1}, monospace`;
+        document.body.append(span);
+        const fallback = span.offsetWidth;
+        const sheet = document.createElement('style');
+        sheet.textContent = Array.from({length:n}, (_, i) =>
+            `@font-face {font-family:Family${n}x${i};src:url(/fonts/Ahem.ttf?${n}-${i})}`).join('');
+        const start = performance.now();
+        document.head.append(sheet);
+        span.offsetWidth;
+        document.fonts.ready.then(() => {
+            const width = span.offsetWidth;
+            const elapsed = performance.now() - start;
+            window.fontResult = JSON.stringify([elapsed, fallback, width, sheet.sheet.cssRules.length]);
+            if (n === 2) { span.remove(); sheet.remove(); }
+        });
+        return 'started';
+    })'''
+    start = time.perf_counter()
+    if evaluate(f'{script}({count})') != 'started':
+        raise RuntimeError('font load did not start')
+    while time.perf_counter() - start < 15:
+        result = evaluate('window.fontResult')
+        if result != 'pending':
+            elapsed = (time.perf_counter() - start) * 1000
+            page, fallback, width, rules = json.loads(result)
+            if rules != count or fallback == 160 or width != 160 or not page >= 0:
+                raise RuntimeError(f'invalid font layout: {result}')
+            return page, elapsed
+        time.sleep(0.005)
+    raise TimeoutError('font readiness did not settle')
+
+
 def font_check(evaluate, warmup=False, repeated=False):
     script = '''((n, repeated) => {
         const set = document.fonts, faces = [], hits = [], misses = [];
@@ -4364,7 +4402,14 @@ def frame_server():
     import threading
     from wpt import Handler, WPTServer
 
-    with WPTServer(('127.0.0.1', 0), Handler) as server:
+    class CountingHandler(Handler):
+        def do_GET(self):
+            if self.path.startswith('/fonts/Ahem.ttf?64-'):
+                self.server.font_requests.append(self.path)
+            super().do_GET()
+
+    with WPTServer(('127.0.0.1', 0), CountingHandler) as server:
+        server.font_requests = []
         server.generated_headers = {}
         server.generated = {
             'host.html': b'<!doctype html><body>',
@@ -4372,7 +4417,7 @@ def frame_server():
         }
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
-            yield f'http://127.0.0.1:{server.server_port}/host.html'
+            yield f'http://127.0.0.1:{server.server_port}/host.html', server.font_requests
         finally:
             server.shutdown()
 
@@ -4412,7 +4457,7 @@ def frames(evaluate, count=50):
     raise TimeoutError('iframe load sequence did not finish')
 
 
-def compare(runners, workload, rounds, cached_import_batches=1):
+def compare(runners, workload, rounds, cached_import_batches=1, font_requests=None):
     samples = {name: [] for name in runners}
     label, measure = {
         'rows': (f'{ROWS} rows', lambda evaluate: batch(evaluate, ROWS)),
@@ -4492,6 +4537,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         'rule-presence': ('32,768 in-operator checks on a retained CSSRuleList', rule_presence),
         'css-rule-scan': ('50 passes over 256 retained CSS rules, checking each selector and color', css_rule_scan),
         'font-check': ('8,192 FontFaceSet.check hit/miss pairs across 512 unloaded families', font_check),
+        'font-demand': ('64 CSS font URLs, only the last family used for four glyphs', font_demand),
         'font-repeat': ('8,192 Unicode hit/miss pairs on one shorthand among 512 families', partial(font_check, repeated=True)),
         'computed-names': ('50 computed style enumerations with 512 custom properties, all names checked after timing', computed_names),
         'css-style-churn': ('1,600 unique 65-rule style blocks, checking computed margins after each insertion and removal', css_style_churn),
@@ -4574,6 +4620,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
               'rule-presence': '64 checks after parsing, plus one rule read',
               'css-rule-scan': '2 passes over the same rules',
               'font-check': '512 hit/miss pairs on a separate set of faces, then clear',
+              'font-demand': 'two distinct warmup URLs with one family used',
               'font-repeat': '512 Unicode hit/miss pairs on a separate set of faces, then clear',
               'computed-names': '2 enumerations on the same element',
               'css-style-churn': '20 distinct warmup blocks',
@@ -4674,6 +4721,8 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         page_label, host_label = 'page scans and checks', 'host including selector mutation checks'
     elif workload in ('font-check', 'font-repeat'):
         page_label, host_label = 'page font checks', 'host including setup and mutation checks'
+    elif workload == 'font-demand':
+        page_label, host_label = 'page insertion through ready and layout', 'host including polls and setup'
     elif workload == 'css-style-churn':
         page_label, host_label = 'page edits and cascade checks', 'host including evaluation'
     elif workload in ('srcset', 'srcset-short'):
@@ -4777,7 +4826,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
                     text_writes(evaluate, 100)
                     evaluate('delete window.compareTextWrites')
                 elif workload in ('css-adoption', 'empty-style', 'rule-presence', 'css-rule-scan', 'css-style-churn', 'computed-names',
-                                  'font-check', 'font-repeat', 'string-churn', 'parsed-attributes', 'attribute-names', 'text-lengths',
+                                  'font-check', 'font-repeat', 'font-demand', 'string-churn', 'parsed-attributes', 'attribute-names', 'text-lengths',
                                   'text-siblings', 'text-arguments'):
                     measure(evaluate, warmup=True)
                 elif workload == 'listeners':
@@ -4845,6 +4894,11 @@ def compare(runners, workload, rounds, cached_import_batches=1):
                 time.sleep(0.5)
                 sample = (page, trip)
                 line = f'{name} {i+1}: {page_label} {page:.2f} ms, {host_label} {trip:.2f} ms'
+                if workload == 'font-demand':
+                    if '/fonts/Ahem.ttf?64-63' not in font_requests:
+                        raise RuntimeError('used font was not requested')
+                    line += f', {len(font_requests)} font requests'
+                    font_requests.clear()
                 if pid is not None:
                     after, processes = tree_rss(pid)
                     sample += (before, after, after - before)
@@ -5017,6 +5071,8 @@ if __name__ == '__main__':
                            help='scan 256 retained selectors and declarations 50 times and check selector mutation')
     workloads.add_argument('--font-check', dest='workload', action='store_const', const='font-check',
                            help='alternate 8,192 unloaded font family hits with 8,192 misses, then verify mutations')
+    workloads.add_argument('--font-demand', dest='workload', action='store_const', const='font-demand',
+                           help='measure font requests and layout readiness with one of 64 families in use')
     workloads.add_argument('--font-repeat', dest='workload', action='store_const', const='font-repeat',
                            help='check one shorthand repeatedly with alternating Unicode coverage, then verify mutations')
     workloads.add_argument('--computed-names', dest='workload', action='store_const', const='computed-names',
@@ -5085,16 +5141,18 @@ if __name__ == '__main__':
                      'createEvent("TouchEvent") and WebKit returns null TouchLists')
     print('RV8:', args.binary)
     with ExitStack() as stack:
-        url = stack.enter_context(frame_server()) if args.workload == 'frames' or args.workload.startswith('idb-') else URL
+        url, font_requests = URL, None
+        if args.workload in ('frames', 'font-demand') or args.workload.startswith('idb-'):
+            url, font_requests = stack.enter_context(frame_server())
         runners = {'RV8': lambda: rv8(args.binary, url)}
         if args.baseline:
             print('Baseline:', args.baseline)
             runners['Baseline'] = lambda: rv8(args.baseline, url)
-            compare(runners, args.workload, 10, args.cached_import_batches)
+            compare(runners, args.workload, 10, args.cached_import_batches, font_requests)
         else:
             from playwright.sync_api import sync_playwright
 
             driver = stack.enter_context(sync_playwright())
             for name in args.engines:
                 runners[name] = lambda engine=getattr(driver, name): reference(engine, url)
-            compare(runners, args.workload, 5, args.cached_import_batches)
+            compare(runners, args.workload, 5, args.cached_import_batches, font_requests)
