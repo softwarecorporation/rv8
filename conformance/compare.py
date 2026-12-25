@@ -3534,6 +3534,34 @@ def scroll_reads(evaluate, warmup=False, move=False):
     return float(result), (time.perf_counter() - start) * 1000
 
 
+def sibling_order(evaluate, warmup=False):
+    count = 16 if warmup else 2048
+    evaluate('''(() => {
+        let parent = document.createElement('div');
+        for (let i = 0; i < 126; ++i)
+            parent = parent.appendChild(document.createElement('div'));
+        window.siblings = Array.from({length: 7}, () => parent.appendChild(document.createElement('i')));
+        return 'ready';
+    })()''')
+    start = time.perf_counter()
+    result = evaluate('''(count => {
+        const [, a, b, , d] = window.siblings;
+        const start = performance.now();
+        for (let i = 0; i < count; ++i) {
+            const other = i % 2 ? b : d;
+            if (a.compareDocumentPosition(other) !== Node.DOCUMENT_POSITION_FOLLOWING ||
+                other.compareDocumentPosition(a) !== Node.DOCUMENT_POSITION_PRECEDING)
+                throw Error('wrong sibling order at ' + i);
+        }
+        const elapsed = performance.now() - start;
+        a.before(d);
+        if (a.compareDocumentPosition(d) !== Node.DOCUMENT_POSITION_PRECEDING)
+            throw Error('stale sibling order after move');
+        return String(elapsed);
+    })(''' + str(count) + ')')
+    return float(result), (time.perf_counter() - start) * 1000
+
+
 def id_queries(evaluate, warmup=False):
     count = 16 if warmup else 512
     evaluate('''(() => {
@@ -6445,6 +6473,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'dirty-deep': ('64 layout flushes after edits at depths 128 and 135', dirty_branches),
         'dirty-shallow': ('64 layout flushes after edits at depths 2 and 9', partial(dirty_branches, depth=2)),
         'id-queries': ('512 ID hit/miss pairs beside changing duplicate IDs after 3,000 rows', id_queries),
+        'sibling-order': ('4,096 checked adjacent and nonadjacent sibling comparisons at path length 128', sibling_order),
         'child-counts': ('1,024 checked element counts across alternating element and comment mutations on 4,096 children', child_counts),
         'named-spans': ('32,768 retained named spans without animations in a detached tree', named_spans),
         'animation-replacement': ('time to next frame after finishing 4,096 effects, every 16th persisted', animation_replacement),
@@ -6593,6 +6622,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'dirty-deep': 'four checked flushes on separate branches',
               'dirty-shallow': 'four checked flushes on separate branches',
               'id-queries': '16 pairs on a separate tree',
+              'sibling-order': '16 pairs on a separate tree',
               'child-counts': '16 reads in a separate fragment',
               'named-spans': '128 spans in a separate tree',
               'animation-replacement': '64 effects on another target',
@@ -6775,7 +6805,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                 elif workload == 'slot-removal':
                     slot_removal(evaluate, warmup=True)
                 elif workload in ('slot-append', 'slot-pop', 'layout-reads', 'offset-sizes', 'inline-offsets',
-                                  'dirty-deep', 'dirty-shallow', 'id-queries',
+                                  'dirty-deep', 'dirty-shallow', 'id-queries', 'sibling-order',
                                   'scroll-offsets', 'scroll-reads', 'scroll-writes', 'scroll-pairs',
                                   'animation-seeks', 'animation-cancels', 'animation-samples', 'animation-replacement',
                                   'animation-steps', 'animation-sparse', 'named-spans', 'child-counts'):
@@ -7297,6 +7327,8 @@ if __name__ == '__main__':
                            help='repeat the dirty branch check near the root')
     workloads.add_argument('--id-queries', dest='workload', action='store_const', const='id-queries',
                            help='check document ID hits and misses while unrelated duplicate IDs change')
+    workloads.add_argument('--sibling-order', dest='workload', action='store_const', const='sibling-order',
+                           help='compare siblings in a deep tree and verify order after moving one')
     workloads.add_argument('--child-counts', dest='workload', action='store_const', const='child-counts',
                            help='check childElementCount across alternating element and comment edits')
     workloads.add_argument('--named-spans', dest='workload', action='store_const', const='named-spans',
