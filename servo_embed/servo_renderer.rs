@@ -1811,6 +1811,26 @@ mod tests {
             ("document.body.children[1] === document.querySelectorAll('button')[1]", "true"),
             (
                 "(() => {
+                    const root = document.body.appendChild(document.createElement('div'));
+                    root.innerHTML = '<div><input form=owner name=q><input form=owner name=q></div><form id=owner><input id=q name=q></form>';
+                    const form = root.lastChild, group = form.q;
+                    const [a, b, c] = root.querySelectorAll('input');
+                    if (group !== form.elements.namedItem('q') || group.length !== 3) return 'identity';
+                    root.moveBefore(root.firstChild, null);
+                    if (group[0] !== c || group[1] !== a || group[2] !== b) return 'move';
+                    a.name = 'other';
+                    if (group.length !== 2 || form.other !== a) return 'external rename';
+                    b.type = 'image';
+                    if (form.q !== c || group.length !== 1) return 'type';
+                    a.removeAttribute('form');
+                    if (form.other !== undefined) return 'owner';
+                    root.remove();
+                    return true;
+                })()",
+                "true",
+            ),
+            (
+                "(() => {
                     const root = document.createElement('div');
                     root.innerHTML = '<input id=first name=shared><span id=shared></span><svg name=ignored></svg>';
                     const list = root.children;
