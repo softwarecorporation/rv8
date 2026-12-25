@@ -1168,6 +1168,7 @@ LAZY_IMAGE_MINIMUMS = {
 # Static testharness pages only; childnodes-messagechannel-crash.html has no reporter.
 COLLECTION_MINIMUMS = {
     'dom/collections/HTMLCollection-as-prototype.html': 2,
+    'dom/collections/HTMLCollection-attribute-invalidation.window.html': 7,
     'dom/collections/HTMLCollection-delete.html': 4,
     'dom/collections/HTMLCollection-empty-name.html': 7,
     'dom/collections/HTMLCollection-iterator.html': 6,
