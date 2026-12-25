@@ -537,6 +537,10 @@ TABLE_AND_LIST_REFLECTION = {
 
 SMOKE_MINIMUMS = {
     **TABLE_AND_LIST_REFLECTION,
+    'html/semantics/forms/the-meter-element/meter-leading-plus-sign.html': 12,
+    'html/semantics/forms/the-input-element/input-valueasnumber.html': 64,
+    'html/semantics/forms/the-input-element/number.html': 34,
+    'html/semantics/forms/the-input-element/range.html': 25,
     'FileAPI/blob/Blob-array-buffer.any.html': 5,
     'FileAPI/blob/Blob-bytes.any.html': 5,
     'FileAPI/blob/Blob-constructor-dom.window.html': 4,
