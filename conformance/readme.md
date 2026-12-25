@@ -12,6 +12,28 @@ two programs that exchange JSON lines:
 Two programs are needed because Rover's browser automation and Servo require
 different versions of one crate, so they cannot share a dependency graph.
 
+## Review upstream Servo changes
+
+Keep RV8 builds on their recorded fork pin. To review upstream work without
+switching the renderer underneath a build, use a separate Git repository with
+both histories. From the RV8 root, with a recent Git:
+
+```sh
+history=$(mktemp -d)/servo.git
+git clone --bare --filter=blob:none https://github.com/softwarecorporation/servo.git "$history"
+git -C "$history" fetch --filter=blob:none https://github.com/servo/servo.git refs/heads/main
+python3 conformance/servo_intake.py "$history" "$(git rev-parse HEAD:third_party/servo)" FETCH_HEAD
+```
+
+The comparison runs offline. Record both commit IDs from the JSON so the review
+can be repeated. `changed_overlap` lists paths both sides changed since their
+common base. `touched_overlap` also includes non-merge edits later reverted.
+Neither list predicts merge conflicts or catches dependencies across files.
+
+Review a candidate's callers and tests before porting it. Keep upstream authorship
+and the source commit, run relevant WPT and RV8 checks, then publish the tested
+fork commit before updating the RV8 pin. Never push to `servo/servo`.
+
 ## Run
 
 A checkout of Rover must sit beside the RV8 checkout, as `../rover`, from
