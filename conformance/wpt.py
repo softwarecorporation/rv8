@@ -938,6 +938,7 @@ SMOKE_MINIMUMS = {
     'custom-elements/reactions/DOMTokenList.html': 19,
     'dom/nodes/Node-childNodes.html': 6,
     'dom/nodes/Node-cloneNode.html': 135,
+    'dom/nodes/Node-compareDocumentPosition.html': 1444,
     'dom/nodes/Node-lookupNamespaceURI.html': 75,
     'dom/nodes/Node-nodeValue.html': 7,
     'dom/nodes/Node-properties.html': 726,

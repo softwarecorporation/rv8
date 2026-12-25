@@ -4643,6 +4643,34 @@ def form_values(evaluate, iterations=1000, count=200):
     return page_ms, elapsed
 
 
+def range_order(evaluate, count=4096):
+    start = time.perf_counter()
+    result = evaluate('''(count => {
+        const parent = document.createDocumentFragment();
+        for (let i = 0; i < count; i++) parent.appendChild(document.createTextNode('x'));
+        const a = document.createRange(), b = document.createRange();
+        a.setStart(parent.lastChild, 0);
+        b.setStart(parent.lastChild, 0);
+        let correct = 0;
+        const start = performance.now();
+        for (let i = 0; i < 256; i++) {
+            b.setStart(b.startContainer.previousSibling, 0);
+            correct += a.compareBoundaryPoints(0, b) === 1;
+            correct += b.compareBoundaryPoints(0, a) === -1;
+        }
+        const elapsed = performance.now() - start;
+        parent.appendChild(b.startContainer);
+        b.setStart(parent.lastChild, 0);
+        if (a.compareBoundaryPoints(0, b) !== -1) throw Error('stale sibling order');
+        return JSON.stringify([elapsed, correct]);
+    })(''' + str(count) + ')')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, correct = json.loads(result)
+    if correct != 512:
+        raise RuntimeError(f'invalid range order: {result}')
+    return page_ms, elapsed
+
+
 def editable_reads(evaluate, iterations=16384):
     start = time.perf_counter()
     result = evaluate('''(iterations => {
@@ -5647,6 +5675,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'file-lists': ('2,000 detached file inputs and first files reads, empty FileLists checked after page timing', file_lists),
         'file-controls': ('2,000 file inputs appended after reading files, identity checked after page timing', partial(file_lists, connect=True)),
         'form-values': ('200,000 value assignments on 200 connected text/password inputs (90% same, 10% changed), checks after page timing', form_values),
+        'range-order': ('512 checked boundary comparisons walking backward among 4,096 sibling text nodes', range_order),
         'editable-reads': ('16,384 checked isContentEditable reads at depth 64 with 16 ancestor writes', editable_reads),
         'block-depth': ('128 checked width changes through 48 levels with two children each', block_layout),
         'block-width': ('128 checked width changes over eight branches of 12 levels each', partial(block_layout, wide=True)),
@@ -5764,6 +5793,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'file-lists': '50 file inputs, then release warmup inputs and lists',
               'file-controls': '50 connected file inputs, then clear the container and references',
               'form-values': '400 value writes, then clear warmup controls and closure',
+              'range-order': '512 comparisons on a separate 320-node fragment',
               'editable-reads': '2,048 checked reads with both inherited and blocked editing, then reparent',
               'block-depth': 'eight checked resizes on a separate narrow tree',
               'block-width': 'eight checked resizes on a separate wide tree',
@@ -5881,6 +5911,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         page_label, host_label = 'page push/pop and return checks', 'host including identity and cascade checks'
     elif workload == 'css-rule-scan':
         page_label, host_label = 'page scans and checks', 'host including selector mutation checks'
+    elif workload == 'range-order':
+        page_label, host_label = 'page range updates and comparisons', 'host including setup and reorder check'
     elif workload == 'editable-reads':
         page_label, host_label = 'page editability checks and ancestor writes', 'host including construction, reparenting and removal'
     elif workload in ('block-depth', 'block-width'):
@@ -6043,6 +6075,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                 elif workload == 'form-values':
                     form_values(evaluate, 20, 20)
                     evaluate("document.querySelector('main').textContent = ''; delete window.compareFormValues")
+                elif workload == 'range-order':
+                    measure(evaluate, 320)
                 elif workload == 'editable-reads':
                     measure(evaluate, 2048)
                 elif workload in ('block-depth', 'block-width'):
@@ -6362,6 +6396,8 @@ if __name__ == '__main__':
                            help='repeat --file-lists with insertion into the document inside the timer')
     workloads.add_argument('--form-values', dest='workload', action='store_const', const='form-values',
                            help='assign connected text/password values 200,000 times, 90%% unchanged, checking selection and dirty flags')
+    workloads.add_argument('--range-order', dest='workload', action='store_const', const='range-order',
+                           help='compare moving range boundaries near the end of a wide sibling list')
     workloads.add_argument('--editable-reads', dest='workload', action='store_const', const='editable-reads',
                            help='check 16,384 isContentEditable reads across ancestor changes and reparenting')
     workloads.add_argument('--block-depth', dest='workload', action='store_const', const='block-depth',
