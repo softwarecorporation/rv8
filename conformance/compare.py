@@ -252,6 +252,107 @@ def collection_names(evaluate):
     return page_ms, elapsed
 
 
+def slot_flatten(evaluate, warmup=False):
+    reads = 64 if warmup else 8192
+    start = time.perf_counter()
+    result = evaluate('''(reads => {
+        let controls = 0;
+        function check(slot, expected, flatten = true) {
+            const actual = slot.assignedNodes({flatten});
+            if (actual.length !== expected.length) throw Error('wrong flatten length');
+            for (let i = 0; i < expected.length; ++i)
+                if (actual[i] !== expected[i]) throw Error('wrong flatten identity/order at ' + i);
+            ++controls;
+        }
+        for (const mode of ['named', 'manual']) {
+            const host = document.querySelector('main').appendChild(document.createElement('div'));
+            host.hidden = true;
+            try {
+                const root = host.attachShadow({mode: 'open', slotAssignment: mode});
+                const outer = root.appendChild(document.createElement('slot'));
+                outer.name = 'outer';
+                const before = outer.appendChild(document.createTextNode('before'));
+                const inner = outer.appendChild(document.createElement('slot'));
+                inner.name = 'inner';
+                const text = inner.appendChild(document.createTextNode('fallback'));
+                inner.appendChild(document.createComment('ignored'));
+                const element = inner.appendChild(document.createElement('b'));
+                const after = outer.appendChild(document.createTextNode('after'));
+                const a = host.appendChild(document.createElement('i'));
+                const b = host.appendChild(document.createElement('i'));
+                check(outer, [before, text, element, after]);
+                check(outer, [], false);
+                if (mode === 'manual') inner.assign(a, b);
+                else { a.slot = 'inner'; b.slot = 'inner'; }
+                check(outer, [before, a, b, after]);
+                check(inner, [a, b], false);
+                if (mode === 'manual') inner.assign(b, a);
+                else host.prepend(b);
+                check(outer, [before, b, a, after]);
+                if (mode === 'manual') outer.assign(a);
+                else a.slot = 'outer';
+                check(outer, [a]);
+                check(inner, [b]);
+                if (a.assignedSlot !== outer || b.assignedSlot !== inner)
+                    throw Error('wrong assignedSlot after transfer');
+                if (mode === 'manual') { outer.assign(); inner.assign(); }
+                else { a.slot = 'unused'; b.slot = 'unused'; }
+                check(outer, [before, text, element, after]);
+                const extra = inner.appendChild(document.createTextNode('extra'));
+                check(outer, [before, text, element, extra, after]);
+                text.remove();
+                check(outer, [before, element, extra, after]);
+                if (a.assignedSlot !== null || b.assignedSlot !== null)
+                    throw Error('stale assignment after clear');
+            } finally { host.remove(); }
+        }
+        const host = document.querySelector('main').appendChild(document.createElement('div'));
+        host.hidden = true;
+        try {
+            const root = host.attachShadow({mode: 'open'});
+            const slot = root.appendChild(document.createElement('slot'));
+            slot.name = 'selected';
+            const unrelatedSlot = root.appendChild(document.createElement('slot'));
+            unrelatedSlot.name = 'unrelated';
+            const unrelated = Array.from({length: 512}, () => {
+                const child = host.appendChild(document.createElement('span'));
+                child.slot = 'unrelated';
+                return child;
+            });
+            const nodes = Array.from({length: 4}, () => {
+                const child = host.appendChild(document.createElement('i'));
+                child.slot = 'selected';
+                return child;
+            });
+            check(slot, nodes);
+            check(unrelatedSlot, unrelated, false);
+            let matches = 0;
+            const start = performance.now();
+            for (let i = 0; i < reads; ++i) {
+                const actual = slot.assignedNodes({flatten: true});
+                if (actual.length !== 4 || actual[0] !== nodes[0] || actual[1] !== nodes[1] ||
+                    actual[2] !== nodes[2] || actual[3] !== nodes[3])
+                    throw Error('incorrect timed flatten at ' + i);
+                ++matches;
+            }
+            const elapsed = performance.now() - start;
+            nodes[1].slot = 'unrelated';
+            check(slot, [nodes[0], nodes[2], nodes[3]]);
+            check(unrelatedSlot, unrelated.concat(nodes[1]), false);
+            nodes[1].slot = 'selected';
+            host.prepend(nodes[3]);
+            check(slot, [nodes[3], nodes[0], nodes[1], nodes[2]]);
+            if (host.childNodes.length !== 516) throw Error('wrong host size');
+            return JSON.stringify([elapsed, matches, controls, unrelated.length]);
+        } finally { host.remove(); }
+    })(''' + str(reads) + ')')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, *checks = json.loads(result)
+    if checks != [reads, 25, 512] or not page_ms >= 0:
+        raise RuntimeError(f'invalid flattened slot reads: {result}')
+    return page_ms, elapsed
+
+
 def manual_slots(evaluate, warmup=False):
     cycles = 8 if warmup else 1024
     start = time.perf_counter()
@@ -4105,6 +4206,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         'registry-parse': ('parse 12,288 built-in elements after registering 1,024 custom elements outside timing', registry_parse),
         'registry-names': ('32,768 getName hit/miss pairs; round trip includes 1,024 custom element definitions', registry_names),
         'registry-upgrades': ('register 1,024 definitions with one pending upgrade after 8,192 ordinary elements', registry_upgrades),
+        'slot-flatten': ('8,192 assignedNodes({flatten:true}) reads of four selected nodes among 512 unrelated host children; every result identity/order checked, nested named/manual fallback and assignment mutations checked outside page timing', slot_flatten),
         'manual-slots': ('4,096 manual assign calls alternating four Element/Text nodes between two slots among 512 populated unrelated slots; counts, identities and final order checked after page timing', manual_slots),
         'slot-renames': ('8,192 slot name changes with immediate assignedSlot reads across four groups of 16 children', slot_renames),
         'slot-removal': ('128 leaf slot removals with immediate assignedSlot reads among 128 populated unrelated slots; 512 assignments checked before and after timing', slot_removal),
@@ -4190,6 +4292,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
     }[workload]
     warmup = {'encoding': '500 encodeInto calls', 'clone': '100 structuredClone calls',
               'evaluations': '20 sequential calls',
+              'slot-flatten': '64 checked reads plus full mutation controls on separate fixtures, removed',
               'manual-slots': '32 assign calls on a separate fixture with 512 unrelated slots, fully checked and removed',
               'slot-removal': '8 removals on a separate fixture with 128 unrelated slots, fully checked and removed',
               'shadow-insert': '8 insertions on a separate full-size fixture, fully checked and removed',
@@ -4266,6 +4369,8 @@ def compare(runners, workload, rounds, cached_import_batches=1):
     page_label, host_label = 'page', 'round trip'
     if workload == 'evaluations':
         page_label, host_label = 'page clock including automation', 'host round trips'
+    elif workload == 'slot-flatten':
+        page_label, host_label = 'page flattened reads and checks', 'host including setup, mutation controls and cleanup'
     elif workload == 'manual-slots':
         page_label, host_label = 'page synchronous assign calls', 'host including setup, checks and removal'
     elif workload == 'slot-removal':
@@ -4341,6 +4446,8 @@ def compare(runners, workload, rounds, cached_import_batches=1):
             with runners[name]() as (pid, evaluate):
                 if workload == 'evaluations':
                     evaluations(evaluate, 20)
+                elif workload == 'slot-flatten':
+                    slot_flatten(evaluate, warmup=True)
                 elif workload == 'manual-slots':
                     manual_slots(evaluate, warmup=True)
                 elif workload == 'slot-removal':
@@ -4539,6 +4646,8 @@ if __name__ == '__main__':
                            help='look up registered and unknown custom element constructors')
     workloads.add_argument('--registry-upgrades', dest='workload', action='store_const', const='registry-upgrades',
                            help='register custom elements after parsing a large document')
+    workloads.add_argument('--slot-flatten', dest='workload', action='store_const', const='slot-flatten',
+                           help='time 8,192 flattened reads of four selected nodes among 512 unrelated host children; verify nested fallback and named/manual assignment mutations')
     workloads.add_argument('--manual-slots', dest='workload', action='store_const', const='manual-slots',
                            help='reassign four nodes between two manual slots among 512 unrelated slots')
     workloads.add_argument('--slot-renames', dest='workload', action='store_const', const='slot-renames',
