@@ -839,6 +839,7 @@ SMOKE_MINIMUMS = {
     'css/cssom/cssstyledeclaration-csstext-setter.window.html': 9,
     'css/cssom/cssstyledeclaration-custom-properties.html': 1,
     'css/cssom/cssstyledeclaration-registered-custom-properties.html': 2,
+    'css/cssom/rv8-late-property-registration.html': 1,
     'css/cssom/cssstyledeclaration-mutability.html': 3,
     'css/cssom/style-properties-prototypes.html': 8,
     'css/cssom/escape.html': 10,
