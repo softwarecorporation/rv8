@@ -537,6 +537,9 @@ TABLE_AND_LIST_REFLECTION = {
 
 SMOKE_MINIMUMS = {
     **TABLE_AND_LIST_REFLECTION,
+    'html/semantics/tabular-data/the-table-element/table-rows.html': 5,
+    'html/semantics/tabular-data/the-table-element/table-insertRow.html': 3,
+    'html/semantics/tabular-data/the-table-element/remove-row.html': 6,
     'html/semantics/forms/the-meter-element/meter-leading-plus-sign.html': 12,
     'html/semantics/forms/the-input-element/input-valueasnumber.html': 64,
     'html/semantics/forms/the-input-element/number.html': 34,
