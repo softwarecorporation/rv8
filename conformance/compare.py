@@ -4770,6 +4770,33 @@ def inline_css_text(evaluate, warmup=False):
     return page_ms, elapsed
 
 
+def slotted_style(evaluate, warmup=False):
+    if warmup:
+        evaluate('''(() => {
+            const host = document.querySelector('main');
+            const shadow = host.attachShadow({mode: 'open'});
+            shadow.innerHTML = '<slot name="x"></slot>';
+            const child = host.appendChild(document.createElement('div'));
+            child.slot = 'x';
+            let leaf = child;
+            for (let i = 0; i < 128; ++i) leaf = leaf.appendChild(document.createElement('span'));
+            const style = getComputedStyle(leaf);
+            const first = style.item(0);
+            if (!first || child.assignedSlot !== shadow.firstChild) throw Error('missing slotted style');
+            void leaf.offsetWidth;
+            window.readSlottedStyle = count => {
+                const start = performance.now();
+                for (let i = 0; i < count; ++i)
+                    if (style.item(0) !== first) throw Error('lost property at ' + i);
+                return String(performance.now() - start);
+            };
+        })()''')
+    count = 64 if warmup else 4096
+    start = time.perf_counter()
+    page_ms = float(evaluate(f'window.readSlottedStyle({count})'))
+    return page_ms, (time.perf_counter() - start) * 1000
+
+
 def computed_names(evaluate, warmup=False):
     if warmup:
         evaluate('''(() => {
@@ -6521,6 +6548,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'style-fragments': ('512 edits to the last of 258 text nodes with live padding checks', style_fragments),
         'keyframe-writes': ('256 equivalent keyframe edits with live animation reads, then change and restore', keyframe_writes),
         'computed-names': ('50 computed style enumerations with 512 custom properties, all names checked after timing', computed_names),
+        'slotted-style': ('4,096 checked item(0) reads on a retained computed style 128 levels below a slotted child', slotted_style),
         'css-style-churn': ('1,600 unique 65-rule style blocks, checking computed margins after each insertion and removal', css_style_churn),
         'collections': ('20,000 distinct NodeLists with alternating selectors and indexed reads', collections),
         'events': ('20,000 Event constructions, own isTrusted descriptors and value checks', events),
@@ -6674,6 +6702,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'style-fragments': '16 edits on the same stylesheet',
               'keyframe-writes': '16 equivalent writes on a separate paused animation',
               'computed-names': '2 enumerations on the same element',
+              'slotted-style': '64 reads on the same leaf',
               'css-style-churn': '20 distinct warmup blocks',
               'string-churn': '128 disjoint attribute values',
               'attribute-names': 'prepare detached HTML and SVG elements and run 5,000 checked lookups',
@@ -7006,7 +7035,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                     text_writes(evaluate, 100)
                     evaluate('delete window.compareTextWrites')
                 elif workload in ('css-adoption', 'empty-style', 'rule-presence', 'css-rule-scan', 'css-style-churn', 'computed-names',
-                                  'inline-css-text', 'keyframe-writes', 'style-fragments',
+                                  'inline-css-text', 'keyframe-writes', 'style-fragments', 'slotted-style',
                                   'font-check', 'font-repeat', 'font-subsets', 'font-overlap', 'font-demand', 'font-rules', 'string-churn', 'parsed-attributes', 'attribute-names', 'text-lengths',
                                   'text-siblings', 'text-arguments', 'wide-getters'):
                     measure(evaluate, warmup=True)
@@ -7342,6 +7371,8 @@ if __name__ == '__main__':
                            help='alternate equivalent keyframe selectors and check a live paused animation')
     workloads.add_argument('--computed-names', dest='workload', action='store_const', const='computed-names',
                            help='enumerate computed style 50 times with 512 custom properties and verify every name')
+    workloads.add_argument('--slotted-style', dest='workload', action='store_const', const='slotted-style',
+                           help='read a retained computed property name below a slotted subtree')
     workloads.add_argument('--css-style-churn', dest='workload', action='store_const', const='css-style-churn',
                            help='insert and remove 1,600 unique stylesheets and check the cascade after every change')
     workloads.add_argument('--selectors', dest='workload', action='store_const', const='selectors',
