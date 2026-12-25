@@ -873,6 +873,7 @@ SMOKE_MINIMUMS = {
     'dom/traversal/TreeWalker-basic.html': 6,
     'dom/traversal/TreeWalker-currentNode.html': 4,
     'dom/traversal/TreeWalker-nextNode-detached-currentNode.window.html': 3,
+    'dom/traversal/TreeWalker-nextNode-root-boundary.window.html': 2,
     'dom/traversal/TreeWalker-previousNodeLastChildReject.html': 1,
     'dom/traversal/TreeWalker-previousSiblingLastChildSkip.html': 1,
     'dom/traversal/TreeWalker-realm.html': 2,
