@@ -3434,6 +3434,30 @@ def query_appends(evaluate, count=2048):
     return page_ms, elapsed
 
 
+def layout_reads(evaluate, warmup=False):
+    count = 64 if warmup else 4096
+    start = time.perf_counter()
+    result = evaluate('''(count => {
+        const host = document.body.appendChild(document.createElement('div'));
+        try {
+            host.style.cssText = 'position:absolute;left:7px;top:11px;width:180px';
+            host.innerHTML = '<div style="width:50%;height:29px"></div>';
+            const child = host.firstChild, live = getComputedStyle(child);
+            const start = performance.now();
+            for (let i = 0; i < count; ++i) {
+                const wide = (i & 128) !== 0;
+                if (i % 128 === 0) host.style.width = wide ? '274px' : '186px';
+                const expected = wide ? 137 : 93;
+                if (live.width !== expected + 'px' || child.offsetWidth !== expected ||
+                    child.getBoundingClientRect().right !== expected + 7)
+                    throw Error('stale style or geometry at ' + i);
+            }
+            return String(performance.now() - start);
+        } finally { host.remove(); }
+    })(''' + str(count) + ')')
+    return float(result), (time.perf_counter() - start) * 1000
+
+
 def scroll_reads(evaluate, warmup=False, move=False):
     count = 64 if warmup else (1024 if move else 8192)
     start = time.perf_counter()
@@ -6072,6 +6096,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'drag-files': ('256 DataTransfer.files metadata reads for a 128 KiB file', drag_files),
         'handlers': ('5,000 detached buttons with onclick attributes, 1,000 direct handler calls', handlers),
         'frames': ('50 sequential same-origin iframe loads', frames),
+        'layout-reads': ('4,096 checked style, offset and bounding box reads across 32 parent resizes', layout_reads),
         'scroll-reads': ('8,192 checked reads of the last of 2,048 scroll boxes, then verify movement and insertion', scroll_reads),
         'scroll-writes': ('1,024 checked moves of the last of 2,048 scroll boxes', lambda evaluate, warmup=False: scroll_reads(evaluate, warmup, move=True)),
         'scroll-offsets': ('1,024 instant element scrolls checking both coordinates after each move', scroll_offsets),
@@ -6205,6 +6230,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'drag-files': '8 reads on a separate drag data store',
               'handlers': '50 detached buttons and 10 direct handler calls',
               'frames': '3 iframe loads',
+              'layout-reads': '64 checked triples in a separate subtree',
               'scroll-reads': '64 reads in a separate tree',
               'scroll-writes': '64 moves in a separate tree',
               'scroll-offsets': '64 checked scrolls in a separate box',
@@ -6380,7 +6406,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                     manual_slots(evaluate, warmup=True)
                 elif workload == 'slot-removal':
                     slot_removal(evaluate, warmup=True)
-                elif workload in ('slot-append', 'slot-pop', 'scroll-offsets', 'scroll-reads', 'scroll-writes'):
+                elif workload in ('slot-append', 'slot-pop', 'layout-reads', 'scroll-offsets', 'scroll-reads', 'scroll-writes'):
                     measure(evaluate, warmup=True)
                 elif workload == 'shadow-insert':
                     shadow_insert(evaluate, warmup=True)
@@ -6881,6 +6907,8 @@ if __name__ == '__main__':
                            help='measure detached buttons with identical onclick attributes and invoke every fifth handler directly')
     workloads.add_argument('--frames', dest='workload', action='store_const', const='frames',
                            help='navigate one iframe through 50 local documents, then remove it')
+    workloads.add_argument('--layout-reads', dest='workload', action='store_const', const='layout-reads',
+                           help='read live style and geometry repeatedly between parent width changes')
     workloads.add_argument('--scroll-reads', dest='workload', action='store_const', const='scroll-reads',
                            help='read the last scroll box repeatedly, then change its offset and insert a sibling')
     workloads.add_argument('--scroll-writes', dest='workload', action='store_const', const='scroll-writes',
