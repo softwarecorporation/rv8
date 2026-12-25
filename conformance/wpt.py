@@ -1187,6 +1187,8 @@ COLLECTION_MINIMUMS = {
     'dom/lists/DOMTokenList-value.html': 1,
     'dom/nodes/NodeList-Iterable.html': 8,
     'dom/nodes/NodeList-live-mutations.window.html': 4,
+    'html/semantics/rellist-feature-detection.html': 4,
+    'html/semantics/document-metadata/the-link-element/link-rellist.html': 1,
     'html/dom/elements/global-attributes/dataset.html': 8,
     'html/dom/elements/global-attributes/dataset-binding.window.html': 4,
     'html/dom/elements/global-attributes/dataset-delete.html': 9,
