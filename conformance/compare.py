@@ -3434,6 +3434,28 @@ def query_appends(evaluate, count=2048):
     return page_ms, elapsed
 
 
+def scroll_offsets(evaluate, warmup=False):
+    count = 64 if warmup else 1024
+    start = time.perf_counter()
+    result = evaluate('''(count => {
+        const box = document.body.appendChild(document.createElement('div'));
+        box.style.cssText = 'width:100px;height:100px;overflow:scroll';
+        box.innerHTML = '<div style="width:500px;height:500px"></div>';
+        try {
+            if (box.scrollHeight !== 500) throw Error('missing scroll area');
+            const start = performance.now();
+            for (let i = 0; i < count; i++) {
+                const left = 17 + i % 13, top = 31 + i % 9;
+                box.scrollTo({left, top, behavior: 'instant'});
+                if (box.scrollLeft !== left || box.scrollTop !== top)
+                    throw Error('wrong scroll position at ' + i);
+            }
+            return String(performance.now() - start);
+        } finally { box.remove(); }
+    })(''' + str(count) + ')')
+    return float(result), (time.perf_counter() - start) * 1000
+
+
 def frame_size(evaluate, iterations=8192):
     start = time.perf_counter()
     result = evaluate('''(n => {
@@ -6021,6 +6043,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'drag-files': ('256 DataTransfer.files metadata reads for a 128 KiB file', drag_files),
         'handlers': ('5,000 detached buttons with onclick attributes, 1,000 direct handler calls', handlers),
         'frames': ('50 sequential same-origin iframe loads', frames),
+        'scroll-offsets': ('1,024 instant element scrolls checking both coordinates after each move', scroll_offsets),
         'frame-size': ('8,192 checked iframe viewport size reads with 16 alternating widths', frame_size),
         'frame-count': ('100,000 window.length reads with 16 child frames', frame_count),
         'images': ('1,000 detached Image constructions and dimension checks (no src)', images),
@@ -6151,6 +6174,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'drag-files': '8 reads on a separate drag data store',
               'handlers': '50 detached buttons and 10 direct handler calls',
               'frames': '3 iframe loads',
+              'scroll-offsets': '64 checked scrolls in a separate box',
               'frame-size': '1,024 checked dimension pairs in the same iframe',
               'frame-count': '16 blank frames and 1,000 warmup reads',
               'srcset': '10 warmup images', 'srcset-short': '10 warmup images',
@@ -6323,7 +6347,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                     manual_slots(evaluate, warmup=True)
                 elif workload == 'slot-removal':
                     slot_removal(evaluate, warmup=True)
-                elif workload in ('slot-append', 'slot-pop'):
+                elif workload in ('slot-append', 'slot-pop', 'scroll-offsets'):
                     measure(evaluate, warmup=True)
                 elif workload == 'shadow-insert':
                     shadow_insert(evaluate, warmup=True)
@@ -6824,6 +6848,8 @@ if __name__ == '__main__':
                            help='measure detached buttons with identical onclick attributes and invoke every fifth handler directly')
     workloads.add_argument('--frames', dest='workload', action='store_const', const='frames',
                            help='navigate one iframe through 50 local documents, then remove it')
+    workloads.add_argument('--scroll-offsets', dest='workload', action='store_const', const='scroll-offsets',
+                           help='move an element scrollport and verify both coordinates after every move')
     workloads.add_argument('--frame-size', dest='workload', action='store_const', const='frame-size',
                            help='read a retained iframe VisualViewport across parent resizes')
     workloads.add_argument('--frame-count', dest='workload', action='store_const', const='frame-count',
