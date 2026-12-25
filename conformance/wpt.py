@@ -941,7 +941,7 @@ SMOKE_MINIMUMS = {
     'html/dom/documents/dom-tree-accessors/Document.body.html': 26,
     'html/semantics/forms/the-label-element/label-attributes.sub.html': 20,
     'html/semantics/forms/the-label-element/labelable-elements.html': 26,
-    'html/semantics/forms/the-label-element/control-tree-order.html': 3,
+    'html/semantics/forms/the-label-element/control-tree-order.html': 4,
     'html/semantics/forms/the-option-element/option-element-constructor.html': 11,
     'html/semantics/scripting-1/the-script-element/module/imports.html': 5,
     'html/semantics/scripting-1/the-script-element/module/duplicated-imports-1.html': 1,

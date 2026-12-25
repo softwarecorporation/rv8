@@ -4268,6 +4268,41 @@ def pattern_values(evaluate, iterations=20000):
     return page_ms, elapsed
 
 
+def explicit_labels(evaluate, iterations=2048):
+    start = time.perf_counter()
+    result = evaluate('''(count => {
+        const root = document.querySelector('main');
+        root.innerHTML = '<div>other</div>'.repeat(2048);
+        const first = root.appendChild(document.createElement('label'));
+        const second = root.appendChild(document.createElement('label'));
+        const input = root.appendChild(document.createElement('input'));
+        first.htmlFor = 'first-control';
+        second.htmlFor = 'second-control';
+        input.id = first.htmlFor;
+        const labels = input.labels;
+        const start = performance.now();
+        for (let i = 0; i < count; ++i) {
+            const expected = i % 128 < 64 ? second : first;
+            if (i % 64 === 0) input.id = expected.htmlFor;
+            if (labels.length !== 1 || labels.item(0) !== expected)
+                throw Error('wrong explicit label at ' + i);
+        }
+        const elapsed = performance.now() - start;
+        second.htmlFor = input.id;
+        root.prepend(second);
+        if (labels.length !== 2 || labels.item(0) !== second || labels.item(1) !== first)
+            throw Error('stale label order');
+        root.textContent = '';
+        if (labels.length !== 0) throw Error('detached labels');
+        return elapsed;
+    })(''' + str(iterations) + ')')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms = float(result)
+    if not page_ms >= 0:
+        raise RuntimeError(f'invalid explicit labels timing: {result}')
+    return page_ms, elapsed
+
+
 def implicit_labels(evaluate, iterations=2048):
     start = time.perf_counter()
     result = evaluate('''(count => {
@@ -4805,6 +4840,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                            partial(fractional, rotating=True)),
         'pattern-values': ('20,000 changing value assignments and patternMismatch reads on one connected text input', pattern_values),
         'implicit-labels': ('2,048 live labels length/item pairs and 32 moves among 2,048 unrelated siblings', implicit_labels),
+        'explicit-labels': ('2,048 live labels length/item pairs and 32 ID changes among 2,048 unrelated siblings', explicit_labels),
         'label-control': ('2,560 label.control hit/miss pairs among 512 unrelated nodes, 20 ID mutations; every hit identity and null miss checked, replacement and removal controls outside page timing', label_control),
         'file-labels': ('10,000 changing multiple assignments on 100 connected empty file inputs, per-toggle readback and final identity checks', file_labels),
         'drag-files': ('256 DataTransfer.files metadata reads for a 128 KiB file', drag_files),
@@ -4897,6 +4933,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'rotating-rects': '5,000 disjoint warmup values, then release warmup rectangles and closure',
               'pattern-values': '100 writes, then remove warmup input and closure',
               'implicit-labels': '128 reads and two moves on a separate fixture, then clear',
+              'explicit-labels': '128 reads and two ID changes on a separate fixture, then clear',
               'label-control': '256 checked hit/miss pairs and mutation controls on a separate fixture, then clear',
               'file-labels': '400 toggles, then clear warmup controls and closure',
               'drag-files': '8 reads on a separate drag data store',
@@ -4980,6 +5017,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         page_label, host_label = 'page scans and checks', 'host including selector mutation checks'
     elif workload == 'implicit-labels':
         page_label, host_label = 'page label checks and moves', 'host including setup, removal and cleanup'
+    elif workload == 'explicit-labels':
+        page_label, host_label = 'page label checks and ID changes', 'host including setup, reorder and cleanup'
     elif workload == 'label-control':
         page_label, host_label = 'page control reads, ID mutations and checks (zero = below clock resolution)', 'host including replacement and removal checks, excluding setup'
     elif workload in ('font-check', 'font-repeat', 'font-subsets', 'font-overlap'):
@@ -5120,6 +5159,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                     evaluate("document.querySelector('main').textContent = ''; delete window.comparePatternValues")
                 elif workload == 'implicit-labels':
                     implicit_labels(evaluate, 128)
+                elif workload == 'explicit-labels':
+                    explicit_labels(evaluate, 128)
                 elif workload == 'label-control':
                     label_control(evaluate, 256)
                     evaluate("document.querySelector('main').textContent = ''; delete window.compareLabelControl")
@@ -5392,6 +5433,8 @@ if __name__ == '__main__':
                            help='change a connected text input value 20,000 times and read patternMismatch on its retained validity state')
     workloads.add_argument('--implicit-labels', dest='workload', action='store_const', const='implicit-labels',
                            help='read retained labels while moving an id-less input between wrapping labels')
+    workloads.add_argument('--explicit-labels', dest='workload', action='store_const', const='explicit-labels',
+                           help='read retained labels while switching a connected input between two IDs')
     workloads.add_argument('--label-control', dest='workload', action='store_const', const='label-control',
                            help='check repeated label.control hit identities and null misses among 512 unrelated nodes with ID mutations')
     workloads.add_argument('--file-labels', dest='workload', action='store_const', const='file-labels',
