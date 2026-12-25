@@ -948,6 +948,11 @@ SMOKE_MINIMUMS = {
     'html/dom/documents/dom-tree-accessors/nameditem-07.html': 11,
     'html/dom/documents/dom-tree-accessors/nameditem-08.html': 2,
     'html/dom/documents/dom-tree-accessors/nameditem-mixed-collection.html': 1,
+    'domparsing/DOMParser-parseFromString-html.html': 10,
+    'domparsing/DOMParser-parseFromString-encoding.html': 4,
+    'domparsing/DOMParser-parseFromString-stylesheets.html': 6,
+    SCRIPT_ELEMENT + 'execution-timing/106-defer-import.html': 1,
+    SCRIPT_ELEMENT + 'execution-timing/106-defer-noimport.html': 1,
     'html/semantics/forms/the-label-element/label-attributes.sub.html': 20,
     'html/semantics/forms/the-label-element/labelable-elements.html': 26,
     'html/semantics/forms/the-label-element/control-tree-order.html': 4,
@@ -1519,6 +1524,12 @@ class Handler(BaseHTTPRequestHandler):
             # an unexpanded fixture or turn a timing assertion into a false pass.
             self.send_error(400)
             return
+        elif name in (SCRIPT_ELEMENT + 'execution-timing/css/background.css',
+                      SCRIPT_ELEMENT + 'execution-timing/css/import.css') and url.query:
+            if parse_qs(url.query, keep_blank_values=True) != {'pipe': ['trickle(d2)']}:
+                self.send_error(400)
+                return
+            delay = 2
         elif name == SCRIPT_ELEMENT + 'module/resources/slow-module.js' and url.query:
             params = parse_qs(url.query, keep_blank_values=True)
             if params.pop('unique', []) not in ([], ['1'], ['2']) or params != {'pipe': ['trickle(d2)']}:
