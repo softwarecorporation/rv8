@@ -4,10 +4,9 @@ RV8 is a multi-process browser **engine** (Servo rendering + V8 JS through `js_s
 
 ## Build and test
 
-Two sibling checkouts are needed. CI (`.github/workflows/ci.yml`) sets up both.
+Run `git submodule update --init --recursive` to check out the pinned Servo fork. CI (`.github/workflows/ci.yml`) checks out the same revision. Cargo resolves the optional `gpui` dependency from the registry.
 
-- The Servo submodule `third_party/servo`, pinned to a commit of the `rover-gates` branch of `softwarecorporation/servo`. That branch adds the V8 binding bridge to the `rv8` branch: `git submodule update --init third_party/servo`.
-- A crepuscularity checkout at `../crepuscularity`, at commit `9f211477389c2bff4ad56639eb5646ba313015d7`. RV8 depends on `crepuscularity-gpui` by path. The crate is optional and is only compiled with the `chrome` feature, but cargo still loads its manifest, so `Cargo.lock` resolves only with that commit beside the checkout.
+`third_party/servo` tracks `softwarecorporation/servo` on `main` for explicit updates. For a normal build, use the recorded pin without `--remote`. Before pushing an RV8 pin, verify that the fork's remote `main` contains the tested Servo commit.
 
 ```bash
 cargo build
