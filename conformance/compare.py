@@ -410,6 +410,35 @@ def collection_ends(evaluate, warmup=False, *, attributes=False):
     return page_ms, elapsed
 
 
+def radio_selection(evaluate, warmup=False):
+    count = 24 if warmup else 480
+    start = time.perf_counter()
+    result = evaluate('''(count => {
+        const host = document.body.appendChild(document.createElement('div'));
+        host.innerHTML = '<span></span>'.repeat(128) + '<input type=radio required name=q>'.repeat(12);
+        const radios = host.querySelectorAll('input');
+        const validity = radios[0].validity;
+        if (!validity.valueMissing) throw Error('empty required group is valid');
+        let matches = 0;
+        const start = performance.now();
+        for (let i = 0; i < count; ++i) {
+            const index = i % 12;
+            radios[index].checked = true;
+            matches += radios[index].checked && !radios[(index + 11) % 12].checked && !validity.valueMissing;
+        }
+        const elapsed = performance.now() - start;
+        radios[11].checked = false;
+        if (!validity.valueMissing || host.querySelector(':checked')) throw Error('stale selection');
+        host.remove();
+        return JSON.stringify([elapsed, matches]);
+    })(''' + str(count) + ')')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, matches = json.loads(result)
+    if matches != count or not page_ms >= 0:
+        raise RuntimeError(f'invalid radio selection: {result}')
+    return page_ms, elapsed
+
+
 def meter_updates(evaluate, warmup=False, *, clamped=False):
     count = 256 if warmup else 4096
     start = time.perf_counter()
@@ -5326,6 +5355,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'collection-names': ('32,768 namedItem hits and misses on 1,024 live children with 32 ID changes', collection_names),
         'collection-ends': ('4,096 indexed identity and length reads on a retained detached class collection, alternating inward: 0, 4095, 1, 4094, ...; bounds, reorder, removal, class and ID mutations checked outside page timing', collection_ends),
         'collection-attributes': ('4,096 data-noise writes on a nonmatching b, each followed by tail identity and length checks on a retained detached class collection of 4,096 matches; bounds, reorder, removal, class and ID mutations checked outside page timing', partial(collection_ends, attributes=True)),
+        'radio-selection': ('480 selections among 12 required radios beside 128 spans, checking new and prior selection and live validity', radio_selection),
         'meter-updates': ('4096 connected meter writes across three regions with checked value reads', meter_updates),
         'meter-clamped': ('4096 distinct consecutive meter writes above max with checked value reads', partial(meter_updates, clamped=True)),
         'table-section-rows': ('512 repeated tbody.rows length and tail item checks on 128 detached rows, two cells per row and two spans per cell; mutation controls outside page timing', table_section_rows),
@@ -5454,6 +5484,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'token-noops': '256 checked iterations on a separate element',
               'collection-ends': '32 checked inward reads and length checks on a separate detached fixture, with full bounds and mutation controls',
               'collection-attributes': '32 warmup writes with tail and length checks on a separate detached fixture, with full bounds and mutation controls',
+              'radio-selection': '24 warmup selections in a separate group',
               'meter-updates': '256 warmup writes on a separate meter',
               'meter-clamped': '256 warmup writes on a separate meter',
               'table-section-rows': '128 checked iterations on a separate 32-row fixture, with full mutation controls',
@@ -5570,6 +5601,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         page_label, host_label = 'page inward reads and length checks (zero = below clock resolution)', 'host including setup and mutation controls'
     elif workload == 'collection-attributes':
         page_label, host_label = 'page data-noise writes and tail and length checks (zero = below clock resolution)', 'host including setup and mutation controls'
+    elif workload == 'radio-selection':
+        page_label, host_label = 'page selections and checks', 'host including setup, deselection and removal'
     elif workload in ('meter-updates', 'meter-clamped'):
         page_label, host_label = 'page writes and checks', 'host including setup, max expansion and removal'
     elif workload in ('table-section-rows', 'table-section-rows-retained'):
@@ -5681,7 +5714,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
             with runners[name]() as (pid, evaluate):
                 if workload == 'evaluations':
                     evaluations(evaluate, 20)
-                elif workload in ('token-noops', 'token-reads', 'sparse-iterator', 'collection-ends', 'collection-attributes', 'meter-updates', 'meter-clamped', 'table-section-rows', 'table-section-rows-retained', 'matrix-dictionary', 'slot-flatten', 'slot-wide', 'caret-rects'):
+                elif workload in ('token-noops', 'token-reads', 'sparse-iterator', 'collection-ends', 'collection-attributes', 'radio-selection', 'meter-updates', 'meter-clamped', 'table-section-rows', 'table-section-rows-retained', 'matrix-dictionary', 'slot-flatten', 'slot-wide', 'caret-rects'):
                     measure(evaluate, warmup=True)
                 elif workload == 'manual-slots':
                     manual_slots(evaluate, warmup=True)
@@ -5909,6 +5942,8 @@ if __name__ == '__main__':
                            help='read 4,096 class matches from alternating ends inward, timing indexed identity and length checks; verify bounds and mutations outside page timing')
     workloads.add_argument('--collection-attributes', dest='workload', action='store_const', const='collection-attributes',
                            help='write data-noise 4,096 times on a nonmatching b, checking class collection tail identity and length after each write; verify bounds and mutations outside page timing')
+    workloads.add_argument('--radio-selection', dest='workload', action='store_const', const='radio-selection',
+                           help='cycle through a required radio group, checking selection and validity')
     workloads.add_argument('--meter-updates', dest='workload', action='store_const', const='meter-updates',
                            help='write and read a connected meter across all three regions')
     workloads.add_argument('--meter-clamped', dest='workload', action='store_const', const='meter-clamped',
