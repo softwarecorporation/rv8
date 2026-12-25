@@ -830,16 +830,25 @@ def registry_parse(evaluate):
     return page_ms, elapsed
 
 
-def range_text(evaluate, *, length=4096):
+def range_text(evaluate, *, length=4096, tail=False):
     start = time.perf_counter()
-    result = evaluate('''(length => {
+    result = evaluate('''((length, tail) => {
         const root = document.createElement('div');
-        root.style.cssText = 'font:16px/24px monospace;white-space:pre;text-transform:uppercase';
+        root.style.cssText = 'font:16px/24px monospace;white-space:pre';
+        if (!tail) root.style.textTransform = 'uppercase';
         root.textContent = 'abcdefgh'.repeat(512);
         document.body.appendChild(root);
         const range = document.createRange();
         range.selectNodeContents(root.firstChild);
-        range.setEnd(root.firstChild, length);
+        if (tail) {
+            const full = range.getBoundingClientRect();
+            range.setStart(root.firstChild, root.firstChild.length - length);
+            const suffix = range.getBoundingClientRect();
+            if (Math.abs(full.right - suffix.right) > 0.1 || suffix.left <= full.left)
+                throw Error('selection does not end at the final glyph');
+        } else {
+            range.setEnd(root.firstChild, length);
+        }
         const initial = range.getBoundingClientRect();
         const start = performance.now();
         let matches = 0;
@@ -850,7 +859,7 @@ def range_text(evaluate, *, length=4096):
         const elapsed = performance.now() - start;
         root.remove();
         return JSON.stringify([elapsed, matches, initial.width]);
-    })(''' + str(length) + ')')
+    })(''' + str(length) + ',' + json.dumps(tail) + ')')
     elapsed = (time.perf_counter() - start) * 1000
     page_ms, matches, width = json.loads(result)
     if matches != 8192 or not 7.8 < width / length < 12.3 or not page_ms > 0:
@@ -4615,6 +4624,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'range-bounds': ('100 shrinking Range bounding boxes across 512 rendered text rows', range_bounds),
         'range-text': ('8,192 whole-node Range bounds on a 4,096-character uppercase line', range_text),
         'range-prefix': ('8,192 Range bounds for the first 32 of 4,096 uppercase characters', partial(range_text, length=32)),
+        'range-suffix': ('8,192 Range bounds for the last 32 of 4,096 ASCII characters', partial(range_text, length=32, tail=True)),
         'registry-parse': ('parse 12,288 built-in elements after registering 1,024 custom elements outside timing', registry_parse),
         'registry-names': ('32,768 getName hit/miss pairs; round trip includes 1,024 custom element definitions', registry_names),
         'registry-upgrades': ('register 1,024 definitions with one pending upgrade after 8,192 ordinary elements', registry_upgrades),
@@ -5097,6 +5107,8 @@ if __name__ == '__main__':
                            help='read whole-node Range bounds on a long uppercase line')
     workloads.add_argument('--range-prefix', dest='workload', action='store_const', const='range-prefix',
                            help='read a short selection at the start of a long uppercase line')
+    workloads.add_argument('--range-suffix', dest='workload', action='store_const', const='range-suffix',
+                           help='read a short selection at the end of a long ASCII line')
     workloads.add_argument('--registry-parse', dest='workload', action='store_const', const='registry-parse',
                            help='parse ordinary HTML after populating the custom element registry')
     workloads.add_argument('--registry-names', dest='workload', action='store_const', const='registry-names',
