@@ -530,7 +530,13 @@ STREAM_MINIMUMS = {
     'streams/writable-streams/write.any.html': 13,
 }
 
+TABLE_AND_LIST_REFLECTION = {
+    'html/dom/reflection-grouping.html': 5358,
+    'html/dom/reflection-tabular.html': 6116,
+}
+
 SMOKE_MINIMUMS = {
+    **TABLE_AND_LIST_REFLECTION,
     'FileAPI/blob/Blob-array-buffer.any.html': 5,
     'FileAPI/blob/Blob-bytes.any.html': 5,
     'FileAPI/blob/Blob-constructor-dom.window.html': 4,
@@ -568,6 +574,10 @@ SMOKE_MINIMUMS = {
     'custom-elements/reactions/customized-builtins/HTMLMetaElement.html': 6,
     'custom-elements/reactions/customized-builtins/HTMLParamElement.html': 4,
     'custom-elements/reactions/customized-builtins/HTMLMediaElement.html': 28,
+    'custom-elements/reactions/customized-builtins/HTMLLIElement.html': 6,
+    'custom-elements/reactions/customized-builtins/HTMLOListElement.html': 6,
+    'custom-elements/reactions/customized-builtins/HTMLTableCellElement.html': 16,
+    'custom-elements/reactions/customized-builtins/HTMLTableColElement.html': 2,
     'custom-elements/reactions/customized-builtins/HTMLSourceElement.html': 10,
     'html/semantics/embedded-content/media-elements/loading-the-media-resource/resource-selection-candidate-remove-onerror.html': 1,
     'custom-elements/CustomElementRegistry.html': 46,
@@ -1111,15 +1121,14 @@ SEARCH_PARAMS_MINIMUMS = {
     'url/urlsearchparams-stringifier.any.html': 14,
 }
 REFLECTION_MINIMUMS = {
+    **TABLE_AND_LIST_REFLECTION,
     'html/dom/reflection-embedded.html': 8922,
     'html/dom/reflection-forms-weekmonth.html': 1579,
     'html/dom/reflection-forms.html': 8271,
-    'html/dom/reflection-grouping.html': 5358,
     'html/dom/reflection-metadata.html': 3110,
     'html/dom/reflection-misc.html': 4877,
     'html/dom/reflection-obsolete.html': 2621,
     'html/dom/reflection-sections.html': 5604,
-    'html/dom/reflection-tabular.html': 6116,
     'html/dom/reflection-text.html': 10202,
 }
 URL_MINIMUMS = {
