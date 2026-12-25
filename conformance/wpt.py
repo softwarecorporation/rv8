@@ -1155,6 +1155,7 @@ SMOKE_MINIMUMS = {
     'dom/nodes/MutationObserver-disconnect.html': 2,
     'dom/nodes/MutationObserver-takeRecords.html': 3,
     'dom/nodes/MutationObserver-callback-arguments.html': 1,
+    'content-security-policy/nonce-hiding/dangling-html-or-body.html': 2,
     'content-security-policy/nonce-hiding/nonce-hiding-move-document.html': 1,
     'content-security-policy/nonce-hiding/nonces.html': 44,
     'content-security-policy/nonce-hiding/nonces-css-selector.html': 9,
