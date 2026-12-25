@@ -934,6 +934,7 @@ SMOKE_MINIMUMS = {
     'css/css-typed-om/factory-duration.html': 2,
     'css/css-typed-om/factory-frequency.html': 2,
     'css/css-typed-om/factory-font-relative-length.html': 12,
+    'css/css-typed-om/rv8-calc-sums.html': 8,
     'css/css-typed-om/rv8-unit-conversions.html': 3,
     'css/css-typed-om/stylevalue-subclasses/numeric-objects/add-two-types.tentative.html': 7,
     'css/css-typed-om/stylevalue-subclasses/numeric-objects/arithmetic.tentative.html': 67,
