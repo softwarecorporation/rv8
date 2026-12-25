@@ -817,7 +817,6 @@ impl ServoRenderer {
     fn wait_for_input(&self, webview: &WebView, id: InputEventId) {
         let pending = &self.delegate.pending_input;
         pending.set(Some(id));
-        self.frame_ready.store(true, Ordering::Relaxed);
         self.tick();
         webview.paint();
         let _ = self.pump_until(|| pending.get().is_none(), Duration::from_secs(3));
