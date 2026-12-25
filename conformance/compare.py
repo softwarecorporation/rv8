@@ -4421,6 +4421,36 @@ def live_tags(evaluate, iterations=20000):
     return page_ms, elapsed
 
 
+def observer_disconnect(evaluate, count=8192):
+    start = time.perf_counter()
+    result = evaluate('''(count => {
+        const nodes = Array.from({length: count}, () => document.createElement('i'));
+        const observer = new MutationObserver(() => {});
+        const other = new MutationObserver(() => {});
+        for (const node of nodes) observer.observe(node, {attributes: true});
+        const last = nodes[count - 1];
+        other.observe(last, {attributes: true});
+        nodes[0].id = 'before';
+        if (observer.takeRecords().length !== 1) throw Error('missing registration');
+        nodes[0].id = 'queued';
+        const start = performance.now();
+        observer.disconnect();
+        const elapsed = performance.now() - start;
+        for (const node of nodes) node.id = 'after';
+        if (observer.takeRecords().length || other.takeRecords().length !== 1)
+            throw Error('disconnect changed the wrong registrations');
+        observer.disconnect();
+        observer.observe(last, {attributes: true});
+        last.id = 'again';
+        if (observer.takeRecords().length !== 1 || other.takeRecords().length !== 1)
+            throw Error('observer did not reconnect');
+        other.disconnect();
+        observer.disconnect();
+        return String(elapsed);
+    })(''' + str(count) + ')')
+    return float(result), (time.perf_counter() - start) * 1000
+
+
 def observer(evaluate, iterations=10000):
     # Build both detached trees, strings and observer outside both timers.
     result = evaluate('''(() => {
@@ -6724,6 +6754,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'selectors': ('16,000 querySelector/matches/closest calls alternating four complex selectors on six detached elements', selectors),
         'live-tags': ('20,000 alternating getElementsByTagName calls on one detached root with live mutation checks', live_tags),
         'observer': ('10,000 unrelated text data changes at depth 100 with a live detached MutationObserver', observer),
+        'observer-disconnect': ('disconnect one observer from 8,192 nodes; host includes setup, mutation checks and re-registration', observer_disconnect),
         'text-lengths': ('60,000 checked UTF-16 lengths across 600 replacements and 600 appends', text_lengths),
         'text-tail': ('200 insertion and deletion pairs before the last character of 65,538 UTF-16 units with a live Range', text_tail),
         'text-siblings': ('32,768 checked textContent reads across 32 detached elements with 128 Text children each', text_siblings),
@@ -6888,6 +6919,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'selectors': '200 selector calls, then release warmup detached DOM closure',
               'live-tags': '80 tag calls, then release warmup detached DOM closure',
               'observer': '100 changes, then disconnect and release warmup observer and trees',
+              'observer-disconnect': 'disconnect from 64 separate nodes',
               'text-lengths': '300 checked length reads on the same detached text node',
               'text-siblings': '1,024 checked textContent reads on the same detached elements',
               'wide-getters': '64 checked reads on the same two nodes',
@@ -7245,6 +7277,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                 elif workload == 'observer':
                     observer(evaluate, 100)
                     evaluate('window.compareObserverCleanup(); "cleared"')
+                elif workload == 'observer-disconnect':
+                    observer_disconnect(evaluate, 64)
                 elif workload == 'text-writes':
                     text_writes(evaluate, 100)
                     evaluate('delete window.compareTextWrites')
@@ -7554,6 +7588,8 @@ if __name__ == '__main__':
                            help='repeat detached getElementsByTagName calls and validate indexed identities and prior live results after mutations')
     workloads.add_argument('--observer', dest='workload', action='store_const', const='observer',
                            help='change unrelated detached text data 10,000 times at depth 100 with a live MutationObserver and validate records')
+    workloads.add_argument('--observer-disconnect', dest='workload', action='store_const', const='observer-disconnect',
+                           help='disconnect a MutationObserver from 8,192 nodes and check pending and future records')
     workloads.add_argument('--text-lengths', dest='workload', action='store_const', const='text-lengths',
                            help='read live text lengths across replacements and astral appends')
     workloads.add_argument('--text-siblings', dest='workload', action='store_const', const='text-siblings',
