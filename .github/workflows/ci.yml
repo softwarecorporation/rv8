@@ -48,6 +48,7 @@ jobs:
           GALLIUM_DRIVER: "llvmpipe"
         run: |
           cargo test --features servo-render servo_v8_linking_smoke
+          cargo test --features servo-render --lib page_read_bounds_sibling_walks
           python3 conformance/wpt.py --renderer target/debug/rv8-conformance-renderer
       - name: Release build (default)
         run: cargo build --release

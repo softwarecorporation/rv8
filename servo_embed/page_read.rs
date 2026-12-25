@@ -24,10 +24,9 @@ pub const SCRIPT: &str = r#"function (width, height) {
     return type ? String(type).toLowerCase() : 'text';
   }
 
-  function roleOf(element) {
+  function roleOf(element, tag) {
     var role = element.getAttribute('role');
     if (role) return String(role).trim().toLowerCase();
-    var tag = element.tagName.toLowerCase();
     if (tag === 'a') return element.hasAttribute('href') ? 'link' : '';
     if (tag === 'button') return 'button';
     if (tag === 'textarea') return 'textbox';
@@ -44,10 +43,9 @@ pub const SCRIPT: &str = r#"function (width, height) {
     return '';
   }
 
-  function nameOf(element) {
+  function nameOf(element, tag) {
     var name = clean(element.getAttribute('aria-label'));
     if (name) return name;
-    var tag = element.tagName.toLowerCase();
     if (tag === 'img') return clean(element.getAttribute('alt'));
     if (tag === 'input') {
       if (BUTTON_TYPES[inputType(element)]) return clean(element.value);
@@ -56,34 +54,43 @@ pub const SCRIPT: &str = r#"function (width, height) {
     return clean(element.textContent).slice(0, 200);
   }
 
-  // Where an element sits in the page: from the body's child down to it, the
-  // tag and the number the element has among its siblings with that tag.
+  var items = [];
+  var positions = new Map();
+
+  // Visits are in tree order. Advance each parent's cursor only when a visible
+  // item needs a path, counting hidden siblings too. Reuse shared ancestors.
   function pathOf(element) {
     var parts = [];
-    for (var node = element; node && node.nodeType === 1 && node !== document.body;
-         node = node.parentElement) {
-      var position = 1;
-      for (var sibling = node.previousElementSibling; sibling;
-           sibling = sibling.previousElementSibling) {
-        if (sibling.tagName === node.tagName) position += 1;
+    for (var node = element; node && node !== document.body; node = parent) {
+      var parent = node.parentElement;
+      var cursor = positions.get(parent);
+      if (!cursor) {
+        cursor = { last: null, counts: Object.create(null) };
+        positions.set(parent, cursor);
       }
-      parts.unshift(node.tagName.toLowerCase() + ':' + position);
+      while (cursor.last !== node) {
+        cursor.last = cursor.last ? cursor.last.nextElementSibling : parent.firstElementChild;
+        if (!cursor.last) throw Error('Page changed during read');
+        var name = cursor.last.tagName;
+        cursor.counts[name] = (cursor.counts[name] || 0) + 1;
+      }
+      var tag = node.tagName;
+      parts.push(tag.toLowerCase() + ':' + cursor.counts[tag]);
     }
-    return parts.join('/');
+    return parts.reverse().join('/');
   }
 
-  var items = [];
-
   function visit(element) {
-    var role = roleOf(element);
+    var tag = element.tagName.toLowerCase();
+    var role = roleOf(element, tag);
     if (role) {
       var rect = element.getBoundingClientRect();
       if (rect.width >= 1 && rect.height >= 1 && rect.right > 0 && rect.bottom > 0 &&
           rect.left < width && rect.top < height) {
         items.push({
           role: role,
-          name: nameOf(element),
-          tag: element.tagName.toLowerCase(),
+          name: nameOf(element, tag),
+          tag: tag,
           x: rect.left,
           y: rect.top,
           width: rect.width,

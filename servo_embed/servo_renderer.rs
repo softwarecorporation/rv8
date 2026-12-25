@@ -1781,6 +1781,32 @@ mod tests {
     }
 
     #[test]
+    fn page_read_bounds_sibling_walks() -> Result<(), String> {
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate("data:text/html,<body></body>")?;
+        // Count sibling reads instead of timing the machine running the test.
+        renderer.evaluate_script_sync(r#"(() => {
+            document.body.innerHTML = '<section></section><section><button hidden>Skip</button><i></i>'
+                + '<button style="position:absolute;top:0;left:0">Next</button>'.repeat(64) + '</section>';
+            window.steps = 0;
+            for (const button of document.querySelectorAll('button')) {
+                for (const key of ['previousElementSibling', 'nextElementSibling']) {
+                    const sibling = button[key];
+                    Object.defineProperty(button, key, {get() { ++window.steps; return sibling; }});
+                }
+            }
+        })()"#)?;
+        let read = renderer.read_page()?;
+        assert_eq!(read.items.len(), 64);
+        for (index, item) in read.items.iter().enumerate() {
+            assert_eq!(item.path, format!("section:2/button:{}", index + 2));
+        }
+        let steps = renderer.evaluate_script_sync("window.steps")?;
+        assert!(steps.parse::<usize>().unwrap() <= 3 * read.items.len(), "{steps} sibling reads");
+        Ok(())
+    }
+
+    #[test]
     fn page_read_matches_the_frame() {
         let exe = std::env::current_exe().expect("current exe");
         if std::env::var_os("RV8_CHILD_TEST_PAGE_READ").is_some() {
