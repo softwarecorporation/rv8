@@ -1017,6 +1017,12 @@ SMOKE_MINIMUMS = {
     'html/semantics/scripting-1/the-template-element/reflect-html-for.tentative.html': 364,
     SCRIPT_ELEMENT + 'execution-timing/106-defer-import.html': 1,
     SCRIPT_ELEMENT + 'execution-timing/106-defer-noimport.html': 1,
+    SCRIPT_ELEMENT + 'execution-timing/131.html': 1,
+    SCRIPT_ELEMENT + 'execution-timing/137.html': 1,
+    SCRIPT_ELEMENT + 'execution-timing/138.html': 1,
+    SCRIPT_ELEMENT + 'execution-timing/141.html': 1,
+    SCRIPT_ELEMENT + 'execution-timing/143.html': 1,
+    'html/syntax/parsing/unclosed-svg-script.html': 5,
     'html/semantics/forms/the-label-element/label-attributes.sub.html': 20,
     'html/semantics/forms/the-label-element/labelable-elements.html': 26,
     'html/semantics/forms/the-label-element/control-tree-order.html': 4,
@@ -1207,7 +1213,16 @@ COLLECTION_MINIMUMS = {
     'svg/linking/scripted/a.type-getter-01.svg': 2,
     'svg/linking/scripted/a.type-getter-02.svg': 2,
     'svg/linking/scripted/a.type-setter-01.svg': 1,
+    'svg/linking/scripted/href-script-element.html': 3,
+    'svg/linking/scripted/href-script-element-markup.html': 1,
     'svg/linking/scripted/rellist-feature-detection.svg': 1,
+    'svg/linking/scripted/xlink-href-compat.html': 12,
+    'svg/scripted/script-invalid-script-type.html': 1,
+    'svg/scripted/script-runs-in-shadow-tree.html': 1,
+    'svg/interact/script-common.html': 1,
+    'svg/interact/script-load-error-events.html': 5,
+    'svg/types/scripted/SVGElement.className-01.svg': 1,
+    'trusted-types/trusted-types-svg-script-set-href.html': 18,
 }
 STORAGE_PROPERTY_MINIMUMS = {
     'webstorage/defineProperty.window.html': 12,
@@ -1517,11 +1532,11 @@ class Handler(BaseHTTPRequestHandler):
         fixture = runpy.run_path(str(WPT / 'fetch/api/resources/inspect-headers.py'))
         self.send_fixture(*fixture['main'](request, None))
 
-    def send_fixture(self, headers, body):
+    def send_fixture(self, headers, body, status=200):
         if any(b'\r' in field or b'\n' in field for pair in headers for field in pair):
             self.send_error(400)
             return
-        self.send_response(200)
+        self.send_response(status)
         for key, value in headers:
             self.send_header(key.decode('latin-1'), value.decode('latin-1'))
         self.send_header('Content-Length', str(len(body)))
@@ -1679,6 +1694,18 @@ class Handler(BaseHTTPRequestHandler):
                 content_type, body = 'text/json', b'{"hello": "world"}'
             else:
                 content_type, body = 'application/javascript', b"export default 'hello';"
+        elif name == 'svg/interact/resources/load-error-events.py':
+            params = parse_qs(url.query, keep_blank_values=True)
+            test = params.get('test', [''])[0]
+            delay = params.get('delay', ['0'])[0]
+            if not re.fullmatch(r'[a-zA-Z0-9_]+', test) or delay not in ('0', '1'):
+                self.send_error(400)
+                return
+            fixture = runpy.run_path(str(WPT / name))
+            request = SimpleNamespace(GET=FixtureQuery({b'test': test.encode(), b'delay': delay.encode()}))
+            status, headers, body = fixture['main'](request, None)
+            self.send_fixture(headers, body, status)
+            return
         elif name in (SCRIPT_ELEMENT + 'json-module/load-error-events.py',
                       SCRIPT_ELEMENT + 'css-module/resources/load-error-events.py'):
             test = parse_qs(url.query).get('test', [''])[0]
