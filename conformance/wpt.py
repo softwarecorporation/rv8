@@ -1152,6 +1152,8 @@ SMOKE_MINIMUMS = {
     'dom/nodes/MutationObserver-disconnect.html': 2,
     'dom/nodes/MutationObserver-takeRecords.html': 3,
     'dom/nodes/MutationObserver-callback-arguments.html': 1,
+    'content-security-policy/nonce-hiding/nonce-hiding-move-document.html': 1,
+    'content-security-policy/nonce-hiding/svgscript-nonces-hidden.html': 9,
     'html/semantics/text-level-semantics/the-wbr-element/wbr-soft-wrap.html': 3,
     'shadow-dom/assign-slottables-after-removing-shadow-tree-from-document.html': 1,
     'shadow-dom/build-deep-detached-shadow-then-append-text.html': 1,
@@ -1786,11 +1788,11 @@ def script_dependency(script, value):
     return '/' + quote(str(path.relative_to(WPT)))
 
 
-def window_headers(script):
-    """WPT wrappers load headers from the underlying script, not .html."""
-    if local_file(script + '.sub.headers'):
-        raise ValueError(f'{script}: unsupported substituted headers')
-    path = local_file(script + '.headers')
+def static_headers(source):
+    """WPT wrappers inherit headers from the script; static pages use their own."""
+    if local_file(source + '.sub.headers'):
+        raise ValueError(f'{source}: unsupported substituted headers')
+    path = local_file(source + '.headers')
     headers = []
     if path:
         for line in path.read_text(encoding='utf-8').splitlines():
@@ -1799,10 +1801,11 @@ def window_headers(script):
             key, separator, value = line.partition(':')
             key, value = key.strip(), value.strip()
             if (not separator or key.lower() not in {
-                    'cross-origin-opener-policy', 'cross-origin-embedder-policy'}
+                    'cross-origin-opener-policy', 'cross-origin-embedder-policy',
+                    'content-security-policy', 'content-type'}
                     or not value or '{{' in value
                     or any(ord(c) < 32 or ord(c) > 126 for c in value)):
-                raise ValueError(f'{script}: unsupported header {line}')
+                raise ValueError(f'{source}: unsupported header {line}')
             headers.append((key, value))
     return headers
 
@@ -2136,10 +2139,12 @@ class Handler(BaseHTTPRequestHandler):
                 b'{{domains[]}}', b'localhost').replace(
                 b'{{domains[www]}}', b'www.localhost').replace(
                 b'{{ports[http][0]}}', str(self.server.server_port).encode('ascii'))
+        headers = self.server.generated_headers.get(name, [])
         self.send_response(200)
-        self.send_header('Content-Type', content_type)
+        if not any(key.lower() == 'content-type' for key, _ in headers):
+            self.send_header('Content-Type', content_type)
         self.send_header('Content-Length', str(len(body)))
-        for key, value in self.server.generated_headers.get(name, []):
+        for key, value in headers:
             self.send_header(key, value)
         self.end_headers()
         if delay:
@@ -2459,7 +2464,7 @@ done();'''.encode()
             if not Path(page).is_absolute() and local_file(script):
                 try:
                     generated[page], variants = window_page(script)
-                    generated_headers[page] = window_headers(script)
+                    generated_headers[page] = static_headers(script)
                     pages.extend(page + variant for variant in variants or [''])
                 except ValueError as error:
                     parser.error(str(error))
@@ -2467,6 +2472,10 @@ done();'''.encode()
         path = page.partition('?')[0]
         if Path(path).is_absolute() or not path.endswith(('.html', '.htm', '.xhtml', '.svg')) or not local_file(path):
             parser.error(f'expected a local WPT HTML, XHTML or SVG file or .any.html/.window.html URL: {page}')
+        try:
+            generated_headers[path] = static_headers(path)
+        except ValueError as error:
+            parser.error(str(error))
         pages.append(page)
     if (args.selection is URL_MINIMUMS or args.selection is INDEXEDDB_MINIMUMS) and sorted(pages) != sorted(args.selection):
         parser.error('URL variants differ from the pinned WPT suite')
