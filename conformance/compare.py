@@ -4777,6 +4777,28 @@ def range_delete(evaluate, count=2048):
     return page_ms, elapsed
 
 
+def range_tail(evaluate, count=4096):
+    start = time.perf_counter()
+    result = evaluate('''(count => {
+        const parent = document.createDocumentFragment();
+        for (let i = 0; i < count; ++i) parent.append('x');
+        const range = document.createRange();
+        range.selectNodeContents(parent);
+        const start = performance.now();
+        for (let i = count; i; --i) {
+            parent.lastChild.remove();
+            if (range.endOffset !== i - 1) throw Error('stale endpoint at ' + i);
+        }
+        return JSON.stringify([performance.now() - start, parent.childNodes.length,
+            range.collapsed && range.startContainer === parent && range.startOffset === 0]);
+    })(''' + str(count) + ')')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, remaining, collapsed = json.loads(result)
+    if remaining or not collapsed or not page_ms >= 0:
+        raise RuntimeError(f'invalid tail removal: {result}')
+    return page_ms, elapsed
+
+
 def range_order(evaluate, count=4096):
     start = time.perf_counter()
     result = evaluate('''(count => {
@@ -5815,6 +5837,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'form-values': ('200,000 value assignments on 200 connected text/password inputs (90% same, 10% changed), checks after page timing', form_values),
         'editing-spaces': ('64 space/letter insertions after a 4,096-character prefix and emoji', editing_spaces),
         'range-delete': ('16 checked two-node deletions near the start of 2,048 siblings', range_delete),
+        'range-tail': ('4,096 last-child removals with a live Range endpoint check each time', range_tail),
         'range-order': ('512 checked boundary comparisons walking backward among 4,096 sibling text nodes', range_order),
         'editable-reads': ('16,384 checked isContentEditable reads at depth 64 with 16 ancestor writes', editable_reads),
         'block-depth': ('128 checked width changes through 48 levels with two children each', block_layout),
@@ -5939,6 +5962,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'form-values': '400 value writes, then clear warmup controls and closure',
               'editing-spaces': '64 pairs with a 320-character prefix and emoji',
               'range-delete': '16 deletions on a separate 320-node fragment',
+              'range-tail': '320 checked removals from a separate fragment',
               'range-order': '512 comparisons on a separate 320-node fragment',
               'editable-reads': '2,048 checked reads with both inherited and blocked editing, then reparent',
               'block-depth': 'eight checked resizes on a separate narrow tree',
@@ -6067,6 +6091,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         page_label, host_label = 'page insertions and input events', 'host including setup, text and caret checks and removal'
     elif workload == 'range-delete':
         page_label, host_label = 'page deletions and checks', 'host including fragment setup and tail check'
+    elif workload == 'range-tail':
+        page_label, host_label = 'page removals and endpoint checks', 'host including fragment setup and collapse check'
     elif workload == 'range-order':
         page_label, host_label = 'page range updates and comparisons', 'host including setup and reorder check'
     elif workload == 'editable-reads':
@@ -6231,7 +6257,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                 elif workload == 'form-values':
                     form_values(evaluate, 20, 20)
                     evaluate("document.querySelector('main').textContent = ''; delete window.compareFormValues")
-                elif workload in ('range-order', 'range-delete', 'editing-spaces'):
+                elif workload in ('range-order', 'range-delete', 'range-tail', 'editing-spaces'):
                     measure(evaluate, 320)
                 elif workload == 'editable-reads':
                     measure(evaluate, 2048)
@@ -6564,6 +6590,8 @@ if __name__ == '__main__':
                            help='insert alternating spaces and letters in a long editable text node')
     workloads.add_argument('--range-delete', dest='workload', action='store_const', const='range-delete',
                            help='delete small ranges near the start of a wide sibling list')
+    workloads.add_argument('--range-tail', dest='workload', action='store_const', const='range-tail',
+                           help='remove the last child repeatedly and check a live Range after each removal')
     workloads.add_argument('--range-order', dest='workload', action='store_const', const='range-order',
                            help='compare moving range boundaries near the end of a wide sibling list')
     workloads.add_argument('--editable-reads', dest='workload', action='store_const', const='editable-reads',
