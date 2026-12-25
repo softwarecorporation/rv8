@@ -1338,6 +1338,8 @@ SMOKE_MINIMUMS = {
     'web-animations/animation-model/combining-effects/clamping-001.html': 12,
     'web-animations/animation-model/keyframe-effects/background-shorthand.html': 1,
     'web-animations/animation-model/keyframe-effects/computed-keyframes-shorthands.html': 1,
+    'web-animations/animation-model/keyframe-effects/effect-value-context.html': 5,
+    'web-animations/animation-model/keyframe-effects/effect-value-context-filling.html': 14,
     'web-animations/animation-model/keyframe-effects/effect-value-overlapping-keyframes.html': 2,
     'web-animations/animation-model/keyframe-effects/effect-value-replaced-animations.html': 5,
     'web-animations/animation-model/keyframe-effects/keyframe-exceptions.html': 3,
