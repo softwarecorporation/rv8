@@ -417,6 +417,7 @@ impl ServoRenderer {
         preferences.dom_composition_event_enabled = true;
         preferences.dom_offscreen_canvas_enabled = true;
         preferences.dom_adoptedstylesheet_enabled = true;
+        preferences.dom_fontface_enabled = true;
         preferences.dom_indexeddb_enabled = cfg!(feature = "experimental-indexeddb");
 
         // One pending wake covers every message until the next spin. Keep the
