@@ -832,7 +832,7 @@ SMOKE_MINIMUMS = {
     'shadow-dom/imperative-slot-fallback-clear.html': 2,
     'shadow-dom/imperative-slot-initial-fallback.html': 2,
     'shadow-dom/manual-slot-transfer-order.html': 1,
-    'shadow-dom/named-slot-insertion.html': 1,
+    'shadow-dom/named-slot-insertion.html': 2,
     'shadow-dom/offsetParent-across-shadow-boundaries.html': 22,
     'shadow-dom/offsetTop-offsetLeft-across-shadow-boundaries.html': 3,
     'shadow-dom/slot-flatten-nested-reassignment.html': 2,
