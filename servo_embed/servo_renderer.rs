@@ -715,11 +715,15 @@ impl ServoRenderer {
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
-        let resized = (self.width, self.height) != (width.max(1), height.max(1));
-        self.width = width.max(1);
-        self.height = height.max(1);
+        let size = PhysicalSize::new(width.max(1), height.max(1));
+        let resized = (self.width, self.height) != (size.width, size.height);
+        if !resized && self.rendering_context.size() == size {
+            return;
+        }
+        self.width = size.width;
+        self.height = size.height;
         if let Some(webview) = &self.webview {
-            webview.resize(PhysicalSize::new(self.width, self.height));
+            webview.resize(size);
         }
         if resized {
             self.frame_ready.store(false, Ordering::Relaxed);
