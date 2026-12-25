@@ -216,7 +216,8 @@ renderer, records `ERROR` with the observed RSS and continues with a fresh
 process. This is a sampled safety budget, not a hard limit or a memory
 benchmark. It does not apply to Playwright reference browsers.
 The exit status is zero only if every page passes. `--dom-nodes` selects every
-top-level HTML file in `dom/nodes` containing `testharnessreport.js`.
+top-level HTML file in `dom/nodes` containing `testharnessreport.js` and
+the window wrappers for `.window.js` and `.any.js` tests there.
 The six `NodeList-static-length-getter-tampered` pages and the smoke tests
 for live Range updates declare a long WPT timeout.
 `--events` selects those HTML pages plus `.any.js` and `.window.js` in
@@ -504,8 +505,8 @@ and event identity on each dispatch. After timing, the runner checks unchanged
 values, validity and backward selections, and rejects any input or change event.
 Warmup sends 500 events to a separate form and removes it before sampling RSS.
 
-Use `--touch-lists --baseline .amp/in/renderer67` for 50 warmup and 5,000 timed
-`document.createEvent('TouchEvent')` calls. The timed loop retains each event
+Use `--touch-lists` for 50 warmup and 5,000 timed
+`new TouchEvent('')` calls. The timed loop retains each event
 in an array and checks only its initial Event properties; it never reads
 `touches`, `targetTouches` or `changedTouches`. After page timing, the first
 and last events must each expose three distinct empty TouchLists. Repeated
@@ -514,9 +515,8 @@ shared. Each list must have length zero, `item(0) === null` and no indexed
 element. Event identities are also checked after page timing. Host time
 includes these checks. The measured array remains reachable for loaded RSS;
 warmup references are cleared before warm RSS, without forcing collection.
-This workload requires RV8-to-RV8 `--baseline` comparison: desktop Chromium
-and Firefox reject this `createEvent` API, while WebKit returns null TouchLists.
-For example, run `python3 conformance/compare.py target/release/rv8-conformance-renderer --touch-lists --baseline .amp/in/renderer67`.
+Use Chromium (the default) or a baseline with the constructor. The tested
+desktop Firefox and WebKit builds do not support this constructor.
 
 For equivalent work across engines, `--drag-events` runs the same loop with
 `document.createEvent('DragEvent')`. After timing it checks distinct identities

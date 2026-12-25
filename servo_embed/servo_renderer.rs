@@ -3345,7 +3345,7 @@ mod tests {
                 text.initTextEvent('textInput', true, true, window, 'あ');
                 document.body.addEventListener('textInput', () => text.initTextEvent('changed'), {once: true});
                 document.body.dispatchEvent(text);
-                const touch = document.createEvent('TouchEvent');
+                const touch = new TouchEvent('touchstart');
                 const lists = [touch.touches, touch.targetTouches, touch.changedTouches];
                 return drag instanceof MouseEvent && drag.target === null && drag.clientX === 42 &&
                     drag.dataTransfer === transfer && text instanceof UIEvent && text.data === 'あ' &&

@@ -4588,7 +4588,7 @@ def create_events(evaluate, iterations=5000, *, interface):
         const events = [];
         const start = performance.now();
         for (let i = 0; i < n; ++i) {
-            const event = document.createEvent(name);
+            const event = name === 'TouchEvent' ? new TouchEvent('') : document.createEvent(name);
             if (!(event instanceof Event) || event.type !== '' ||
                 event.bubbles !== false || event.cancelable !== false ||
                 event.composed !== false || event.defaultPrevented !== false ||
@@ -6553,7 +6553,7 @@ if __name__ == '__main__':
     workloads.add_argument('--drag-events', dest='workload', action='store_const', const='drag-events',
                            help='measure 5,000 retained createEvent DragEvents and validate their defaults')
     workloads.add_argument('--touch-lists', dest='workload', action='store_const', const='touch-lists',
-                           help='measure 5,000 retained createEvent TouchEvents without timed TouchList reads (requires --baseline)')
+                           help='measure 5,000 retained TouchEvent constructors without timed TouchList reads')
     workloads.add_argument('--file-lists', dest='workload', action='store_const', const='file-lists',
                            help='create 2,000 detached file inputs and read their empty FileLists')
     workloads.add_argument('--file-controls', dest='workload', action='store_const', const='file-controls',
@@ -6627,9 +6627,6 @@ if __name__ == '__main__':
         parser.error('--cached-import-batches must be positive')
     if args.cached_import_batches != 1 and args.workload != 'cached-imports':
         parser.error('--cached-import-batches requires --cached-imports')
-    if args.workload == 'touch-lists' and not args.baseline:
-        parser.error('--touch-lists requires --baseline; desktop Chromium and Firefox reject '
-                     'createEvent("TouchEvent") and WebKit returns null TouchLists')
     if args.baseline and filecmp.cmp(args.binary, args.baseline, shallow=False):
         print('Warning: identical renderer binaries. These pairs measure noise, not a change.')
     print('RV8:', args.binary)

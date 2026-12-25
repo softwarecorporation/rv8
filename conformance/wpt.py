@@ -982,6 +982,10 @@ SMOKE_MINIMUMS = {
     'dom/nodes/CharacterData-surrogates.html': 8,
     'dom/nodes/Node-normalize.html': 4,
     'dom/nodes/Node-normalize-live-boundaries.html': 3,
+    'dom/nodes/Document-createEvent-touchevent.window.html': 3,
+    'touch-events/expose-legacy-touch-event-apis.html': 16,
+    'touch-events/historical.html': 8,
+    'touch-events/touch-touchevent-constructor.html': 5,
     'dom/nodes/Text-constructor.html': 16,
     'dom/nodes/Text-joined-code-units.html': 4,
     'dom/nodes/Text-splitText.html': 6,
@@ -2090,7 +2094,7 @@ def main():
     parser.add_argument('pages', nargs='*', help='paths relative to WPT tests/')
     suites = parser.add_mutually_exclusive_group()
     suites.add_argument('--dom-nodes', action='store_true',
-                        help='run dom/nodes HTML pages that include the WPT reporter')
+                        help='run dom/nodes reporter HTML pages and window scripts')
     suites.add_argument('--ranges', action='store_const', dest='selection', const=RANGE_MINIMUMS,
                         help='run pinned DOM Range and StaticRange pages, including both shadow modes')
     suites.add_argument('--cssom', action='store_const', dest='static_directory', const='css/cssom',
@@ -2204,13 +2208,13 @@ def main():
             directory = 'encoding'
         elif args.static_directory:
             directory = args.static_directory
-        scripts = ('.any.js', '.window.js') if args.static_directory else ('.any.js',)
+        scripts = ('.any.js', '.window.js') if args.static_directory or args.dom_nodes else ('.any.js',)
         for path in sorted((WPT / directory).glob('*')):
             if not args.dom_nodes and '.https.' in path.name:
                 continue
             if args.static_directory and ('.sub.' in path.name or '-manual.' in path.name):
                 continue
-            if not args.dom_nodes and path.name.endswith(scripts):
+            if path.name.endswith(scripts):
                 args.pages.append(str(path.relative_to(WPT).with_suffix('.html')))
             elif not args.encoding and path.suffix == '.html' and b'testharnessreport.js' in path.read_bytes():
                 args.pages.append(str(path.relative_to(WPT)))
