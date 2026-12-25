@@ -2264,6 +2264,17 @@ mod tests {
                 "Z",
             ),
             (
+                "(() => {
+                    const meter = document.createElement('meter');
+                    meter.min = Number.MAX_VALUE;
+                    const equal = meter.optimum === Number.MAX_VALUE;
+                    meter.max = Number.MAX_VALUE;
+                    meter.min = -Number.MAX_VALUE;
+                    return equal && meter.optimum === 0 && meter.getAttribute('min') === String(meter.min);
+                })()",
+                "true",
+            ),
+            (
                 "window.getComputedStyle(document.getElementById('one')).display",
                 "inline-block",
             ),
