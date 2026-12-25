@@ -670,6 +670,7 @@ SMOKE_MINIMUMS = {
     'css/cssom-view/caret-position-source.html': 6,
     'css/cssom-view/range-client-rects-boundaries.html': 5,
     'css/cssom-view/range-client-rects-surrogate-indexing.html': 1,
+    'css/css-text/line-break/line-break-anywhere-graphemes.html': 2,
     'css/css-text/overflow-wrap/overflow-wrap-anywhere-span-002.html': 1,
     'css/css-text/overflow-wrap/overflow-wrap-break-word-keep-all-001.html': 2,
     'css/css-text/overflow-wrap/overflow-wrap-break-word-long-crash.html': 1,
