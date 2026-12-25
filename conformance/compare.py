@@ -763,29 +763,31 @@ def manual_slots(evaluate, warmup=False):
     return page_ms, elapsed
 
 
-def slot_append(evaluate, warmup=False):
+def slot_append(evaluate, warmup=False, *, late=False):
     count = 32 if warmup else 512
     start = time.perf_counter()
-    result = evaluate('''(count => {
+    result = evaluate('''((count, late) => {
         const host = document.createElement('div');
         document.querySelector('main').appendChild(host);
         try {
             const root = host.attachShadow({mode: 'open'});
             const fallback = root.appendChild(document.createElement('slot'));
+            if (late) fallback.name = 'other';
             const named = root.appendChild(document.createElement('slot'));
             named.name = 'items';
             const duplicate = root.appendChild(document.createElement('slot'));
             duplicate.name = 'items';
             const nodes = Array.from({length: count}, (_, i) => {
-                if (i % 4 === 0) return document.createTextNode('text');
+                if (!late && i % 4 === 0) return document.createTextNode('text');
                 const node = document.createElement('span');
-                if (i % 2) node.slot = 'items';
+                if (!late && i % 2) node.slot = 'items';
                 return node;
             });
             let matches = 0;
             const start = performance.now();
             for (let i = 0; i < count; ++i) {
                 host.appendChild(nodes[i]);
+                if (late) nodes[i].slot = i % 2 ? 'items' : 'other';
                 if (nodes[i].assignedSlot === (i % 2 ? named : fallback)) ++matches;
             }
             const elapsed = performance.now() - start;
@@ -802,7 +804,7 @@ def slot_append(evaluate, warmup=False):
         } finally {
             host.remove();
         }
-    })(''' + str(count) + ')')
+    })(''' + f'{count}, {json.dumps(late)})')
     elapsed = (time.perf_counter() - start) * 1000
     page_ms, *checks = json.loads(result)
     if checks != [count, count, count // 2, count // 2, 0] or not page_ms >= 0:
@@ -6555,6 +6557,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'slot-renames': ('8,192 slot name changes with immediate assignedSlot reads across four groups of 16 children', slot_renames),
         'slot-removal': ('128 leaf slot removals with immediate assignedSlot reads among 128 populated unrelated slots; 512 assignments checked before and after timing', slot_removal),
         'slot-append': ('512 precreated light children appended to a connected host with immediate assignedSlot checks; default, named and duplicate slot lists checked outside page timing', slot_append),
+        'slot-late': ('512 precreated children appended then named, checking each assignment immediately and both lists and duplicate slot afterwards', partial(slot_append, late=True)),
         'slot-pop': ('512 front, middle and tail light child removals with immediate assignedSlot reads; fallback and reassignment checked outside page timing', slot_pop),
         'shadow-insert': ('256 precreated slot-free node insertions into an internal container of a connected named shadow tree with 512 internal nodes created before 16 slots and 128 light children; assignments, counts, identities and order checked outside page timing', shadow_insert),
         'child-reorder': ('1,024 moves from last to first with penultimate child reads, reverse scan after timing', child_reorder),
@@ -6723,6 +6726,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'manual-slots': '32 assign calls on a separate fixture with 512 unrelated slots, fully checked and removed',
               'slot-removal': '8 removals on a separate fixture with 128 unrelated slots, fully checked and removed',
               'slot-append': '32 appends on a separate fixture, fully checked and removed',
+              'slot-late': '32 appends and name changes on a separate fixture, fully checked and removed',
               'slot-pop': '32 light child removals on a separate fixture, fully checked and removed',
               'shadow-insert': '8 insertions on a separate full-size fixture, fully checked and removed',
               'encoder-stream': '2 writes on a separate stream, fully consumed and closed',
@@ -6887,7 +6891,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         page_label, host_label = 'page synchronous assign calls', 'host including setup, checks and removal'
     elif workload in ('slot-removal', 'slot-pop'):
         page_label, host_label = 'removals and reads (zero = below clock resolution)', 'host including setup, checks and cleanup'
-    elif workload == 'slot-append':
+    elif workload in ('slot-append', 'slot-late'):
         page_label, host_label = 'appends and reads (zero = below clock resolution)', 'host including setup, checks and cleanup'
     elif workload == 'shadow-insert':
         page_label, host_label = 'page insertions only (zero = below clock resolution)', 'host including setup, checks and cleanup'
@@ -7026,7 +7030,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                     manual_slots(evaluate, warmup=True)
                 elif workload == 'slot-removal':
                     slot_removal(evaluate, warmup=True)
-                elif workload in ('slot-append', 'slot-pop', 'layout-reads', 'offset-sizes', 'inline-offsets', 'rect-lists',
+                elif workload in ('slot-append', 'slot-late', 'slot-pop', 'layout-reads', 'offset-sizes', 'inline-offsets', 'rect-lists',
                                   'dirty-deep', 'dirty-shallow', 'id-queries', 'scoped-ids', 'duplicate-ids', 'sibling-order', 'connect-subtree', 'connect-policy',
                                   'scroll-offsets', 'scroll-reads', 'scroll-writes', 'scroll-pairs',
                                   'animation-seeks', 'animation-cancels', 'animation-samples', 'animation-replacement',
@@ -7309,6 +7313,8 @@ if __name__ == '__main__':
                            help='time 128 precreated leaf slot removals with same-name successors and 128 populated unrelated slots; verify all assignments before and after page timing')
     workloads.add_argument('--slot-append', dest='workload', action='store_const', const='slot-append',
                            help='append 512 precreated light children with immediate assignedSlot checks')
+    workloads.add_argument('--slot-late', dest='workload', action='store_const', const='slot-late',
+                           help='set slot names after appending 512 unassigned children and check order')
     workloads.add_argument('--slot-pop', dest='workload', action='store_const', const='slot-pop',
                            help='remove 512 assigned light children from the front, middle and tail')
     workloads.add_argument('--shadow-insert', dest='workload', action='store_const', const='shadow-insert',
