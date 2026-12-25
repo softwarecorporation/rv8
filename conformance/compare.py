@@ -3534,6 +3534,76 @@ def scroll_reads(evaluate, warmup=False, move=False):
     return float(result), (time.perf_counter() - start) * 1000
 
 
+def animation_samples(evaluate, warmup=False):
+    count = 16 if warmup else 512
+    start = time.perf_counter()
+    result = evaluate('''(count => {
+        const target = document.body.appendChild(document.createElement('div'));
+        const effect = new KeyframeEffect(target,
+            Array.from({length: 513}, (_, i) => ({opacity: (i % 16) / 16})),
+            {duration: 1024, fill:'both'});
+        const animation = new Animation(effect, document.timeline);
+        try {
+            animation.currentTime = 0;
+            const style = getComputedStyle(target);
+            if (+style.opacity !== 0) throw Error('initial sample missing');
+            const start = performance.now();
+            for (let i = 0; i < count; ++i) {
+                const index = i * 73 % 512;
+                animation.currentTime = 2 * index + 1;
+                const expected = ((index % 16) + ((index + 1) % 16)) / 32;
+                if (+style.opacity !== expected) throw Error('wrong opacity at ' + index + ': ' + style.opacity);
+            }
+            return String(performance.now() - start);
+        } finally { animation.cancel(); target.remove(); }
+    })(''' + str(count) + ')')
+    return float(result), (time.perf_counter() - start) * 1000
+
+
+def animation_cancels(evaluate, warmup=False):
+    count = 32 if warmup else 2048
+    start = time.perf_counter()
+    result = evaluate('''(count => {
+        const group = Array.from({length:count}, (_, i) => {
+            const a = new Animation(new KeyframeEffect(null, [], 2000));
+            a.currentTime = 19 + i % 71;
+            if (a.playState !== 'paused') throw Error('missing paused state');
+            return a;
+        });
+        const start = performance.now();
+        for (const a of group) a.cancel();
+        const elapsed = performance.now() - start;
+        for (const a of group) {
+            if (a.playState !== 'idle' || a.currentTime !== null || a.pending)
+                throw Error('cancel failed');
+        }
+        return String(elapsed);
+    })(''' + str(count) + ')')
+    return float(result), (time.perf_counter() - start) * 1000
+
+
+def animation_seeks(evaluate, warmup=False):
+    count = 32 if warmup else 2048
+    start = time.perf_counter()
+    result = evaluate('''(count => {
+        const group = Array.from({length:count}, () =>
+            new Animation(new KeyframeEffect(null, [], 2000)));
+        const start = performance.now();
+        for (let j = 0; j < 4; j++) {
+            for (let i = 0; i < count; i++) group[i].currentTime = 11 + j * 100 + i % 89;
+        }
+        const elapsed = performance.now() - start;
+        for (let i = 0; i < count; i++) {
+            const a = group[i];
+            if (a.currentTime !== 311 + i % 89 || a.playState !== 'paused' || a.pending ||
+                a.effect.getComputedTiming().localTime !== a.currentTime) throw Error('bad seek at ' + i);
+            a.cancel();
+        }
+        return String(elapsed);
+    })(''' + str(count) + ')')
+    return float(result), (time.perf_counter() - start) * 1000
+
+
 def scroll_pairs(evaluate, warmup=False):
     count = 64 if warmup else 1024
     start = time.perf_counter()
@@ -6171,6 +6241,9 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'scroll-reads': ('8,192 checked reads of the last of 2,048 scroll boxes, then verify movement and insertion', scroll_reads),
         'scroll-writes': ('1,024 checked moves of the last of 2,048 scroll boxes', lambda evaluate, warmup=False: scroll_reads(evaluate, warmup, move=True)),
         'scroll-pairs': ('1,024 checked pairs of alternating scroll writes', scroll_pairs),
+        'animation-samples': ('512 checked opacity samples across 513 keyframes in shuffled order', animation_samples),
+        'animation-seeks': ('4 seeks each on 2,048 targetless animations with time and state checks', animation_seeks),
+        'animation-cancels': ('2,048 listener-free animation cancellations with idle state checks', animation_cancels),
         'scroll-offsets': ('1,024 instant element scrolls checking both coordinates after each move', scroll_offsets),
         'frame-size': ('8,192 checked iframe viewport size reads with 16 alternating widths', frame_size),
         'frame-count': ('100,000 window.length reads with 16 child frames', frame_count),
@@ -6308,6 +6381,9 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'scroll-reads': '64 reads in a separate tree',
               'scroll-writes': '64 moves in a separate tree',
               'scroll-pairs': '64 pairs in a separate tree',
+              'animation-samples': '16 samples on another target',
+              'animation-seeks': '32 separate animations',
+              'animation-cancels': '32 separate cancellations',
               'scroll-offsets': '64 checked scrolls in a separate box',
               'frame-size': '1,024 checked dimension pairs in the same iframe',
               'frame-count': '16 blank frames and 1,000 warmup reads',
@@ -6481,7 +6557,9 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                     manual_slots(evaluate, warmup=True)
                 elif workload == 'slot-removal':
                     slot_removal(evaluate, warmup=True)
-                elif workload in ('slot-append', 'slot-pop', 'layout-reads', 'offset-sizes', 'inline-offsets', 'scroll-offsets', 'scroll-reads', 'scroll-writes', 'scroll-pairs'):
+                elif workload in ('slot-append', 'slot-pop', 'layout-reads', 'offset-sizes', 'inline-offsets',
+                                  'scroll-offsets', 'scroll-reads', 'scroll-writes', 'scroll-pairs',
+                                  'animation-seeks', 'animation-cancels', 'animation-samples'):
                     measure(evaluate, warmup=True)
                 elif workload == 'shadow-insert':
                     shadow_insert(evaluate, warmup=True)
@@ -6994,6 +7072,12 @@ if __name__ == '__main__':
                            help='move one scroll box among many siblings and check every offset')
     workloads.add_argument('--scroll-pairs', dest='workload', action='store_const', const='scroll-pairs',
                            help='alternate writes to two scroll boxes and read both offsets')
+    workloads.add_argument('--animation-samples', dest='workload', action='store_const', const='animation-samples',
+                           help='seek a paused effect and read interpolated opacity at every midpoint')
+    workloads.add_argument('--animation-cancels', dest='workload', action='store_const', const='animation-cancels',
+                           help='cancel paused animations with no event listeners and check the idle state')
+    workloads.add_argument('--animation-seeks', dest='workload', action='store_const', const='animation-seeks',
+                           help='seek targetless animations and verify playback and effect time')
     workloads.add_argument('--scroll-offsets', dest='workload', action='store_const', const='scroll-offsets',
                            help='move an element scrollport and verify both coordinates after every move')
     workloads.add_argument('--frame-size', dest='workload', action='store_const', const='frame-size',
