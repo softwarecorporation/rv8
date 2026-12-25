@@ -1312,6 +1312,7 @@ SMOKE_MINIMUMS = {
     'web-animations/animation-model/rv8/opacity.html': 2,
     'web-animations/animation-model/rv8/replacement.html': 2,
     'web-animations/animation-model/rv8/render.html': 4,
+    'web-animations/animation-model/rv8/underlying-style.html': 3,
     'web-animations/animation-model/rv8/late-events.html': 2,
     'web-animations/animation-model/rv8/pseudo-cascade.html': 7,
     'webidl/ecmascript-binding/setter-argument.html': 17,
