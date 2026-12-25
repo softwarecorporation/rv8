@@ -4776,6 +4776,33 @@ def editing_spaces(evaluate, count=4096):
     return page_ms, elapsed
 
 
+def selection_font(evaluate, count=1024):
+    start = time.perf_counter()
+    result = evaluate('''(count => {
+        const host = document.body.appendChild(document.createElement('div'));
+        host.contentEditable = 'true';
+        host.innerHTML = '<span>p</span>'.repeat(count) +
+            '<font face="monospace">abc</font><font face="serif">def</font>';
+        host.focus();
+        const selection = getSelection(), b = host.lastChild.firstChild, a = host.lastChild.previousSibling.firstChild;
+        host.getBoundingClientRect();
+        const start = performance.now();
+        for (let i = 0; i < 64; ++i) {
+            selection.setBaseAndExtent(i % 2 ? a : b, 1, b, 2);
+            if (document.queryCommandValue('fontName') !== (i % 2 ? 'monospace' : 'serif')) throw Error('wrong font ' + i);
+        }
+        const elapsed = performance.now() - start;
+        const valid = selection.toString() === 'bcde' && host.childNodes.length === count + 2;
+        host.remove();
+        return JSON.stringify([elapsed, valid]);
+    })(''' + str(count) + ')')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, valid = json.loads(result)
+    if not valid or not page_ms >= 0:
+        raise RuntimeError(f'invalid selection font: {result}')
+    return page_ms, elapsed
+
+
 def unlink_selection(evaluate, count=2048):
     start = time.perf_counter()
     result = evaluate('''(count => {
@@ -5889,6 +5916,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'form-values': ('200,000 value assignments on 200 connected text/password inputs (90% same, 10% changed), checks after page timing', form_values),
         'editing-spaces': ('64 space/letter insertions after a 4,096-character prefix and emoji', editing_spaces),
         'unlink-selection': ('16 checked single-link selections before 2,048 unrelated spans and an untouched link', unlink_selection),
+        'selection-font': ('64 alternating checked font queries after 1,024 unrelated spans', selection_font),
         'range-delete': ('16 checked two-node deletions near the start of 2,048 siblings', range_delete),
         'range-tail': ('4,096 last-child removals with a live Range endpoint check each time', range_tail),
         'range-order': ('512 checked boundary comparisons walking backward among 4,096 sibling text nodes', range_order),
@@ -6016,6 +6044,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'form-values': '400 value writes, then clear warmup controls and closure',
               'editing-spaces': '64 pairs with a 320-character prefix and emoji',
               'unlink-selection': '16 selections before 320 unrelated spans in a separate host',
+              'selection-font': '64 queries after 320 unrelated spans in a separate host',
               'range-delete': '16 deletions on a separate 320-node fragment',
               'range-tail': '320 checked removals from a separate fragment',
               'range-order': '512 comparisons on a separate 320-node fragment',
@@ -6148,6 +6177,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         page_label, host_label = 'page insertions and input events', 'host including setup, text and caret checks and removal'
     elif workload == 'unlink-selection':
         page_label, host_label = 'page selections, unlinks and checks', 'host including setup, content checks and removal'
+    elif workload == 'selection-font':
+        page_label, host_label = 'page selections and checked font queries', 'host including setup, layout, selection check and removal'
     elif workload == 'range-delete':
         page_label, host_label = 'page deletions and checks', 'host including fragment setup and tail check'
     elif workload == 'range-tail':
@@ -6316,7 +6347,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                 elif workload == 'form-values':
                     form_values(evaluate, 20, 20)
                     evaluate("document.querySelector('main').textContent = ''; delete window.compareFormValues")
-                elif workload in ('range-order', 'range-delete', 'range-tail', 'editing-spaces', 'unlink-selection'):
+                elif workload in ('range-order', 'range-delete', 'range-tail', 'editing-spaces', 'unlink-selection', 'selection-font'):
                     measure(evaluate, 320)
                 elif workload == 'editable-reads':
                     measure(evaluate, 2048)
@@ -6651,6 +6682,8 @@ if __name__ == '__main__':
                            help='insert alternating spaces and letters in a long editable text node')
     workloads.add_argument('--unlink-selection', dest='workload', action='store_const', const='unlink-selection',
                            help='unlink individual selections at the start of a large editing host')
+    workloads.add_argument('--selection-font', dest='workload', action='store_const', const='selection-font',
+                           help='query the first selected font near the end of a wide editing host')
     workloads.add_argument('--range-delete', dest='workload', action='store_const', const='range-delete',
                            help='delete small ranges near the start of a wide sibling list')
     workloads.add_argument('--range-tail', dest='workload', action='store_const', const='range-tail',
