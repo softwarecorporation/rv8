@@ -1,6 +1,6 @@
 //! Host viewport: dedicated OS thread running Servo (no Tokio on the GL thread).
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, Weak};
 use std::thread;
@@ -37,9 +37,19 @@ enum ViewportCmd {
     Read(Sender<Result<PageRead, String>>),
 }
 
+const IDLE: u8 = 0;
+const WRITING: u8 = 1;
+const BLOCKED_FRAME: u8 = 2;
+
+fn writer_available(writer: &AtomicU8) -> bool {
+    // Register the pending frame before sleeping. If completion won the race,
+    // we observe IDLE here and schedule the capture ourselves.
+    writer.compare_exchange(WRITING, BLOCKED_FRAME, Ordering::AcqRel, Ordering::Acquire) == Err(IDLE)
+}
+
 pub struct ServoViewport {
     snap: Arc<Mutex<ViewportSnapshot>>,
-    writer_busy: Arc<AtomicBool>,
+    writer: Arc<AtomicU8>,
     tx: Arc<Sender<ViewportCmd>>,
     /// What went wrong in the viewport thread, such as a load that did not
     /// finish, in the order it happened.
@@ -66,17 +76,17 @@ impl ServoViewport {
         let tx = Arc::new(tx);
         let wake = Arc::downgrade(&tx);
         let snap_bg = snap.clone();
-        let writer_busy = Arc::new(AtomicBool::new(false));
-        let busy = writer_busy.clone();
+        let writer = Arc::new(AtomicU8::new(IDLE));
+        let writer_bg = writer.clone();
         let size = (width, height);
         let (event_tx, event_rx) = mpsc::channel();
         thread::Builder::new()
             .name("rv8-servo-viewport".into())
-            .spawn(move || viewport_thread(snap_bg, rx, event_tx, size, wake, updated, busy))
+            .spawn(move || viewport_thread(snap_bg, rx, event_tx, size, wake, updated, writer_bg))
             .map_err(|e| format!("spawn viewport thread: {e}"))?;
         Ok(ServoViewport {
             snap,
-            writer_busy,
+            writer,
             tx,
             events: Mutex::new(event_rx),
         })
@@ -110,7 +120,7 @@ impl ServoViewport {
         let mut snapshot = self.snap.lock().expect("viewport snap");
         let pixels = snapshot.pixels.take();
         if writing && pixels.is_some() {
-            self.writer_busy.store(true, Ordering::Release);
+            self.writer.store(WRITING, Ordering::Release);
         }
         ViewportSnapshot {
             pixels,
@@ -119,8 +129,9 @@ impl ServoViewport {
     }
 
     pub fn frame_written(&self) {
-        self.writer_busy.store(false, Ordering::Release);
-        let _ = self.tx.send(ViewportCmd::WriterReady);
+        if self.writer.swap(IDLE, Ordering::AcqRel) == BLOCKED_FRAME {
+            let _ = self.tx.send(ViewportCmd::WriterReady);
+        }
     }
 
     pub fn navigate(&self, url: impl Into<String>) {
@@ -169,7 +180,7 @@ fn viewport_thread(
     (width, height): (u32, u32),
     wake: Weak<Sender<ViewportCmd>>,
     updated: impl Fn(),
-    writer_busy: Arc<AtomicBool>,
+    writer: Arc<AtomicU8>,
 ) {
     let queued = Arc::new(AtomicBool::new(false));
     let pending_wake = queued.clone();
@@ -198,7 +209,7 @@ fn viewport_thread(
 
     loop {
         let needs_frame = renderer.animating()
-            || (renderer.can_present() && !writer_busy.load(Ordering::Acquire));
+            || (renderer.can_present() && writer_available(&writer));
         let cmd = if needs_frame || pending.is_some() {
             let frame_wait = next_frame.saturating_duration_since(Instant::now());
             let wait = if needs_frame {
@@ -215,7 +226,7 @@ fn viewport_thread(
             Ok(ViewportCmd::WriterReady) => {
                 // Servo wakes during a blocked write advance the event-loop
                 // deadline, but only a readback consumes a capture interval.
-                if renderer.can_present() && !writer_busy.load(Ordering::Acquire) {
+                if renderer.can_present() && writer_available(&writer) {
                     next_frame = next_capture;
                 }
             }
@@ -310,12 +321,12 @@ fn viewport_thread(
 
         if Instant::now() >= next_frame {
             next_frame = Instant::now() + interval;
-            if renderer.can_present() && !writer_busy.load(Ordering::Acquire) {
+            if renderer.can_present() && writer_available(&writer) {
                 next_capture = next_frame;
                 if let Some(frame) = renderer.capture_frame(generation + 1) {
                     let mut s = snap.lock().expect("snap");
                     // A writer may have taken the previous frame during readback.
-                    if writer_busy.load(Ordering::Acquire) {
+                    if !writer_available(&writer) {
                         renderer.defer_frame();
                     } else {
                         generation = frame.id;
