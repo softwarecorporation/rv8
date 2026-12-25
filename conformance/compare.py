@@ -4268,6 +4268,37 @@ def pattern_values(evaluate, iterations=20000):
     return page_ms, elapsed
 
 
+def document_names(evaluate, count=1024):
+    start = time.perf_counter()
+    result = evaluate('''(count => {
+        const root = document.querySelector('main');
+        const names = Array.from({length: count}, (_, i) => 'benchForm' + i);
+        root.innerHTML = names.map(name => '<form name="' + name + '"></form>').join('');
+        const check = keys => {
+            const actual = keys.filter(key => key.startsWith('benchForm'));
+            if (actual.length !== count || actual.some((key, i) => key !== names[i]))
+                throw Error('missing or out-of-order document names');
+        };
+        check(Object.getOwnPropertyNames(document));
+        const results = new Array(8);
+        const start = performance.now();
+        for (let i = 0; i < results.length; ++i)
+            results[i] = Object.getOwnPropertyNames(document);
+        const elapsed = performance.now() - start;
+        for (const keys of results) check(keys);
+        root.appendChild(root.firstChild);
+        names.push(names.shift());
+        check(Object.getOwnPropertyNames(document));
+        root.textContent = '';
+        return elapsed;
+    })(''' + str(count) + ')')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms = float(result)
+    if not page_ms >= 0:
+        raise RuntimeError(f'invalid document enumeration timing: {result}')
+    return page_ms, elapsed
+
+
 def explicit_labels(evaluate, iterations=2048):
     start = time.perf_counter()
     result = evaluate('''(count => {
@@ -4839,6 +4870,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'rotating-rects': ('250,000 distinct fractional DOMRect.x writes and reads across 8 rectangles',
                            partial(fractional, rotating=True)),
         'pattern-values': ('20,000 changing value assignments and patternMismatch reads on one connected text input', pattern_values),
+        'document-names': ('eight document own-key enumerations across 1,024 named forms', document_names),
         'implicit-labels': ('2,048 live labels length/item pairs and 32 moves among 2,048 unrelated siblings', implicit_labels),
         'explicit-labels': ('2,048 live labels length/item pairs and 32 ID changes among 2,048 unrelated siblings', explicit_labels),
         'label-control': ('2,560 label.control hit/miss pairs among 512 unrelated nodes, 20 ID mutations; every hit identity and null miss checked, replacement and removal controls outside page timing', label_control),
@@ -4932,6 +4964,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'fractional': '5,000 disjoint warmup values, then release warmup rectangle and closure',
               'rotating-rects': '5,000 disjoint warmup values, then release warmup rectangles and closure',
               'pattern-values': '100 writes, then remove warmup input and closure',
+              'document-names': 'eight reads on 64 forms, then one untimed read on the full fixture',
               'implicit-labels': '128 reads and two moves on a separate fixture, then clear',
               'explicit-labels': '128 reads and two ID changes on a separate fixture, then clear',
               'label-control': '256 checked hit/miss pairs and mutation controls on a separate fixture, then clear',
@@ -5015,6 +5048,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         page_label, host_label = 'page push/pop and return checks', 'host including identity and cascade checks'
     elif workload == 'css-rule-scan':
         page_label, host_label = 'page scans and checks', 'host including selector mutation checks'
+    elif workload == 'document-names':
+        page_label, host_label = 'page own-key reads', 'host including setup, order checks, move and cleanup'
     elif workload == 'implicit-labels':
         page_label, host_label = 'page label checks and moves', 'host including setup, removal and cleanup'
     elif workload == 'explicit-labels':
@@ -5157,6 +5192,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                 elif workload == 'pattern-values':
                     pattern_values(evaluate, 100)
                     evaluate("document.querySelector('main').textContent = ''; delete window.comparePatternValues")
+                elif workload == 'document-names':
+                    document_names(evaluate, 64)
                 elif workload == 'implicit-labels':
                     implicit_labels(evaluate, 128)
                 elif workload == 'explicit-labels':
@@ -5431,6 +5468,8 @@ if __name__ == '__main__':
                            help='repeat --fractional across 8 rectangles, checking the sum and each final x value')
     workloads.add_argument('--pattern-values', dest='workload', action='store_const', const='pattern-values',
                            help='change a connected text input value 20,000 times and read patternMismatch on its retained validity state')
+    workloads.add_argument('--document-names', dest='workload', action='store_const', const='document-names',
+                           help='enumerate document own keys and verify tree order across 1,024 named forms')
     workloads.add_argument('--implicit-labels', dest='workload', action='store_const', const='implicit-labels',
                            help='read retained labels while moving an id-less input between wrapping labels')
     workloads.add_argument('--explicit-labels', dest='workload', action='store_const', const='explicit-labels',
