@@ -4268,6 +4268,67 @@ def pattern_values(evaluate, iterations=20000):
     return page_ms, elapsed
 
 
+def label_control(evaluate, iterations=2560):
+    result = evaluate('''(() => {
+        const root = document.querySelector('main');
+        if (root.children.length !== 0) throw new Error('label control requires an empty main');
+        for (let i = 0; i < 512; ++i) {
+            const node = document.createElement('div');
+            node.id = 'unrelated-label-control-' + i;
+            root.appendChild(node);
+        }
+        const labels = ['label-control-a', 'label-control-b'].map(id => {
+            const label = document.createElement('label');
+            label.htmlFor = id;
+            return root.appendChild(label);
+        });
+        const input = root.appendChild(document.createElement('input'));
+        const replacement = root.appendChild(document.createElement('input'));
+        input.id = 'label-control-b';
+        if (labels[0].control !== null || labels[1].control !== input)
+            throw new Error('incorrect initial label control identity');
+        window.compareLabelControl = n => {
+            let hits = 0, misses = 0, mutations = 0;
+            const start = performance.now();
+            for (let i = 0; i < n; ++i) {
+                const active = Math.floor(i / 128) % 2;
+                if (i % 128 === 0) {
+                    input.id = active === 0 ? 'label-control-a' : 'label-control-b';
+                    ++mutations;
+                }
+                if (labels[active].control !== input)
+                    throw new Error('incorrect label control hit identity at ' + i);
+                ++hits;
+                if (labels[1 - active].control !== null)
+                    throw new Error('incorrect label control miss at ' + i);
+                ++misses;
+            }
+            const elapsed = performance.now() - start;
+            input.removeAttribute('id');
+            if (labels[0].control !== null || labels[1].control !== null)
+                throw new Error('stale label control after ID removal');
+            replacement.id = 'label-control-a';
+            if (labels[0].control !== replacement || labels[1].control !== null)
+                throw new Error('incorrect replacement label control identity');
+            replacement.remove();
+            if (labels[0].control !== null || labels[1].control !== null)
+                throw new Error('stale label control after removal');
+            return JSON.stringify([elapsed, hits, misses, mutations, root.children.length]);
+        };
+        return 'ready';
+    })()''')
+    if result != 'ready':
+        raise RuntimeError(f'label control setup failed: {result}')
+    start = time.perf_counter()
+    result = evaluate(f'window.compareLabelControl({iterations})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, hits, misses, mutations, children = json.loads(result)
+    if (hits != iterations or misses != iterations or mutations != (iterations + 127) // 128
+            or children != 515 or not page_ms >= 0):
+        raise RuntimeError(f'invalid label control batch: {result}')
+    return page_ms, elapsed
+
+
 def file_labels(evaluate, iterations=100, count=100):
     # Connect empty file controls outside both timers; never assign files or value.
     result = evaluate('''(count => {
@@ -4714,6 +4775,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'rotating-rects': ('250,000 distinct fractional DOMRect.x writes and reads across 8 rectangles',
                            partial(fractional, rotating=True)),
         'pattern-values': ('20,000 changing value assignments and patternMismatch reads on one connected text input', pattern_values),
+        'label-control': ('2,560 label.control hit/miss pairs among 512 unrelated nodes, 20 ID mutations; every hit identity and null miss checked, replacement and removal controls outside page timing', label_control),
         'file-labels': ('10,000 changing multiple assignments on 100 connected empty file inputs, per-toggle readback and final identity checks', file_labels),
         'drag-files': ('256 DataTransfer.files metadata reads for a 128 KiB file', drag_files),
         'handlers': ('5,000 detached buttons with onclick attributes, 1,000 direct handler calls', handlers),
@@ -4804,6 +4866,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'fractional': '5,000 disjoint warmup values, then release warmup rectangle and closure',
               'rotating-rects': '5,000 disjoint warmup values, then release warmup rectangles and closure',
               'pattern-values': '100 writes, then remove warmup input and closure',
+              'label-control': '256 checked hit/miss pairs and mutation controls on a separate fixture, then clear',
               'file-labels': '400 toggles, then clear warmup controls and closure',
               'drag-files': '8 reads on a separate drag data store',
               'handlers': '50 detached buttons and 10 direct handler calls',
@@ -4884,6 +4947,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         page_label, host_label = 'page push/pop and return checks', 'host including identity and cascade checks'
     elif workload == 'css-rule-scan':
         page_label, host_label = 'page scans and checks', 'host including selector mutation checks'
+    elif workload == 'label-control':
+        page_label, host_label = 'page control reads, ID mutations and checks (zero = below clock resolution)', 'host including replacement and removal checks, excluding setup'
     elif workload in ('font-check', 'font-repeat', 'font-subsets', 'font-overlap'):
         page_label, host_label = 'page font checks', 'host including setup and mutation checks'
     elif workload == 'font-demand':
@@ -5020,6 +5085,9 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                 elif workload == 'pattern-values':
                     pattern_values(evaluate, 100)
                     evaluate("document.querySelector('main').textContent = ''; delete window.comparePatternValues")
+                elif workload == 'label-control':
+                    label_control(evaluate, 256)
+                    evaluate("document.querySelector('main').textContent = ''; delete window.compareLabelControl")
                 elif workload == 'file-labels':
                     file_labels(evaluate, 4)
                     evaluate("document.querySelector('main').textContent = ''; delete window.compareFileLabels")
@@ -5287,6 +5355,8 @@ if __name__ == '__main__':
                            help='repeat --fractional across 8 rectangles, checking the sum and each final x value')
     workloads.add_argument('--pattern-values', dest='workload', action='store_const', const='pattern-values',
                            help='change a connected text input value 20,000 times and read patternMismatch on its retained validity state')
+    workloads.add_argument('--label-control', dest='workload', action='store_const', const='label-control',
+                           help='check repeated label.control hit identities and null misses among 512 unrelated nodes with ID mutations')
     workloads.add_argument('--file-labels', dest='workload', action='store_const', const='file-labels',
                            help='toggle multiple 10,000 times on 100 connected empty file inputs and check flags and FileList identity')
     workloads.add_argument('--drag-files', dest='workload', action='store_const', const='drag-files',

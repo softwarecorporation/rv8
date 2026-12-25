@@ -925,6 +925,9 @@ SMOKE_MINIMUMS = {
     'html/semantics/embedded-content/the-img-element/update-src-complete.html': 1,
     'html/semantics/embedded-content/the-img-element/not-rendered-dimension-getter.html': 1,
     'html/semantics/embedded-content/the-audio-element/audio_constructor.html': 11,
+    'html/semantics/forms/the-label-element/label-attributes.sub.html': 20,
+    'html/semantics/forms/the-label-element/labelable-elements.html': 26,
+    'html/semantics/forms/the-label-element/control-tree-order.html': 2,
     'html/semantics/forms/the-option-element/option-element-constructor.html': 11,
     'html/semantics/scripting-1/the-script-element/module/imports.html': 5,
     'html/semantics/scripting-1/the-script-element/module/duplicated-imports-1.html': 1,
@@ -1582,6 +1585,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_error(404)
                 return
             body = path.read_bytes()
+        if name.endswith('.sub.html'):
+            body = body.replace(b'{{domains[]}}', b'127.0.0.1').replace(
+                b'{{ports[http][0]}}', str(self.server.server_port).encode('ascii'))
         self.send_response(200)
         self.send_header('Content-Type', content_type)
         self.send_header('Content-Length', str(len(body)))
