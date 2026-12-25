@@ -899,6 +899,8 @@ SMOKE_MINIMUMS = {
     'css/css-text/overflow-wrap/word-wrap-alias.html': 2,
     'css/cssom-view/scrollParent.html': 12,
     'css/cssom-view/scrollParent-quirks-mode.html': 1,
+    'css/cssom-view/scrollParent-shadow-tree.html': 4,
+    'css/cssom-view/scrollParent-slotted-target.html': 2,
     'css/cssom/computed-style-set-property.html': 5,
     'css/cssom/getComputedStyle-detached-subtree.html': 6,
     'css/cssom/getComputedStyle-display-none-001.html': 2,
