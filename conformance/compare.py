@@ -3590,6 +3590,28 @@ def sibling_order(evaluate, warmup=False):
     return float(result), (time.perf_counter() - start) * 1000
 
 
+def receiver_pairs(evaluate, warmup=False):
+    count = 10_000 if warmup else 250_000
+    start = time.perf_counter()
+    result = evaluate('''(count => {
+        const nodes = [document.createTextNode('ab'), document.createComment('abcde')];
+        const getter = Object.getOwnPropertyDescriptor(Node.prototype, 'nodeType').get;
+        let rejected = false;
+        try { getter.call({}); } catch (e) { rejected = e instanceof TypeError; }
+        if (!rejected) throw Error('accepted an invalid receiver');
+        const start = performance.now();
+        for (let i = 0; i < count; ++i) {
+            const k = i & 1;
+            if (nodes[k].nodeType !== (k ? 8 : 3)) throw Error('wrong receiver at ' + i);
+        }
+        const elapsed = performance.now() - start;
+        if (getter.call(document) !== 9 || getter.call(nodes[0]) !== 3 || getter.call(nodes[1]) !== 8)
+            throw Error('wrong receiver after switching targets');
+        return String(elapsed);
+    })(''' + str(count) + ')')
+    return float(result), (time.perf_counter() - start) * 1000
+
+
 def id_queries(evaluate, warmup=False, scoped=False, duplicate=False):
     count = 16 if warmup else 512
     evaluate('''(() => {
@@ -6545,6 +6567,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'duplicate-ids': ('512 scoped duplicate ID hit/miss pairs beside unrelated ID changes after 3,000 rows', partial(id_queries, scoped=True, duplicate=True)),
         'connect-subtree': ('attach one prepared subtree with 16,384 leaves, checking count and connectivity', connect_subtree),
         'sibling-order': ('4,096 checked adjacent and nonadjacent sibling comparisons at path length 128', sibling_order),
+        'receiver-pairs': ('250,000 checked nodeType reads alternating Text and Comment', receiver_pairs),
         'child-counts': ('1,024 checked element counts across alternating element and comment mutations on 4,096 children', child_counts),
         'named-spans': ('32,768 retained named spans without animations in a detached tree', named_spans),
         'animation-replacement': ('time to next frame after finishing 4,096 effects, every 16th persisted', animation_replacement),
@@ -6698,6 +6721,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'duplicate-ids': '16 pairs on a separate tree',
               'connect-subtree': '128 leaves in a separate tree, then removed',
               'sibling-order': '16 pairs on a separate tree',
+              'receiver-pairs': '10,000 reads on a separate pair',
               'child-counts': '16 reads in a separate fragment',
               'named-spans': '128 spans in a separate tree',
               'animation-replacement': '64 effects on another target',
@@ -6883,7 +6907,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                                   'dirty-deep', 'dirty-shallow', 'id-queries', 'scoped-ids', 'duplicate-ids', 'sibling-order', 'connect-subtree',
                                   'scroll-offsets', 'scroll-reads', 'scroll-writes', 'scroll-pairs',
                                   'animation-seeks', 'animation-cancels', 'animation-samples', 'animation-replacement',
-                                  'animation-steps', 'animation-sparse', 'named-spans', 'child-counts'):
+                                  'animation-steps', 'animation-sparse', 'named-spans', 'child-counts', 'receiver-pairs'):
                     measure(evaluate, warmup=True)
                 elif workload == 'shadow-insert':
                     shadow_insert(evaluate, warmup=True)
@@ -7412,6 +7436,8 @@ if __name__ == '__main__':
                            help='attach a detached tree with 16,384 leaves in one operation')
     workloads.add_argument('--sibling-order', dest='workload', action='store_const', const='sibling-order',
                            help='compare siblings in a deep tree and verify order after moving one')
+    workloads.add_argument('--receiver-pairs', dest='workload', action='store_const', const='receiver-pairs',
+                           help='alternate nodeType reads between a Text and a Comment')
     workloads.add_argument('--child-counts', dest='workload', action='store_const', const='child-counts',
                            help='check childElementCount across alternating element and comment edits')
     workloads.add_argument('--named-spans', dest='workload', action='store_const', const='named-spans',
