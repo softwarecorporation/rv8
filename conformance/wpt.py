@@ -1351,6 +1351,8 @@ SMOKE_MINIMUMS = {
     'scroll-animations/view-timelines/view-timeline-root-source.html': 1,
     'scroll-animations/view-timelines/view-timeline-snapport.html': 1,
     'scroll-animations/view-timelines/view-timeline-source.tentative.html': 3,
+    'scroll-animations/view-timelines/view-timeline-sticky-block.html': 1,
+    'scroll-animations/view-timelines/view-timeline-sticky-inline.html': 1,
     'scroll-animations/view-timelines/view-timeline-subject-size-changes.html': 1,
     'web-animations/interfaces/Animation/cancel.html': 4,
     'web-animations/interfaces/Animation/commitStyles.html': 32,
