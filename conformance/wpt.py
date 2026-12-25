@@ -619,6 +619,7 @@ SMOKE_MINIMUMS = {
     'editing/other/exec-command-without-editable-element.tentative.html': 212,
     'editing/other/insert-text-code-units.html': 12,
     'editing/other/insert-text-across-links.html': 5,
+    'editing/other/unlink-boundaries.html': 6,
     'editing/other/link-boundaries-insertion.html': 2,
     'editing/plaintext-only/delete-part-of-white-spaces.html?white-space=pre': 7,
     'editing/plaintext-only/delete-part-of-white-spaces.html?white-space=pre-wrap': 7,
