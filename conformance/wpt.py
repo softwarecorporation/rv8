@@ -1199,6 +1199,14 @@ COLLECTION_MINIMUMS = {
     'html/infrastructure/common-dom-interfaces/collections/htmlallcollection.html': 41,
     'html/infrastructure/common-dom-interfaces/collections/htmlallcollection-names.window.html': 3,
     'html/obsolete/requirements-for-implementations/other-elements-attributes-and-apis/document-all.html': 2,
+    'svg/linking/scripted/a.hreflang-getter-01.svg': 2,
+    'svg/linking/scripted/a.hreflang-setter-01.svg': 1,
+    'svg/linking/scripted/a.rel-getter-01.svg': 2,
+    'svg/linking/scripted/a.rel-setter-01.svg': 2,
+    'svg/linking/scripted/a.type-getter-01.svg': 2,
+    'svg/linking/scripted/a.type-getter-02.svg': 2,
+    'svg/linking/scripted/a.type-setter-01.svg': 1,
+    'svg/linking/scripted/rellist-feature-detection.svg': 1,
 }
 STORAGE_PROPERTY_MINIMUMS = {
     'webstorage/defineProperty.window.html': 12,
