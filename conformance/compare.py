@@ -3658,7 +3658,7 @@ def scroll_reads(evaluate, warmup=False, move=False):
     return float(result), (time.perf_counter() - start) * 1000
 
 
-def connect_subtree(evaluate, warmup=False, *, policy=False):
+def connect_subtree(evaluate, warmup=False, *, policy=False, replace=False):
     if policy:
         evaluate('''(() => {
             const probe = document.createElement('span');
@@ -3678,15 +3678,18 @@ def connect_subtree(evaluate, warmup=False, *, policy=False):
         return 'ready';
     })(''' + str(count) + ')')
     start = time.perf_counter()
-    result = evaluate('''(() => {
+    result = evaluate('''(replace => {
         const root = window.subtree;
+        const host = document.body;
+        if (replace && host.firstChild) host.replaceChildren();
         const start = performance.now();
-        document.body.appendChild(root);
+        if (replace) host.replaceChildren(root);
+        else host.appendChild(root);
         const elapsed = performance.now() - start;
-        if (!root.firstChild.isConnected || !root.lastChild.isConnected)
+        if (root.parentNode !== host || !root.firstChild.isConnected || !root.lastChild.isConnected)
             throw Error('incomplete insertion');
         return JSON.stringify([elapsed, root.childElementCount]);
-    })()''')
+    })(''' + json.dumps(replace) + ')')
     elapsed = (time.perf_counter() - start) * 1000
     page, actual = json.loads(result)
     if actual != count:
@@ -6796,6 +6799,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'scoped-ids': ('512 element ID hit/miss pairs beside changing duplicate IDs after 3,000 rows', partial(id_queries, scoped=True)),
         'duplicate-ids': ('512 scoped duplicate ID hit/miss pairs beside unrelated ID changes after 3,000 rows', partial(id_queries, scoped=True, duplicate=True)),
         'connect-subtree': ('attach one prepared subtree with 16,384 leaves, checking count and connectivity', connect_subtree),
+        'connect-replace': ('install 16,384 prepared leaves in an empty body with replaceChildren, checking count and connectivity', partial(connect_subtree, replace=True)),
         'connect-policy': ('attach 16,384 leaves under a verified 64-source image policy', partial(connect_subtree, policy=True)),
         'sibling-order': ('4,096 checked adjacent and nonadjacent sibling comparisons at path length 128', sibling_order),
         'receiver-pairs': ('250,000 checked nodeType reads alternating Text and Comment', receiver_pairs),
@@ -6959,6 +6963,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'scoped-ids': '16 pairs on a separate tree',
               'duplicate-ids': '16 pairs on a separate tree',
               'connect-subtree': '128 leaves in a separate tree, then removed',
+              'connect-replace': '128 leaves in a separate tree, then removed',
               'connect-policy': '128 leaves in a separate tree, then removed',
               'sibling-order': '16 pairs on a separate tree',
               'receiver-pairs': '10,000 reads on a separate pair',
@@ -7146,7 +7151,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                 elif workload == 'slot-removal':
                     slot_removal(evaluate, warmup=True)
                 elif workload in ('slot-append', 'slot-late', 'slot-pop', 'layout-reads', 'offset-sizes', 'inline-offsets', 'rect-lists', 'rect-all', 'inline-wrap',
-                                  'dirty-deep', 'dirty-shallow', 'id-queries', 'scoped-ids', 'duplicate-ids', 'sibling-order', 'connect-subtree', 'connect-policy',
+                                  'dirty-deep', 'dirty-shallow', 'id-queries', 'scoped-ids', 'duplicate-ids', 'sibling-order', 'connect-subtree', 'connect-replace', 'connect-policy',
                                   'scroll-offsets', 'scroll-reads', 'scroll-writes', 'scroll-pairs',
                                   'animation-seeks', 'animation-cancels', 'animation-samples', 'animation-replacement',
                                   'animation-steps', 'animation-sparse', 'named-spans', 'child-counts', 'receiver-pairs'):
@@ -7695,6 +7700,8 @@ if __name__ == '__main__':
                            help='check scoped duplicate order while unrelated IDs change')
     workloads.add_argument('--connect-subtree', dest='workload', action='store_const', const='connect-subtree',
                            help='attach a detached tree with 16,384 leaves in one operation')
+    workloads.add_argument('--connect-replace', dest='workload', action='store_const', const='connect-replace',
+                           help='attach the same tree with replaceChildren instead of appendChild')
     workloads.add_argument('--connect-policy', dest='workload', action='store_const', const='connect-policy',
                            help='attach the same subtree under a 64-source image policy header')
     workloads.add_argument('--sibling-order', dest='workload', action='store_const', const='sibling-order',
