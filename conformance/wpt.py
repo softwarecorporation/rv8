@@ -578,6 +578,7 @@ SMOKE_MINIMUMS = {
     'custom-elements/form-associated/form-disabled-callback.html': 10,
     'html/semantics/forms/the-fieldset-element/HTMLFieldSetElement.html': 4,
     'html/semantics/forms/the-fieldset-element/disabled-001.html': 5,
+    'html/semantics/forms/the-fieldset-element/disabled-003.html': 2,
     'html/semantics/forms/the-fieldset-element/fieldset-checkvalidity.html': 1,
     'html/semantics/forms/the-fieldset-element/fieldset-setcustomvalidity.html': 1,
     'html/semantics/forms/the-fieldset-element/fieldset-validationmessage.html': 1,
