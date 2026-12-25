@@ -336,6 +336,11 @@ time in the main document. It does not implement the full WebDriver protocol.
 
 The [release measurements](../docs/benchmarks.md) cover row creation, flattened slot reads (`--slot-bulk`) and geometry lists (`--rect-lists`). Use the same workload and build flags on both sides of a comparison.
 
+Use `--row-phases` to time creation, attribute writes, text writes, insertion,
+selection and checked reads separately. It groups operations into six loops
+and checks node identity as well as values. Keep the default interleaved run
+as the end-to-end comparison. A phase can fall below the browser clock's resolution.
+
 On macOS with Python Playwright and its Chromium headless shell installed, run
 `python3 conformance/compare.py target/release/rv8-conformance-renderer`.
 Add `--engines chromium webkit firefox` to time all three Playwright browsers

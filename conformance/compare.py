@@ -122,6 +122,44 @@ def batch(evaluate, count):
     return page_ms, elapsed
 
 
+ROW_PHASES = ('create', 'attributes', 'text', 'append', 'query', 'read and check')
+
+
+def row_phases(evaluate, count=ROWS):
+    # Group equal operations so the clock is read seven times, not once per DOM call.
+    start = time.perf_counter()
+    result = evaluate('''(n => {
+        const root = document.querySelector('main'), nodes = new Array(n);
+        const times = [performance.now()];
+        for (let i = 0; i < n; ++i) nodes[i] = document.createElement('div');
+        times.push(performance.now());
+        for (let i = 0; i < n; ++i) nodes[i].setAttribute('data-index', String(i));
+        times.push(performance.now());
+        for (let i = 0; i < n; ++i) nodes[i].textContent = 'row ' + i;
+        times.push(performance.now());
+        for (const node of nodes) root.appendChild(node);
+        times.push(performance.now());
+        const rows = document.querySelectorAll('main div[data-index]');
+        times.push(performance.now());
+        let sum = 0;
+        for (let i = 0; i < rows.length; ++i) {
+            const value = rows[i].getAttribute('data-index');
+            if (rows[i] !== nodes[i] || value !== String(i) || rows[i].textContent !== 'row ' + i)
+                throw Error('incorrect row ' + i);
+            sum += Number(value);
+        }
+        times.push(performance.now());
+        return JSON.stringify([rows.length, sum, times]);
+    })(''' + str(count) + ')')
+    elapsed = (time.perf_counter() - start) * 1000
+    rows, checksum, times = json.loads(result)
+    phases = [end - begin for begin, end in zip(times, times[1:])]
+    if (rows != count or checksum != count * (count - 1) // 2 or
+            len(phases) != len(ROW_PHASES) or min(phases) < 0 or (count == ROWS and not sum(phases) > 0)):
+        raise RuntimeError(f'invalid row phases: {result}')
+    return sum(phases), elapsed, *phases
+
+
 def evaluations(evaluate, iterations=200):
     evaluate('window.evalCount = 0; window.evalStart = performance.now(); 0')
     start = time.perf_counter()
@@ -6565,6 +6603,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
     samples = {name: [] for name in runners}
     label, measure = {
         'rows': (f'{ROWS} rows', lambda evaluate: batch(evaluate, ROWS)),
+        'row-phases': (f'{ROWS} rows grouped by operation', row_phases),
         'evaluations': ('200 sequential script evaluations with each result checked', evaluations),
         'indexed': ('1,500,000 NodeList reads', indexed_reads),
         'list-search': ('50,000 indexOf calls on a static NodeList, shadowing length halfway through', list_search),
@@ -7065,7 +7104,9 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         offset = i % len(names)
         for name in names[offset:] + names[:offset]:
             with runners[name]() as (pid, evaluate):
-                if workload == 'evaluations':
+                if workload == 'row-phases':
+                    row_phases(evaluate, 500)
+                elif workload == 'evaluations':
                     evaluations(evaluate, 20)
                 elif workload in ('token-noops', 'token-reads', 'sparse-iterator', 'collection-ends', 'collection-attributes', 'radio-selection', 'meter-updates', 'meter-clamped', 'table-section-rows', 'table-section-rows-retained', 'matrix-dictionary', 'slot-flatten', 'slot-wide', 'slot-bulk', 'caret-rects'):
                     measure(evaluate, warmup=True)
@@ -7254,18 +7295,18 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                         evaluate('window.compareHandlerButtons = null; window.compareHandlerCalls = null; "cleared"')
                 else:
                     batch(evaluate, 500)
-                if workload == 'rows':
+                if workload in ('rows', 'row-phases'):
                     evaluate("document.querySelector('main').textContent = ''")
                 time.sleep(0.5)
                 if pid is not None:
                     before, _ = tree_rss(pid)
                 page, trip = 0, 0
                 for _ in range(cached_import_batches if workload == 'cached-imports' else 1):
-                    batch_page, batch_trip = measure(evaluate)
+                    batch_page, batch_trip, *phases = measure(evaluate)
                     page += batch_page
                     trip += batch_trip
                 time.sleep(0.5)
-                sample = (page, trip)
+                sample = (page, trip, *phases)
                 line = f'{name} {i+1}: {page_label} {page:.2f} ms, {host_label} {trip:.2f} ms'
                 if workload == 'font-demand':
                     if '/fonts/Ahem.ttf?64-63' not in font_requests:
@@ -7283,7 +7324,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
     print('Summed RSS can double-count shared pages: standalone renderer vs whole headless browser.')
     for name, runs in samples.items():
         print(name)
-        for label, values in zip((page_label + ' ms', host_label + ' ms', 'warm RSS MiB',
+        phase_labels = [phase + ' ms' for phase in ROW_PHASES] if workload == 'row-phases' else []
+        for label, values in zip((page_label + ' ms', host_label + ' ms', *phase_labels, 'warm RSS MiB',
                                   'loaded RSS MiB', 'RSS change MiB'), zip(*runs)):
             print(f'  {label}: {median(values):.2f} [{min(values):.2f}, {max(values):.2f}]')
 
@@ -7292,6 +7334,8 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('binary')
     workloads = parser.add_mutually_exclusive_group()
+    workloads.add_argument('--row-phases', dest='workload', action='store_const', const='row-phases',
+                           help='group the row workload by operation and report each phase separately')
     workloads.add_argument('--indexed', dest='workload', action='store_const', const='indexed',
                            help='measure NodeList reads on the warmup DOM')
     workloads.add_argument('--list-search', dest='workload', action='store_const', const='list-search',

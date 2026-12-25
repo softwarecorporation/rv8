@@ -40,6 +40,24 @@ The rows test checks every attribute and text value, the count and a checksum. T
 
 Each value is the change between two resident memory snapshots. Process trees can count shared pages more than once. WebKit's macOS XPC processes sit outside the measured tree, so the runner omits its memory. These measurements cannot establish which full browser uses less memory or what its peak is.
 
+## Where the row time goes
+
+Run the current harness against the same release binary with `python3 conformance/compare.py "$renderer" --row-phases --engines chromium webkit firefox`. The diagnostic groups operations into separate loops and checks node identity. It changes the order of work, so compare columns within this table. Each cell is the median of five fresh runs in milliseconds. The phases have independent medians and need not sum to the median total.
+
+| Operation on 5,000 rows | RV8 [min, max] | Chromium | WebKit | Firefox |
+| --- | ---: | ---: | ---: | ---: |
+| Create elements | 15.29 [10.86, 17.40] | 0.70 | 1.00 | 3.00 |
+| Set attributes | 6.22 [5.62, 7.86] | 1.50 | 2.00 | 2.00 |
+| Set text | 9.88 [8.54, 11.20] | 0.70 | 1.00 | 2.00 |
+| Append elements | 5.59 [4.09, 7.07] | 0.60 | 2.00 | 1.00 |
+| Query elements | 0.46 [0.45, 1.13] | 0.20 | <1 | <1 |
+| Read and check | 10.90 [9.66, 22.81] | 3.20 | 2.00 | 2.00 |
+| Whole grouped run | 51.81 [41.28, 60.21] | 7.10 | 9.00 | 9.00 |
+
+The largest gap is element creation. A separate macOS sample of the RV8 script thread found 142 of 700 non-cleanup samples in V8 wrapper creation, split evenly between elements and text nodes. WebKit and Firefox reported zero for the median query at their clock resolution.
+
+On a second Mac (M1 Pro), the same RV8 binary took 22.93 ms [22.49, 33.60] inside the page and 23.44 ms [23.01, 34.09] from the host across five runs. Creation took 6.50 ms, attribute writes 3.23 ms, text writes 4.91 ms, insertion 3.15 ms, selection 0.25 ms and checked reads 5.50 ms. Renderer RSS grew by 42.88 MiB [42.61, 43.12]. Both Macs spent more time creating elements than selecting them. Compare engines on the same machine; the second run only checks where RV8 spends time.
+
 ## What changed between RV8 builds
 
 For a same-engine comparison, save the [older renderer](https://github.com/softwarecorporation/rv8/commit/717e94a0704cc359fb77de28348d6ca1dfe4f911) before rebuilding with the same flags. Use the newer runner for both binaries. `--baseline` alternates ten pairs and needs no Playwright installation.
@@ -56,6 +74,8 @@ RV8 now releases temporary slot references in stack order and keeps new rectangl
 | Assigned nodes | 81.28 [71.17, 136.59] | 8.30 [7.05, 11.80] | 630.11 → 513.98 |
 | Rectangle lists | 41.62 [36.21, 49.86] | 13.92 [11.39, 24.36] | 93.94 → 62.90 |
 
-Host time includes automation, setup, mutation checks and cleanup. The slot read loop now takes about 8 ms of a 514 ms median host run. Profile the rest of the fixture before attributing that gap to slot reads. RSS growth ranges overlapped for both build pairs.
+Host time includes automation, setup, mutation checks and cleanup. RSS growth ranges overlapped for both build pairs.
+
+The slot fixture appends each child before assigning its slot name. In a separate five-run trace on an M1 Pro, creating and assigning 512, 1,024 and 2,048 selected children took 16.13, 56.05 and 220.26 ms. At 2,048 children the checked reads took 5.42 ms, mutation checks took 2.46 ms and cleanup took 0.26 ms. Use `--slot-late` to isolate assignment after insertion. `--slot-bulk` times only the reads in its page timer.
 
 Debug experiments, including nested inline layout and scroll-driven animation scheduling, are excluded from these release results.
