@@ -827,6 +827,7 @@ SMOKE_MINIMUMS = {
     'shadow-dom/offsetParent-across-shadow-boundaries.html': 22,
     'shadow-dom/offsetTop-offsetLeft-across-shadow-boundaries.html': 3,
     'shadow-dom/slot-reconciliation-at-node-removal.html': 1,
+    'shadow-dom/slot-removal-transfer.html': 10,
     'shadow-dom/slot-rename-transfer.html': 1,
     'shadow-dom/slotchange-customelements.html': 1,
     'shadow-dom/slotchange-event.html': 32,
