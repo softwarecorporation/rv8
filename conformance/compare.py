@@ -253,6 +253,38 @@ def collection_names(evaluate):
     return page_ms, elapsed
 
 
+def sparse_iterator(evaluate, warmup=False):
+    cycles = 4 if warmup else 128
+    start = time.perf_counter()
+    result = evaluate('''(cycles => {
+        const root = document.createElement('div'), hits = [];
+        for (let i = 0; i < 8192; ++i) {
+            const child = root.appendChild(document.createElement('i'));
+            if (i % 256 === 128) hits.push(child.appendChild(document.createTextNode('x')));
+        }
+        const it = document.createNodeIterator(root, NodeFilter.SHOW_TEXT);
+        if (it.referenceNode !== root || !it.pointerBeforeReferenceNode || it.previousNode() !== null)
+            throw Error('incorrect initial iterator state');
+        let found = 0, ends = 0;
+        const start = performance.now();
+        for (let pass = 0; pass < cycles; ++pass) {
+            for (let j = 0; j < hits.length; ++j) found += it.nextNode() === hits[j];
+            ends += it.nextNode() === null;
+            for (let j = hits.length - 1; j >= 0; --j) found += it.previousNode() === hits[j];
+            ends += it.previousNode() === null;
+        }
+        const ms = performance.now() - start;
+        if (it.referenceNode !== hits[0] || !it.pointerBeforeReferenceNode)
+            throw Error('incorrect final iterator state');
+        return JSON.stringify([ms, found, ends]);
+    })(''' + str(cycles) + ')')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, found, ends = json.loads(result)
+    if (found, ends) != (64 * cycles, 2 * cycles) or not page_ms >= 0:
+        raise RuntimeError(f'invalid sparse iterator traversal: {result}')
+    return page_ms, elapsed
+
+
 def collection_ends(evaluate, warmup=False, *, attributes=False):
     count = 32 if warmup else 4096
     start = time.perf_counter()
@@ -4939,6 +4971,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'list-search': ('50,000 indexOf calls on a static NodeList, shadowing length halfway through', list_search),
         'list-properties': ('50,000 distinct missing NodeList names and 50,000 length reads', list_properties),
         'child-growth': ('4,096 appends with live childNodes tail, midpoint, bounds and length checks', child_growth),
+        'sparse-iterator': ('128 bidirectional SHOW_TEXT scans across 8,192 elements with 32 text nodes, checking 8,192 identities and 256 ends', sparse_iterator),
         'collection-names': ('32,768 namedItem hits and misses on 1,024 live children with 32 ID changes', collection_names),
         'collection-ends': ('4,096 indexed identity and length reads on a retained detached class collection, alternating inward: 0, 4095, 1, 4094, ...; bounds, reorder, removal, class and ID mutations checked outside page timing', collection_ends),
         'collection-attributes': ('4,096 data-noise writes on a nonmatching b, each followed by tail identity and length checks on a retained detached class collection of 4,096 matches; bounds, reorder, removal, class and ID mutations checked outside page timing', partial(collection_ends, attributes=True)),
@@ -5057,6 +5090,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
     }[workload]
     warmup = {'encoding': '500 encodeInto calls', 'clone': '100 structuredClone calls',
               'evaluations': '20 sequential calls',
+              'sparse-iterator': 'four checked cycles on a separate tree',
               'collection-ends': '32 checked inward reads and length checks on a separate detached fixture, with full bounds and mutation controls',
               'collection-attributes': '32 warmup writes with tail and length checks on a separate detached fixture, with full bounds and mutation controls',
               'caret-rects': '64 warmup reads on a separate fixture',
@@ -5157,6 +5191,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
     page_label, host_label = 'page', 'round trip'
     if workload == 'evaluations':
         page_label, host_label = 'page clock including automation', 'host round trips'
+    elif workload == 'sparse-iterator':
+        page_label, host_label = 'page traversal and checks', 'host including tree construction'
     elif workload == 'collection-ends':
         page_label, host_label = 'page inward reads and length checks (zero = below clock resolution)', 'host including setup and mutation controls'
     elif workload == 'collection-attributes':
@@ -5260,7 +5296,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
             with runners[name]() as (pid, evaluate):
                 if workload == 'evaluations':
                     evaluations(evaluate, 20)
-                elif workload in ('collection-ends', 'collection-attributes', 'matrix-dictionary', 'slot-flatten', 'slot-wide', 'caret-rects'):
+                elif workload in ('sparse-iterator', 'collection-ends', 'collection-attributes', 'matrix-dictionary', 'slot-flatten', 'slot-wide', 'caret-rects'):
                     measure(evaluate, warmup=True)
                 elif workload == 'manual-slots':
                     manual_slots(evaluate, warmup=True)
@@ -5469,6 +5505,8 @@ if __name__ == '__main__':
                            help='read a live childNodes list after each of 4,096 mixed text and element appends')
     workloads.add_argument('--collection-names', dest='workload', action='store_const', const='collection-names',
                            help='check namedItem hits and misses on live children while changing the last ID')
+    workloads.add_argument('--sparse-iterator', dest='workload', action='store_const', const='sparse-iterator',
+                           help='scan sparse text nodes forward and backward with NodeIterator, checking identities and exhaustion')
     workloads.add_argument('--collection-ends', dest='workload', action='store_const', const='collection-ends',
                            help='read 4,096 class matches from alternating ends inward, timing indexed identity and length checks; verify bounds and mutations outside page timing')
     workloads.add_argument('--collection-attributes', dest='workload', action='store_const', const='collection-attributes',
