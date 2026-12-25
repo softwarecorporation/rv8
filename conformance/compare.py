@@ -4643,6 +4643,44 @@ def form_values(evaluate, iterations=1000, count=200):
     return page_ms, elapsed
 
 
+def editable_reads(evaluate, iterations=16384):
+    start = time.perf_counter()
+    result = evaluate('''(iterations => {
+        const root = document.querySelector('main').appendChild(document.createElement('div'));
+        try {
+            root.contentEditable = 'true';
+            let leaf = root;
+            for (let i = 0; i < 64; ++i) leaf = leaf.appendChild(document.createElement('div'));
+            const barrier = root.firstChild;
+            const start = performance.now();
+            let hits = 0;
+            for (let i = 0; i < iterations; ++i) {
+                if (i % 1024 === 0) barrier.contentEditable = i % 2048 ? 'false' : 'inherit';
+                const editable = leaf.isContentEditable;
+                if (editable !== (i % 2048 < 1024)) throw Error('stale contenteditable at ' + i);
+                hits += editable;
+            }
+            const elapsed = performance.now() - start;
+            barrier.removeAttribute('contenteditable');
+            if (!leaf.isContentEditable) throw Error('missing inherited editability');
+            root.parentNode.appendChild(barrier);
+            try {
+                if (leaf.isContentEditable) throw Error('editability survived reparenting');
+            } finally {
+                barrier.remove();
+            }
+            return JSON.stringify([elapsed, hits]);
+        } finally {
+            root.remove();
+        }
+    })(''' + str(iterations) + ')')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, hits = json.loads(result)
+    if hits != iterations // 2 or not page_ms >= 0:
+        raise RuntimeError(f'invalid editability batch: {result}')
+    return page_ms, elapsed
+
+
 def block_layout(evaluate, iterations=128, wide=False):
     start = time.perf_counter()
     result = evaluate('''((iterations, branches, depth) => {
@@ -5609,6 +5647,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'file-lists': ('2,000 detached file inputs and first files reads, empty FileLists checked after page timing', file_lists),
         'file-controls': ('2,000 file inputs appended after reading files, identity checked after page timing', partial(file_lists, connect=True)),
         'form-values': ('200,000 value assignments on 200 connected text/password inputs (90% same, 10% changed), checks after page timing', form_values),
+        'editable-reads': ('16,384 checked isContentEditable reads at depth 64 with 16 ancestor writes', editable_reads),
         'block-depth': ('128 checked width changes through 48 levels with two children each', block_layout),
         'block-width': ('128 checked width changes over eight branches of 12 levels each', partial(block_layout, wide=True)),
         'form-validity': ('2,048 distinct nonempty required text value edits among 256 connected text inputs in one fieldset, checking value and form/fieldset/input :valid each time', form_validity),
@@ -5725,6 +5764,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'file-lists': '50 file inputs, then release warmup inputs and lists',
               'file-controls': '50 connected file inputs, then clear the container and references',
               'form-values': '400 value writes, then clear warmup controls and closure',
+              'editable-reads': '2,048 checked reads with both inherited and blocked editing, then reparent',
               'block-depth': 'eight checked resizes on a separate narrow tree',
               'block-width': 'eight checked resizes on a separate wide tree',
               'form-validity': '64 checked edits on a separate 16-input form, with full invalidation/restoration controls, then remove',
@@ -5841,6 +5881,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         page_label, host_label = 'page push/pop and return checks', 'host including identity and cascade checks'
     elif workload == 'css-rule-scan':
         page_label, host_label = 'page scans and checks', 'host including selector mutation checks'
+    elif workload == 'editable-reads':
+        page_label, host_label = 'page editability checks and ancestor writes', 'host including construction, reparenting and removal'
     elif workload in ('block-depth', 'block-width'):
         page_label, host_label = 'page resizes and geometry checks', 'host including construction and removal'
     elif workload == 'form-validity':
@@ -6001,6 +6043,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                 elif workload == 'form-values':
                     form_values(evaluate, 20, 20)
                     evaluate("document.querySelector('main').textContent = ''; delete window.compareFormValues")
+                elif workload == 'editable-reads':
+                    measure(evaluate, 2048)
                 elif workload in ('block-depth', 'block-width'):
                     measure(evaluate, 8)
                 elif workload == 'form-validity':
@@ -6318,6 +6362,8 @@ if __name__ == '__main__':
                            help='repeat --file-lists with insertion into the document inside the timer')
     workloads.add_argument('--form-values', dest='workload', action='store_const', const='form-values',
                            help='assign connected text/password values 200,000 times, 90%% unchanged, checking selection and dirty flags')
+    workloads.add_argument('--editable-reads', dest='workload', action='store_const', const='editable-reads',
+                           help='check 16,384 isContentEditable reads across ancestor changes and reparenting')
     workloads.add_argument('--block-depth', dest='workload', action='store_const', const='block-depth',
                            help='resize a 48-level narrow block tree 128 times and check geometry')
     workloads.add_argument('--block-width', dest='workload', action='store_const', const='block-width',
