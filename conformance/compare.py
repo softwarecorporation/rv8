@@ -3434,6 +3434,30 @@ def query_appends(evaluate, count=2048):
     return page_ms, elapsed
 
 
+def offset_sizes(evaluate, warmup=False):
+    count = 64 if warmup else 4096
+    start = time.perf_counter()
+    result = evaluate('''(count => {
+        const host = document.body.appendChild(document.createElement('div'));
+        try {
+            host.style.cssText = 'position:relative;width:200px;transform:scale(1.5)';
+            host.innerHTML = '<div>'.repeat(96) + '<div id="leaf"></div>' + '</div>'.repeat(96);
+            const leaf = host.querySelector('#leaf');
+            leaf.style.cssText = 'width:50%;height:23px;padding:3px 5px;border:2px solid';
+            if (leaf.offsetParent !== host) throw Error('missing offset parent');
+            const start = performance.now();
+            for (let i = 0; i < count; ++i) {
+                const wide = (i & 128) !== 0;
+                if (i % 128 === 0) host.style.width = wide ? '302px' : '194px';
+                if (leaf.offsetWidth !== (wide ? 165 : 111) || leaf.offsetHeight !== 33)
+                    throw Error('stale offset size at ' + i);
+            }
+            return String(performance.now() - start);
+        } finally { host.remove(); }
+    })(''' + str(count) + ')')
+    return float(result), (time.perf_counter() - start) * 1000
+
+
 def layout_reads(evaluate, warmup=False):
     count = 64 if warmup else 4096
     start = time.perf_counter()
@@ -6119,6 +6143,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'handlers': ('5,000 detached buttons with onclick attributes, 1,000 direct handler calls', handlers),
         'frames': ('50 sequential same-origin iframe loads', frames),
         'layout-reads': ('4,096 checked style, offset and bounding box reads across 32 parent resizes', layout_reads),
+        'offset-sizes': ('4,096 checked offset size pairs under 96 static ancestors and 32 resizes', offset_sizes),
         'scroll-reads': ('8,192 checked reads of the last of 2,048 scroll boxes, then verify movement and insertion', scroll_reads),
         'scroll-writes': ('1,024 checked moves of the last of 2,048 scroll boxes', lambda evaluate, warmup=False: scroll_reads(evaluate, warmup, move=True)),
         'scroll-pairs': ('1,024 checked pairs of alternating scroll writes', scroll_pairs),
@@ -6254,6 +6279,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'handlers': '50 detached buttons and 10 direct handler calls',
               'frames': '3 iframe loads',
               'layout-reads': '64 checked triples in a separate subtree',
+              'offset-sizes': '64 size pairs in a separate subtree',
               'scroll-reads': '64 reads in a separate tree',
               'scroll-writes': '64 moves in a separate tree',
               'scroll-pairs': '64 pairs in a separate tree',
@@ -6430,7 +6456,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                     manual_slots(evaluate, warmup=True)
                 elif workload == 'slot-removal':
                     slot_removal(evaluate, warmup=True)
-                elif workload in ('slot-append', 'slot-pop', 'layout-reads', 'scroll-offsets', 'scroll-reads', 'scroll-writes', 'scroll-pairs'):
+                elif workload in ('slot-append', 'slot-pop', 'layout-reads', 'offset-sizes', 'scroll-offsets', 'scroll-reads', 'scroll-writes', 'scroll-pairs'):
                     measure(evaluate, warmup=True)
                 elif workload == 'shadow-insert':
                     shadow_insert(evaluate, warmup=True)
@@ -6931,6 +6957,8 @@ if __name__ == '__main__':
                            help='measure detached buttons with identical onclick attributes and invoke every fifth handler directly')
     workloads.add_argument('--frames', dest='workload', action='store_const', const='frames',
                            help='navigate one iframe through 50 local documents, then remove it')
+    workloads.add_argument('--offset-sizes', dest='workload', action='store_const', const='offset-sizes',
+                           help='read a nested border box size across ancestor width changes')
     workloads.add_argument('--layout-reads', dest='workload', action='store_const', const='layout-reads',
                            help='read live style and geometry repeatedly between parent width changes')
     workloads.add_argument('--scroll-reads', dest='workload', action='store_const', const='scroll-reads',
