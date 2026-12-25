@@ -1469,6 +1469,7 @@ IMAGE_DECODE_MINIMUMS = {
         ('decode/image-decode-picture', 8),
         ('decode/image-decode-with-quick-attach', 9),
         ('decode/image-decode-image-document', 1),
+        ('decode/rv8-request-replacement', 1),
         ('already-loaded-image-sync-width', 1),
         ('available-images-onload', 1),
         ('update-src-complete', 1),
