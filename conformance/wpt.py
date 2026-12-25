@@ -660,6 +660,7 @@ SMOKE_MINIMUMS = {
     'css/css-font-loading/fontfaceset-load-var.html': 4,
     'css/css-font-loading/fontfaceset-overlapping-faces.html': 8,
     'css/css-font-loading/fontfaceset-ready-after-insertion.html': 2,
+    'css/css-font-loading/fontfaceset-ready-fallback.html': 1,
     'css/css-font-loading/fontfaceset-rule-lifetime.html': 5,
     'css/css-font-loading/fontfaceset-script-events.html': 2,
     'css/css-font-loading/fontfaceset-script-matching.html': 18,
