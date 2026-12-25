@@ -414,6 +414,7 @@ impl ServoRenderer {
         preferences.network_http_proxy_uri.clear();
         preferences.network_https_proxy_uri.clear();
         preferences.viewport_meta_enabled = true;
+        preferences.dom_visual_viewport_enabled = true;
         preferences.dom_composition_event_enabled = true;
         preferences.dom_offscreen_canvas_enabled = true;
         preferences.dom_adoptedstylesheet_enabled = true;
