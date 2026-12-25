@@ -4481,6 +4481,29 @@ def wide_getters(evaluate, warmup=False):
     return float(result), (time.perf_counter() - start) * 1000
 
 
+def wide_setters(evaluate, warmup=False):
+    if warmup:
+        evaluate(r'''(() => {
+            const node = document.createTextNode('');
+            const prefix = 'a'.repeat(16383);
+            const values = [prefix + '界', prefix + '\ud800'];
+            window.writeWide = count => {
+                const start = performance.now();
+                for (let i = 0; i < count; ++i) {
+                    node.data = values[i & 1];
+                    if (i % 257 === 0 && node.data !== values[i & 1]) throw Error('wrong text at ' + i);
+                }
+                const elapsed = performance.now() - start;
+                if (node.length !== 16384 || node.data.charCodeAt(16383) !== 0xd800)
+                    throw Error('lost trailing surrogate');
+                return String(elapsed);
+            };
+        })()''')
+    start = time.perf_counter()
+    result = evaluate(f'window.writeWide({256 if warmup else 4096})')
+    return float(result), (time.perf_counter() - start) * 1000
+
+
 def text_arguments(evaluate, warmup=False):
     if warmup:
         evaluate('''(() => {
@@ -6541,6 +6564,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'text-tail': ('200 insertion and deletion pairs before the last character of 65,538 UTF-16 units with a live Range', text_tail),
         'text-siblings': ('32,768 checked textContent reads across 32 detached elements with 128 Text children each', text_siblings),
         'wide-getters': ('1,024 checked Text.data reads alternating two 65,536-unit strings with lone surrogates', wide_getters),
+        'wide-setters': ('4,096 Text.data writes alternating a BMP character and a lone surrogate after 16,383 ASCII units', wide_setters),
         'text-arguments': ('16,384 unique 1,024-unit ASCII, Latin-1 and wide data writes with numeric length checks on one detached Text node', text_arguments),
         'text-writes': ('15,000 data writes on distinct preallocated detached text nodes without ranges', text_writes),
         'css-adoption': ('200 adoptedStyleSheets push/pop pairs over 64 retained sheets, identities and cascade checked after page timing', css_adoption),
@@ -6695,6 +6719,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'text-lengths': '300 checked length reads on the same detached text node',
               'text-siblings': '1,024 checked textContent reads on the same detached elements',
               'wide-getters': '64 checked reads on the same two nodes',
+              'wide-setters': '256 writes on the same detached node with sampled readback',
               'text-arguments': '1,024 writes with separate values after preallocating all inputs',
               'text-writes': '100 text writes, then release warmup detached nodes and closure',
               'css-adoption': '10 warmup pairs on the same sheets',
@@ -7046,7 +7071,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                 elif workload in ('css-adoption', 'empty-style', 'rule-presence', 'css-rule-scan', 'css-style-churn', 'computed-names',
                                   'inline-css-text', 'keyframe-writes', 'style-fragments', 'slotted-style',
                                   'font-check', 'font-repeat', 'font-subsets', 'font-overlap', 'font-demand', 'font-rules', 'string-churn', 'parsed-attributes', 'attribute-names', 'text-lengths',
-                                  'text-siblings', 'text-arguments', 'wide-getters'):
+                                  'text-siblings', 'text-arguments', 'wide-getters', 'wide-setters'):
                     measure(evaluate, warmup=True)
                 elif workload == 'listeners':
                     listeners(evaluate, 100)
@@ -7348,6 +7373,8 @@ if __name__ == '__main__':
                            help='read textContent across 128 Text siblings and check nested subtree boundaries and mutations')
     workloads.add_argument('--wide-getters', dest='workload', action='store_const', const='wide-getters',
                            help='check wide Text.data reads and retained strings with unpaired surrogates')
+    workloads.add_argument('--wide-setters', dest='workload', action='store_const', const='wide-setters',
+                           help='alternate valid and unpaired endings on a long Text.data write')
     workloads.add_argument('--text-arguments', dest='workload', action='store_const', const='text-arguments',
                            help='write 16,384 unique 1,024-unit ASCII, Latin-1 and wide values to one Text node and check lengths')
     workloads.add_argument('--text-writes', dest='workload', action='store_const', const='text-writes',
