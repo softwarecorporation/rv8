@@ -1942,6 +1942,59 @@ def cached_imports(evaluate, count=1000):
     raise TimeoutError('cached imports did not finish')
 
 
+def shared_imports(evaluate, count=100):
+    script = '''(n => {
+        window.sharedResult = 'pending';
+        const element = document.createElement('script');
+        element.textContent = `(async n => {
+            const urls = [];
+            function moduleURL(source) {
+                const url = URL.createObjectURL(new Blob([source], {type:'text/javascript'}));
+                urls.push(url);
+                return url;
+            }
+            try {
+                window.moduleRuns = 0;
+                const leaves = Array.from({length:256}, (_, i) =>
+                    moduleURL('++window.moduleRuns; export const v=' + i));
+                const hub = moduleURL(leaves.map((url, i) =>
+                    'import {v as v' + i + '} from ' + JSON.stringify(url) + ';').join('') +
+                    'export const sum=' + leaves.map((_, i) => 'v' + i).join('+') + '; export const key={};');
+                const first = await import(hub);
+                const roots = Array.from({length:n}, (_, i) =>
+                    moduleURL('export * from ' + JSON.stringify(hub) + '; export const id=' + i));
+                const start = performance.now();
+                for (let i = 0; i < n; ++i) {
+                    const next = await import(roots[i]);
+                    if (next.key !== first.key || !next.key || next.id !== i || next.sum !== 32640)
+                        throw Error('incorrect shared import at ' + i);
+                }
+                window.sharedResult = JSON.stringify([performance.now() - start, window.moduleRuns, n]);
+            } finally {
+                for (const url of urls) URL.revokeObjectURL(url);
+                delete window.moduleRuns;
+            }
+        })(${n}).catch(error => { window.sharedResult = JSON.stringify(String(error)); });`;
+        document.head.appendChild(element);
+        element.remove();
+        return 'started';
+    })'''
+    start = time.perf_counter()
+    if evaluate(f'{script}({count})') != 'started':
+        raise RuntimeError('shared imports did not start')
+    while time.perf_counter() - start < 30:
+        result = evaluate('window.sharedResult')
+        if result != 'pending':
+            elapsed = (time.perf_counter() - start) * 1000
+            data = json.loads(result)
+            if not isinstance(data, list) or data[1:] != [256, count] or not data[0] >= 0:
+                raise RuntimeError(f'invalid shared imports: {result}')
+            evaluate('delete window.sharedResult')
+            return data[0], elapsed
+        time.sleep(0.005)
+    raise TimeoutError('shared imports did not finish')
+
+
 def module_fanout(evaluate, graphs=100):
     script = '''(n => {
         window.fanoutResult = 'pending';
@@ -5079,6 +5132,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'blob-stream': ('drain one pre-created 8 MiB Blob through stream().getReader() until done, retaining arbitrary chunks; every byte, repeated EOF and source/result mutation isolation checked outside page timing', blob_stream),
         'blob-text': ('100 sequential awaited text() reads from one pre-created 64 KiB Blob with UTF-8 BOM, non-ASCII scalars and malformed bytes; full output checked on every read', blob_text),
         'cached-imports': ('1000 awaited imports of a loaded nine-module graph; check namespace identity, live exports and single evaluation', cached_imports),
+        'shared-imports': ('100 fresh roots re-exporting one loaded graph of 256 leaves; check root IDs, shared object identity, sum and evaluation count', shared_imports),
         'module-fanout': ('100 fresh two-module Blob graphs, 16 concurrent imports each; every tenth graph throws; check namespace/error identity and single evaluation', module_fanout),
         'import-map-resolve': ('10,240 import.meta.resolve calls rotating over 1,024 distinct bare import-map keys; every full URL checked, no fetches', import_map_resolve),
         'module-url-resolve': ('20,000 unique relative import.meta.resolve calls from a long base; every full URL checked, no map or fetches', module_url_resolve),
@@ -5182,6 +5236,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'blob-stream': 'one separate 64 KiB Blob stream, fully drained, checked and released',
               'blob-text': '8 reads from a separate 64 KiB Blob, fully checked and released',
               'cached-imports': '20 imports of a separate nine-module graph',
+              'shared-imports': '10 roots sharing a separate 256-leaf graph',
               'module-fanout': '10 separate graphs with 16 callers each, including one throwing graph',
               'import-map-resolve': '320 checked resolutions over 32 disjoint warmup keys in the same map; map/module setup outside both timers',
               'module-url-resolve': '320 disjoint relative URLs; module, inputs and expected URLs prepared outside both timers and released before RSS snapshots',
@@ -5305,6 +5360,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         page_label, host_label = 'page cached imports and checks', 'host including graph creation and polls'
         if cached_import_batches > 1:
             page_label, host_label = 'total ' + page_label, 'total ' + host_label
+    elif workload == 'shared-imports':
+        page_label, host_label = 'page root imports and checks', 'host including graph setup and polls'
     elif workload == 'module-fanout':
         page_label, host_label = 'page graph creation, imports and checks', 'host including revocation and polls'
     elif workload == 'import-map-resolve':
@@ -5400,6 +5457,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                     blob_text(evaluate, 8)
                 elif workload == 'cached-imports':
                     cached_imports(evaluate, 20)
+                elif workload == 'shared-imports':
+                    shared_imports(evaluate, 10)
                 elif workload == 'module-fanout':
                     module_fanout(evaluate, 10)
                 elif workload in ('import-map-resolve', 'module-url-resolve'):
@@ -5665,6 +5724,8 @@ if __name__ == '__main__':
                            help='await 100 text() reads from one 64 KiB Blob with UTF-8 BOM, non-ASCII and malformed bytes, checking the full output each time')
     workloads.add_argument('--cached-imports', dest='workload', action='store_const', const='cached-imports',
                            help='reimport a loaded module graph and verify live bindings and namespace identity')
+    workloads.add_argument('--shared-imports', dest='workload', action='store_const', const='shared-imports',
+                           help='import fresh roots sharing an already linked 256-leaf graph')
     workloads.add_argument('--module-fanout', dest='workload', action='store_const', const='module-fanout',
                            help='issue 16 concurrent imports per fresh Blob graph; verify namespace and rejection identity and single evaluation')
     workloads.add_argument('--import-map-resolve', dest='workload', action='store_const', const='import-map-resolve',
