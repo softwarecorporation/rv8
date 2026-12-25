@@ -4432,6 +4432,10 @@ def text_siblings(evaluate, warmup=False):
                 root.firstElementChild.remove();
                 if (root.textContent !== 'ae' || outer.textContent !== 'beforeaeafter')
                     throw Error('wrong text after removal');
+                const title = document.createElement('title');
+                title.append('left', root, 'right');
+                if (title.text !== 'leftright' || title.textContent !== 'leftaeright')
+                    throw Error('child and descendant text must differ');
                 return JSON.stringify([elapsed, matches]);
             };
         })()''')
