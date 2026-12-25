@@ -931,7 +931,7 @@ SMOKE_MINIMUMS = {
     'html/obsolete/requirements-for-implementations/other-elements-attributes-and-apis/document-color-04.html': 6,
     'html/semantics/forms/the-label-element/label-attributes.sub.html': 20,
     'html/semantics/forms/the-label-element/labelable-elements.html': 26,
-    'html/semantics/forms/the-label-element/control-tree-order.html': 2,
+    'html/semantics/forms/the-label-element/control-tree-order.html': 3,
     'html/semantics/forms/the-option-element/option-element-constructor.html': 11,
     'html/semantics/scripting-1/the-script-element/module/imports.html': 5,
     'html/semantics/scripting-1/the-script-element/module/duplicated-imports-1.html': 1,
