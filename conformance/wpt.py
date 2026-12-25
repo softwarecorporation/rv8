@@ -25,6 +25,7 @@ http.client._MAXHEADERS = max(http.client._MAXHEADERS, 512)
 ROOT = Path(__file__).resolve().parents[1]
 WPT = (ROOT / 'third_party/servo/tests/wpt/tests').resolve()
 RENDERER = ROOT / 'target/release/rv8-conformance-renderer'
+DOCUMENT_SUFFIXES = ('.html', '.htm', '.xhtml', '.xml', '.svg')
 # Static window coverage only: no workers, substituted hosts, or HTTPS setup.
 # The batteries also exercise platform objects; keep their failures visible.
 STRUCTURED_CLONE_MINIMUMS = {
@@ -2319,7 +2320,7 @@ def main():
     parser.add_argument('pages', nargs='*', help='paths relative to WPT tests/')
     suites = parser.add_mutually_exclusive_group()
     suites.add_argument('--dom-nodes', action='store_true',
-                        help='run dom/nodes reporter HTML pages and window scripts')
+                        help='run dom/nodes HTML, XHTML, XML and SVG reporter pages and window scripts')
     suites.add_argument('--ranges', action='store_const', dest='selection', const=RANGE_MINIMUMS,
                         help='run pinned DOM Range and StaticRange pages, including both shadow modes')
     suites.add_argument('--cssom', action='store_const', dest='static_directory', const='css/cssom',
@@ -2440,6 +2441,7 @@ def main():
         elif args.static_directory:
             directory = args.static_directory
         scripts = ('.any.js', '.window.js') if args.static_directory or args.dom_nodes else ('.any.js',)
+        documents = DOCUMENT_SUFFIXES if args.dom_nodes else ('.html',)
         for path in sorted((WPT / directory).glob('*')):
             if not args.dom_nodes and '.https.' in path.name:
                 continue
@@ -2447,7 +2449,7 @@ def main():
                 continue
             if path.name.endswith(scripts):
                 args.pages.append(str(path.relative_to(WPT).with_suffix('.html')))
-            elif not args.encoding and path.suffix == '.html' and b'testharnessreport.js' in path.read_bytes():
+            elif not args.encoding and path.suffix in documents and b'testharnessreport.js' in path.read_bytes():
                 args.pages.append(str(path.relative_to(WPT)))
         if not args.pages:
             parser.error(f'no {directory} tests found; check the Servo submodule')
@@ -2486,8 +2488,8 @@ done();'''.encode()
                     parser.error(str(error))
                 continue
         path = page.partition('?')[0]
-        if Path(path).is_absolute() or not path.endswith(('.html', '.htm', '.xhtml', '.svg')) or not local_file(path):
-            parser.error(f'expected a local WPT HTML, XHTML or SVG file or .any.html/.window.html URL: {page}')
+        if Path(path).is_absolute() or not path.endswith(DOCUMENT_SUFFIXES) or not local_file(path):
+            parser.error(f'expected a local WPT HTML, XHTML, XML or SVG file or .any.html/.window.html URL: {page}')
         try:
             generated_headers[path] = static_headers(path)
         except ValueError as error:

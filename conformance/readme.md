@@ -216,7 +216,7 @@ renderer, records `ERROR` with the observed RSS and continues with a fresh
 process. This is a sampled safety budget, not a hard limit or a memory
 benchmark. It does not apply to Playwright reference browsers.
 The exit status is zero only if every page passes. `--dom-nodes` selects every
-top-level HTML file in `dom/nodes` containing `testharnessreport.js` and
+top-level `.html`, `.htm`, `.xhtml`, `.xml` or `.svg` file in `dom/nodes` containing `testharnessreport.js` and
 the window wrappers for `.window.js` and `.any.js` tests there.
 The six `NodeList-static-length-getter-tampered` pages and the smoke tests
 for live Range updates declare a long WPT timeout.
