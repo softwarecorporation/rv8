@@ -4638,11 +4638,31 @@ def wide_setters(evaluate, warmup=False):
     return float(result), (time.perf_counter() - start) * 1000
 
 
-def text_arguments(evaluate, warmup=False):
+def text_arguments(evaluate, warmup=False, *, replace=False):
     if warmup:
-        evaluate('''(() => {
+        evaluate(r'''(replace => {
             const parent = document.createElement('div');
             const node = parent.appendChild(document.createTextNode('before'));
+            if (replace) {
+                const index = {valueOf() { node.replaceData(0, 6, 'inner'); return 1; }};
+                node.replaceData(index, 3, '\ud800\0界');
+                if (node.data !== 'i\ud800\0界r') throw Error('nested replacement lost text');
+                for (const count of [3, 4, 0xffffffff]) {
+                    const probe = document.createTextNode('A😀Z');
+                    const range = document.createRange();
+                    range.setStart(probe, 2);
+                    range.setEnd(probe, 4);
+                    const observer = new MutationObserver(() => {});
+                    observer.observe(probe, {characterDataOldValue: true});
+                    probe.replaceData(0, count, '\ud800\0界');
+                    const records = observer.takeRecords();
+                    observer.disconnect();
+                    if (records.length !== 1 || records[0].oldValue !== 'A😀Z' ||
+                        probe.data !== '\ud800\0界' + (count === 3 ? 'Z' : '') ||
+                        range.startOffset !== 0 || range.endOffset !== (count === 3 ? 4 : 0))
+                        throw Error('incorrect replacement at count ' + count);
+                }
+            }
             const fills = ['a', 'é', '界'].map(ch => ch.repeat(1019));
             const values = Array.from({length: 16384 + 1024}, (_, i) =>
                 fills[i % 3] + String(i).padStart(5, '0'));
@@ -4652,7 +4672,8 @@ def text_arguments(evaluate, warmup=False):
                 let checksum = 0;
                 const start = performance.now();
                 for (let i = first; i < end; ++i) {
-                    node.data = values[i];
+                    if (replace) node.replaceData(0, 1024, values[i]);
+                    else node.data = values[i];
                     checksum += node.length;
                 }
                 const elapsed = performance.now() - start;
@@ -4660,7 +4681,7 @@ def text_arguments(evaluate, warmup=False):
                     throw Error('incorrect final text node');
                 return JSON.stringify([elapsed, checksum]);
             };
-        })()''')
+        })(''' + json.dumps(replace) + ')')
     first, end = (16384, 17408) if warmup else (0, 16384)
     start = time.perf_counter()
     result = evaluate(f'window.writeTextArguments({first}, {end})')
@@ -6706,6 +6727,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'wide-getters': ('1,024 checked Text.data reads alternating two 65,536-unit strings with lone surrogates', wide_getters),
         'wide-setters': ('4,096 Text.data writes alternating a BMP character and a lone surrogate after 16,383 ASCII units', wide_setters),
         'text-arguments': ('16,384 unique 1,024-unit ASCII, Latin-1 and wide data writes with numeric length checks on one detached Text node', text_arguments),
+        'replace-arguments': ('16,384 unique 1,024-unit replaceData calls with checked lengths on one detached Text node', partial(text_arguments, replace=True)),
         'text-writes': ('15,000 data writes on distinct preallocated detached text nodes without ranges', text_writes),
         'css-adoption': ('200 adoptedStyleSheets push/pop pairs over 64 retained sheets, identities and cascade checked after page timing', css_adoption),
         'empty-style': ('50,000 empty textContent and innerHTML writes on a connected empty style element', empty_style),
@@ -6867,6 +6889,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'wide-getters': '64 checked reads on the same two nodes',
               'wide-setters': '256 writes on the same detached node with sampled readback',
               'text-arguments': '1,024 writes with separate values after preallocating all inputs',
+              'replace-arguments': 'nested index conversion and 1,024 replacements with separate preallocated inputs',
               'text-writes': '100 text writes, then release warmup detached nodes and closure',
               'css-adoption': '10 warmup pairs on the same sheets',
               'empty-style': '100 warmup writes and a real insertion and removal',
@@ -7223,7 +7246,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                 elif workload in ('css-adoption', 'empty-style', 'rule-presence', 'css-rule-scan', 'css-style-churn', 'computed-names',
                                   'inline-css-text', 'keyframe-writes', 'style-fragments', 'slotted-style',
                                   'font-check', 'font-repeat', 'font-subsets', 'font-overlap', 'font-demand', 'font-rules', 'string-churn', 'parsed-attributes', 'attribute-names', 'text-lengths',
-                                  'text-siblings', 'text-arguments', 'wide-getters', 'wide-setters'):
+                                  'text-siblings', 'text-arguments', 'replace-arguments', 'wide-getters', 'wide-setters'):
                     measure(evaluate, warmup=True)
                 elif workload == 'listeners':
                     listeners(evaluate, 100)
@@ -7536,6 +7559,8 @@ if __name__ == '__main__':
                            help='alternate valid and unpaired endings on a long Text.data write')
     workloads.add_argument('--text-arguments', dest='workload', action='store_const', const='text-arguments',
                            help='write 16,384 unique 1,024-unit ASCII, Latin-1 and wide values to one Text node and check lengths')
+    workloads.add_argument('--replace-arguments', dest='workload', action='store_const', const='replace-arguments',
+                           help='replace one text node’s contents with 16,384 unique strings and check lengths')
     workloads.add_argument('--text-writes', dest='workload', action='store_const', const='text-writes',
                            help='set data on 15,000 distinct preallocated detached text nodes without ranges, then validate values and a positive live Range')
     workloads.add_argument('--css-adoption', dest='workload', action='store_const', const='css-adoption',
