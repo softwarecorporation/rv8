@@ -4776,6 +4776,38 @@ def editing_spaces(evaluate, count=4096):
     return page_ms, elapsed
 
 
+def editing_deletes(evaluate, count=8192):
+    start = time.perf_counter()
+    result = evaluate('''(count => {
+        const host = document.body.appendChild(document.createElement('div'));
+        host.contentEditable = 'true';
+        host.style.cssText = 'display:inline-block;white-space:pre;font:16px monospace';
+        const prefix = 'é'.repeat(count);
+        host.textContent = prefix + 'x'.repeat(64) + 'z';
+        host.focus();
+        const selection = getSelection();
+        selection.collapse(host.firstChild, count + 64);
+        let events = 0;
+        host.oninput = e => { if (e.inputType === 'deleteContentBackward') ++events; };
+        const width = host.offsetWidth;
+        const start = performance.now();
+        for (let i = 0; i < 64; ++i) {
+            if (!document.execCommand('delete')) throw Error('delete failed ' + i);
+        }
+        const shrink = width - host.offsetWidth;
+        const elapsed = performance.now() - start;
+        const valid = shrink > 0 && events === 64 && host.textContent === prefix + 'z' &&
+            selection.isCollapsed && selection.anchorNode === host.firstChild && selection.anchorOffset === count;
+        host.remove();
+        return JSON.stringify([elapsed, valid, shrink, events]);
+    })(''' + str(count) + ')')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, valid, _, _ = json.loads(result)
+    if not valid or not page_ms >= 0:
+        raise RuntimeError(f'invalid deletion result: {result}')
+    return page_ms, elapsed
+
+
 def selection_font(evaluate, count=1024):
     start = time.perf_counter()
     result = evaluate('''(count => {
@@ -5916,6 +5948,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'form-values': ('200,000 value assignments on 200 connected text/password inputs (90% same, 10% changed), checks after page timing', form_values),
         'editing-spaces': ('64 space/letter insertions after a 4,096-character prefix and emoji', editing_spaces),
         'unlink-selection': ('16 checked single-link selections before 2,048 unrelated spans and an untouched link', unlink_selection),
+        'editing-deletes': ('64 backward deletions after 8,192 accented letters with final layout', editing_deletes),
         'selection-font': ('64 alternating checked font queries after 1,024 unrelated spans', selection_font),
         'range-delete': ('16 checked two-node deletions near the start of 2,048 siblings', range_delete),
         'range-tail': ('4,096 last-child removals with a live Range endpoint check each time', range_tail),
@@ -6044,6 +6077,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'form-values': '400 value writes, then clear warmup controls and closure',
               'editing-spaces': '64 pairs with a 320-character prefix and emoji',
               'unlink-selection': '16 selections before 320 unrelated spans in a separate host',
+              'editing-deletes': '64 deletions after 320 accented letters in a separate host',
               'selection-font': '64 queries after 320 unrelated spans in a separate host',
               'range-delete': '16 deletions on a separate 320-node fragment',
               'range-tail': '320 checked removals from a separate fragment',
@@ -6179,6 +6213,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         page_label, host_label = 'page selections, unlinks and checks', 'host including setup, content checks and removal'
     elif workload == 'selection-font':
         page_label, host_label = 'page selections and checked font queries', 'host including setup, layout, selection check and removal'
+    elif workload == 'editing-deletes':
+        page_label, host_label = 'page deletions, events and final layout', 'host including setup, content and caret checks and removal'
     elif workload == 'range-delete':
         page_label, host_label = 'page deletions and checks', 'host including fragment setup and tail check'
     elif workload == 'range-tail':
@@ -6347,7 +6383,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                 elif workload == 'form-values':
                     form_values(evaluate, 20, 20)
                     evaluate("document.querySelector('main').textContent = ''; delete window.compareFormValues")
-                elif workload in ('range-order', 'range-delete', 'range-tail', 'editing-spaces', 'unlink-selection', 'selection-font'):
+                elif workload in ('range-order', 'range-delete', 'range-tail', 'editing-spaces', 'editing-deletes', 'unlink-selection', 'selection-font'):
                     measure(evaluate, 320)
                 elif workload == 'editable-reads':
                     measure(evaluate, 2048)
@@ -6684,6 +6720,8 @@ if __name__ == '__main__':
                            help='unlink individual selections at the start of a large editing host')
     workloads.add_argument('--selection-font', dest='workload', action='store_const', const='selection-font',
                            help='query the first selected font near the end of a wide editing host')
+    workloads.add_argument('--editing-deletes', dest='workload', action='store_const', const='editing-deletes',
+                           help='delete 64 characters in a long editable run and force final layout')
     workloads.add_argument('--range-delete', dest='workload', action='store_const', const='range-delete',
                            help='delete small ranges near the start of a wide sibling list')
     workloads.add_argument('--range-tail', dest='workload', action='store_const', const='range-tail',

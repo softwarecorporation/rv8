@@ -625,6 +625,7 @@ SMOKE_MINIMUMS = {
     'editing/other/forward-delete-merge.html': 4,
     'editing/other/backspace-merge.html': 3,
     'editing/other/command-colors.html': 4,
+    'editing/other/style-after-edit.html': 7,
     'editing/other/link-boundaries-insertion.html': 2,
     'editing/plaintext-only/delete-part-of-white-spaces.html?white-space=pre': 7,
     'editing/plaintext-only/delete-part-of-white-spaces.html?white-space=pre-wrap': 7,
