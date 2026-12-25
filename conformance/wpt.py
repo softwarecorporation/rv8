@@ -796,6 +796,7 @@ SMOKE_MINIMUMS = {
     'css/css-font-loading/fontfaceset-update-after-stylesheet-change.html': 1,
     'css/css-font-loading/fontfaceset-worker-lifecycle.html': 1,
     'css/css-animations/idlharness.html': 98,
+    'css/css-box/animation/margin-interpolation.html': 144,
     'css/css-font-loading/historical.html': 1,
     'css/css-font-loading/nonexistent-file-url.html': 1,
     'css/css-nesting/cssom.html': 14,
