@@ -1942,6 +1942,35 @@ def cached_imports(evaluate, count=1000):
     raise TimeoutError('cached imports did not finish')
 
 
+def module_blockers(evaluate, count=16384):
+    script = '''(n => {
+        localStorage.removeItem('modules');
+        const frame = document.createElement('iframe');
+        const source = Array.from({length:n}, (_, i) =>
+            `<script type=module>calls.push(${i})</script>`).join('');
+        frame.srcdoc = '<!doctype html><script>window.calls=[];window.t0=performance.now()</script>' + source +
+            `<script>document.addEventListener('DOMContentLoaded',()=>window.atDCL=calls.length);
+            window.addEventListener('load',()=>{
+                localStorage.modules=JSON.stringify([performance.now()-t0, window.atDCL, calls.length, calls.every((v,i)=>v===i)]);
+            })</script>`;
+        document.body.appendChild(frame);
+        return 'started';
+    })'''
+    start = time.perf_counter()
+    if evaluate(f'{script}({count})') != 'started':
+        raise RuntimeError('module frame did not start')
+    while time.perf_counter() - start < 30:
+        result = evaluate('localStorage.modules || "pending"')
+        if result != 'pending':
+            elapsed = (time.perf_counter() - start) * 1000
+            data = json.loads(result)
+            if data[1:] != [count, count, True] or not data[0] >= 0:
+                raise RuntimeError(f'invalid module frame: {result}')
+            return data[0], elapsed
+        time.sleep(0.005)
+    raise TimeoutError('module frame did not load')
+
+
 def shared_imports(evaluate, count=100):
     script = '''(n => {
         window.sharedResult = 'pending';
@@ -5132,6 +5161,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'blob-stream': ('drain one pre-created 8 MiB Blob through stream().getReader() until done, retaining arbitrary chunks; every byte, repeated EOF and source/result mutation isolation checked outside page timing', blob_stream),
         'blob-text': ('100 sequential awaited text() reads from one pre-created 64 KiB Blob with UTF-8 BOM, non-ASCII scalars and malformed bytes; full output checked on every read', blob_text),
         'cached-imports': ('1000 awaited imports of a loaded nine-module graph; check namespace identity, live exports and single evaluation', cached_imports),
+        'module-blockers': ('16,384 inline modules in a retained srcdoc frame; check exact order and counts at DOMContentLoaded and load', module_blockers),
         'shared-imports': ('100 fresh roots re-exporting one loaded graph of 256 leaves; check root IDs, shared object identity, sum and evaluation count', shared_imports),
         'module-fanout': ('100 fresh two-module Blob graphs, 16 concurrent imports each; every tenth graph throws; check namespace/error identity and single evaluation', module_fanout),
         'import-map-resolve': ('10,240 import.meta.resolve calls rotating over 1,024 distinct bare import-map keys; every full URL checked, no fetches', import_map_resolve),
@@ -5236,6 +5266,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'blob-stream': 'one separate 64 KiB Blob stream, fully drained, checked and released',
               'blob-text': '8 reads from a separate 64 KiB Blob, fully checked and released',
               'cached-imports': '20 imports of a separate nine-module graph',
+              'module-blockers': '64 inline modules in a separate frame removed before measurement',
               'shared-imports': '10 roots sharing a separate 256-leaf graph',
               'module-fanout': '10 separate graphs with 16 callers each, including one throwing graph',
               'import-map-resolve': '320 checked resolutions over 32 disjoint warmup keys in the same map; map/module setup outside both timers',
@@ -5360,6 +5391,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         page_label, host_label = 'page cached imports and checks', 'host including graph creation and polls'
         if cached_import_batches > 1:
             page_label, host_label = 'total ' + page_label, 'total ' + host_label
+    elif workload == 'module-blockers':
+        page_label, host_label = 'frame first script through load', 'host including markup, validation and polls'
     elif workload == 'shared-imports':
         page_label, host_label = 'page root imports and checks', 'host including graph setup and polls'
     elif workload == 'module-fanout':
@@ -5457,6 +5490,9 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                     blob_text(evaluate, 8)
                 elif workload == 'cached-imports':
                     cached_imports(evaluate, 20)
+                elif workload == 'module-blockers':
+                    module_blockers(evaluate, 64)
+                    evaluate('document.querySelector("iframe").remove(); "removed"')
                 elif workload == 'shared-imports':
                     shared_imports(evaluate, 10)
                 elif workload == 'module-fanout':
@@ -5724,6 +5760,8 @@ if __name__ == '__main__':
                            help='await 100 text() reads from one 64 KiB Blob with UTF-8 BOM, non-ASCII and malformed bytes, checking the full output each time')
     workloads.add_argument('--cached-imports', dest='workload', action='store_const', const='cached-imports',
                            help='reimport a loaded module graph and verify live bindings and namespace identity')
+    workloads.add_argument('--module-blockers', dest='workload', action='store_const', const='module-blockers',
+                           help='load 16,384 ordered inline modules and verify execution before DOMContentLoaded')
     workloads.add_argument('--shared-imports', dest='workload', action='store_const', const='shared-imports',
                            help='import fresh roots sharing an already linked 256-leaf graph')
     workloads.add_argument('--module-fanout', dest='workload', action='store_const', const='module-fanout',
@@ -5893,7 +5931,7 @@ if __name__ == '__main__':
     print('RV8:', args.binary)
     with ExitStack() as stack:
         url, font_requests = URL, None
-        if args.workload in ('frames', 'font-demand') or args.workload.startswith('idb-'):
+        if args.workload in ('frames', 'font-demand', 'module-blockers') or args.workload.startswith('idb-'):
             url, font_requests = stack.enter_context(frame_server())
         runners = {'RV8': lambda: rv8(args.binary, url)}
         if args.baseline:
