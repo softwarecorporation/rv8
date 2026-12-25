@@ -197,11 +197,16 @@ fn viewport_thread(
     let mut pending: Option<String> = None;
 
     loop {
-        let active = renderer.animating()
-            || pending.is_some()
+        let needs_frame = renderer.animating()
             || (renderer.can_present() && !writer_busy.load(Ordering::Acquire));
-        let cmd = if active {
-            rx.recv_timeout(next_frame.saturating_duration_since(Instant::now()))
+        let cmd = if needs_frame || pending.is_some() {
+            let frame_wait = next_frame.saturating_duration_since(Instant::now());
+            let wait = if needs_frame {
+                frame_wait
+            } else {
+                renderer.idle_load_wait().unwrap_or(frame_wait)
+            };
+            rx.recv_timeout(wait)
         } else {
             rx.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected)
         };

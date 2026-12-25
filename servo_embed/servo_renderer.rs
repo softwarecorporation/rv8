@@ -488,6 +488,19 @@ impl ServoRenderer {
         }
     }
 
+    /// After the first paint, a quiet load only needs Servo wakes and its
+    /// original timeout. A tick during capture may already have finished it.
+    pub(super) fn idle_load_wait(&self) -> Option<Duration> {
+        let started = self.navigation_started?;
+        if !self.presented_during_load
+            || self.loaded_at.is_some()
+            || self.load_complete.load(Ordering::Relaxed)
+        {
+            return None;
+        }
+        Some(Duration::from_secs(load_timeout_secs()).saturating_sub(started.elapsed()))
+    }
+
     /// Starts loading `url` without waiting for it. Call `poll_navigation`
     /// until it returns a result.
     pub fn start_navigation(&mut self, url: &str) -> Result<(), String> {
