@@ -530,13 +530,16 @@ STREAM_MINIMUMS = {
     'streams/writable-streams/write.any.html': 13,
 }
 
-TABLE_AND_LIST_REFLECTION = {
+SMOKE_REFLECTION = {
+    'html/dom/reflection-forms-weekmonth.html': 1579,
+    'html/dom/reflection-forms.html': 8271,
     'html/dom/reflection-grouping.html': 5358,
     'html/dom/reflection-tabular.html': 6116,
 }
 
 SMOKE_MINIMUMS = {
-    **TABLE_AND_LIST_REFLECTION,
+    **SMOKE_REFLECTION,
+    'html/semantics/forms/the-form-element/form-autocomplete.html': 67,
     'html/semantics/tabular-data/the-table-element/table-rows.html': 5,
     'html/semantics/tabular-data/the-table-element/table-insertRow.html': 3,
     'html/semantics/tabular-data/the-table-element/remove-row.html': 6,
@@ -1128,10 +1131,8 @@ SEARCH_PARAMS_MINIMUMS = {
     'url/urlsearchparams-stringifier.any.html': 14,
 }
 REFLECTION_MINIMUMS = {
-    **TABLE_AND_LIST_REFLECTION,
+    **SMOKE_REFLECTION,
     'html/dom/reflection-embedded.html': 8922,
-    'html/dom/reflection-forms-weekmonth.html': 1579,
-    'html/dom/reflection-forms.html': 8271,
     'html/dom/reflection-metadata.html': 3110,
     'html/dom/reflection-misc.html': 4877,
     'html/dom/reflection-obsolete.html': 2621,
