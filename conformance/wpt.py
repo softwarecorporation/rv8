@@ -1428,6 +1428,7 @@ SMOKE_MINIMUMS = {
     'web-animations/animation-model/rv8/document-ranges.html': 3,
     'web-animations/animation-model/rv8/typed-ranges.html': 8,
     'web-animations/animation-model/rv8/geometry.html': 1,
+    'web-animations/animation-model/rv8/inherited-direction.html': 2,
     'web-animations/animation-model/rv8/lists.html': 2,
     'web-animations/animation-model/rv8/opacity.html': 2,
     'web-animations/animation-model/rv8/relative-transforms.html': 2,
