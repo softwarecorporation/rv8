@@ -455,6 +455,74 @@ def slot_append(evaluate, warmup=False):
     return page_ms, elapsed
 
 
+def slot_pop(evaluate, warmup=False):
+    count = 32 if warmup else 512
+    start = time.perf_counter()
+    result = evaluate('''(count => {
+        const host = document.querySelector('main').appendChild(document.createElement('div'));
+        try {
+            const root = host.attachShadow({mode: 'open'});
+            const plain = root.appendChild(document.createElement('slot'));
+            const fallback = plain.appendChild(document.createTextNode('fallback'));
+            const named = root.appendChild(document.createElement('slot'));
+            named.name = 'items';
+            const duplicate = root.appendChild(document.createElement('slot'));
+            duplicate.name = 'items';
+            const nodes = Array.from({length: count}, (_, i) => {
+                const node = i % 4 ? document.createElement('span') : document.createTextNode('x');
+                if (i % 2) node.slot = 'items';
+                return host.appendChild(node);
+            });
+            function check(slot, expected) {
+                const list = slot.assignedNodes();
+                if (list.length !== expected.length || expected.some((node, i) =>
+                    list[i] !== node || node.assignedSlot !== slot || node.parentNode !== host))
+                    throw Error('incorrect assignment: ' + slot.name);
+            }
+            check(plain, nodes.filter((_, i) => !(i % 2)));
+            check(named, nodes.filter((_, i) => i % 2));
+            check(duplicate, []);
+            const remaining = nodes.slice(), order = [];
+            for (let i = 0; i < count; ++i) {
+                const index = [0, remaining.length >> 1, remaining.length - 1][i % 3];
+                order.push(remaining.splice(index, 1)[0]);
+            }
+            let cleared = 0;
+            const start = performance.now();
+            for (let i = 0; i < count; ++i) {
+                host.removeChild(order[i]);
+                if (order[i].assignedSlot === null) ++cleared;
+            }
+            const elapsed = performance.now() - start;
+            check(plain, []);
+            check(named, []);
+            check(duplicate, []);
+            const flat = plain.assignedNodes({flatten: true});
+            if (host.firstChild || flat.length !== 1 || flat[0] !== fallback)
+                throw Error('missing fallback after removal');
+            const [a, b, c, d, e] = nodes;
+            for (const node of [a, b, c, d, e]) host.appendChild(node);
+            host.removeChild(c);
+            check(plain, [a, e]);
+            check(named, [b, d]);
+            c.slot = 'items';
+            host.insertBefore(c, d);
+            check(named, [b, c, d]);
+            named.remove();
+            check(duplicate, [b, c, d]);
+            check(named, []);
+            return JSON.stringify([elapsed, cleared]);
+        } finally {
+            host.remove();
+        }
+    })(''' + str(count) + ')')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, cleared = json.loads(result)
+    if cleared != count or not page_ms >= 0:
+        raise RuntimeError(f'invalid light child removals: {result}')
+    return page_ms, elapsed
+
+
 def shadow_insert(evaluate, warmup=False):
     insertions = 8 if warmup else 256
     start = time.perf_counter()
@@ -4295,6 +4363,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         'slot-renames': ('8,192 slot name changes with immediate assignedSlot reads across four groups of 16 children', slot_renames),
         'slot-removal': ('128 leaf slot removals with immediate assignedSlot reads among 128 populated unrelated slots; 512 assignments checked before and after timing', slot_removal),
         'slot-append': ('512 precreated light children appended to a connected host with immediate assignedSlot checks; default, named and duplicate slot lists checked outside page timing', slot_append),
+        'slot-pop': ('512 front, middle and tail light child removals with immediate assignedSlot reads; fallback and reassignment checked outside page timing', slot_pop),
         'shadow-insert': ('256 precreated slot-free node insertions into an internal container of a connected named shadow tree with 512 internal nodes created before 16 slots and 128 light children; assignments, counts, identities and order checked outside page timing', shadow_insert),
         'child-reorder': ('1,024 moves from last to first with penultimate child reads, reverse scan after timing', child_reorder),
         'live-length': ('250,000 live children.length reads with 500 mutations', live_lengths),
@@ -4382,6 +4451,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
               'manual-slots': '32 assign calls on a separate fixture with 512 unrelated slots, fully checked and removed',
               'slot-removal': '8 removals on a separate fixture with 128 unrelated slots, fully checked and removed',
               'slot-append': '32 appends on a separate fixture, fully checked and removed',
+              'slot-pop': '32 light child removals on a separate fixture, fully checked and removed',
               'shadow-insert': '8 insertions on a separate full-size fixture, fully checked and removed',
               'encoder-stream': '2 writes on a separate stream, fully consumed and closed',
               'stream-queue': '10 separate streams x 100 enqueues, fully consumed and closed',
@@ -4460,7 +4530,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         page_label, host_label = 'page flattened reads and checks', 'host including setup, mutation controls and cleanup'
     elif workload == 'manual-slots':
         page_label, host_label = 'page synchronous assign calls', 'host including setup, checks and removal'
-    elif workload == 'slot-removal':
+    elif workload in ('slot-removal', 'slot-pop'):
         page_label, host_label = 'removals and reads (zero = below clock resolution)', 'host including setup, checks and cleanup'
     elif workload == 'slot-append':
         page_label, host_label = 'appends and reads (zero = below clock resolution)', 'host including setup, checks and cleanup'
@@ -4541,8 +4611,8 @@ def compare(runners, workload, rounds, cached_import_batches=1):
                     manual_slots(evaluate, warmup=True)
                 elif workload == 'slot-removal':
                     slot_removal(evaluate, warmup=True)
-                elif workload == 'slot-append':
-                    slot_append(evaluate, warmup=True)
+                elif workload in ('slot-append', 'slot-pop'):
+                    measure(evaluate, warmup=True)
                 elif workload == 'shadow-insert':
                     shadow_insert(evaluate, warmup=True)
                 elif workload == 'encoding':
@@ -4749,6 +4819,8 @@ if __name__ == '__main__':
                            help='time 128 precreated leaf slot removals with same-name successors and 128 populated unrelated slots; verify all assignments before and after page timing')
     workloads.add_argument('--slot-append', dest='workload', action='store_const', const='slot-append',
                            help='append 512 precreated light children with immediate assignedSlot checks')
+    workloads.add_argument('--slot-pop', dest='workload', action='store_const', const='slot-pop',
+                           help='remove 512 assigned light children from the front, middle and tail')
     workloads.add_argument('--shadow-insert', dest='workload', action='store_const', const='shadow-insert',
                            help='time 256 slot-free shadow-tree insertions separately from cleanup, with 512 preexisting internal nodes, 16 named slots and 128 light children')
     workloads.add_argument('--child-reorder', dest='workload', action='store_const', const='child-reorder',
