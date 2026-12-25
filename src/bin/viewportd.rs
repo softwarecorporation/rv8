@@ -246,7 +246,7 @@ fn main() {
             },
             Cmd::Updated => {
                 queued.store(false, Ordering::Release);
-                let snap = viewport.take_update();
+                let snap = viewport.take_for_write();
                 if snap.title != last_title || snap.url != last_url {
                     last_title = snap.title.clone();
                     last_url = snap.url.clone();
@@ -257,6 +257,7 @@ fn main() {
                     let mut out = io::stdout().lock();
                     let _ =
                         write_frame(&mut out, snap.frame_generation, snap.width, snap.height, px);
+                    viewport.frame_written();
                 }
                 if snap.favicon != last_favicon {
                     if let Some(ref favicon_data) = snap.favicon {

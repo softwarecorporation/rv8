@@ -697,13 +697,20 @@ impl ServoRenderer {
         self.document_ready() && self.has_pending_frame()
     }
 
+    pub(super) fn defer_frame(&self) {
+        self.frame_ready.store(true, Ordering::Relaxed);
+    }
+
     pub fn resize(&mut self, width: u32, height: u32) {
+        let resized = (self.width, self.height) != (width.max(1), height.max(1));
         self.width = width.max(1);
         self.height = height.max(1);
         if let Some(webview) = &self.webview {
             webview.resize(PhysicalSize::new(self.width, self.height));
         }
-        self.frame_ready.store(false, Ordering::Relaxed);
+        if resized {
+            self.frame_ready.store(false, Ordering::Relaxed);
+        }
         self.pump_for(Duration::from_millis(50));
     }
 

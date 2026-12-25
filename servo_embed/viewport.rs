@@ -27,6 +27,7 @@ pub struct ViewportSnapshot {
 
 enum ViewportCmd {
     Wake,
+    WriterReady,
     Navigate(String),
     Resize { width: u32, height: u32 },
     Scroll { delta_x: f32, delta_y: f32 },
@@ -38,6 +39,7 @@ enum ViewportCmd {
 
 pub struct ServoViewport {
     snap: Arc<Mutex<ViewportSnapshot>>,
+    writer_busy: Arc<AtomicBool>,
     tx: Arc<Sender<ViewportCmd>>,
     /// What went wrong in the viewport thread, such as a load that did not
     /// finish, in the order it happened.
@@ -64,13 +66,17 @@ impl ServoViewport {
         let tx = Arc::new(tx);
         let wake = Arc::downgrade(&tx);
         let snap_bg = snap.clone();
+        let writer_busy = Arc::new(AtomicBool::new(false));
+        let busy = writer_busy.clone();
+        let size = (width, height);
         let (event_tx, event_rx) = mpsc::channel();
         thread::Builder::new()
             .name("rv8-servo-viewport".into())
-            .spawn(move || viewport_thread(snap_bg, rx, event_tx, width, height, wake, updated))
+            .spawn(move || viewport_thread(snap_bg, rx, event_tx, size, wake, updated, busy))
             .map_err(|e| format!("spawn viewport thread: {e}"))?;
         Ok(ServoViewport {
             snap,
+            writer_busy,
             tx,
             events: Mutex::new(event_rx),
         })
@@ -92,12 +98,29 @@ impl ServoViewport {
 
     /// Single-consumer delivery: move the newest frame, retaining the metadata.
     pub fn take_update(&self) -> ViewportSnapshot {
+        self.take(false)
+    }
+
+    /// Single writer: call `frame_written` even on I/O failure if pixels were taken.
+    pub fn take_for_write(&self) -> ViewportSnapshot {
+        self.take(true)
+    }
+
+    fn take(&self, writing: bool) -> ViewportSnapshot {
         let mut snapshot = self.snap.lock().expect("viewport snap");
         let pixels = snapshot.pixels.take();
+        if writing && pixels.is_some() {
+            self.writer_busy.store(true, Ordering::Release);
+        }
         ViewportSnapshot {
             pixels,
             ..snapshot.clone()
         }
+    }
+
+    pub fn frame_written(&self) {
+        self.writer_busy.store(false, Ordering::Release);
+        let _ = self.tx.send(ViewportCmd::WriterReady);
     }
 
     pub fn navigate(&self, url: impl Into<String>) {
@@ -143,10 +166,10 @@ fn viewport_thread(
     snap: Arc<Mutex<ViewportSnapshot>>,
     rx: Receiver<ViewportCmd>,
     errors: Sender<String>,
-    width: u32,
-    height: u32,
+    (width, height): (u32, u32),
     wake: Weak<Sender<ViewportCmd>>,
     updated: impl Fn(),
+    writer_busy: Arc<AtomicBool>,
 ) {
     let queued = Arc::new(AtomicBool::new(false));
     let pending_wake = queued.clone();
@@ -167,13 +190,16 @@ fn viewport_thread(
 
     let mut generation: u64 = 0;
     let mut next_frame = Instant::now();
+    let mut next_capture = next_frame;
     let interval = Duration::from_millis(16);
 
     // The address of the navigation being waited for, if any.
     let mut pending: Option<String> = None;
 
     loop {
-        let active = renderer.animating() || renderer.can_present() || pending.is_some();
+        let active = renderer.animating()
+            || pending.is_some()
+            || (renderer.can_present() && !writer_busy.load(Ordering::Acquire));
         let cmd = if active {
             rx.recv_timeout(next_frame.saturating_duration_since(Instant::now()))
         } else {
@@ -181,6 +207,13 @@ fn viewport_thread(
         };
         let mut changed = false;
         match cmd {
+            Ok(ViewportCmd::WriterReady) => {
+                // Servo wakes during a blocked write advance the event-loop
+                // deadline, but only a readback consumes a capture interval.
+                if renderer.can_present() && !writer_busy.load(Ordering::Acquire) {
+                    next_frame = next_capture;
+                }
+            }
             Ok(ViewportCmd::Wake) => {
                 queued.store(false, Ordering::Release);
                 if pending.is_none() {
@@ -272,15 +305,21 @@ fn viewport_thread(
 
         if Instant::now() >= next_frame {
             next_frame = Instant::now() + interval;
-            if renderer.can_present() {
+            if renderer.can_present() && !writer_busy.load(Ordering::Acquire) {
+                next_capture = next_frame;
                 if let Some(frame) = renderer.capture_frame(generation + 1) {
                     let mut s = snap.lock().expect("snap");
-                    generation = frame.id;
-                    s.frame_generation = generation;
-                    s.width = frame.width;
-                    s.height = frame.height;
-                    s.pixels = Some(frame.pixels);
-                    changed = true;
+                    // A writer may have taken the previous frame during readback.
+                    if writer_busy.load(Ordering::Acquire) {
+                        renderer.defer_frame();
+                    } else {
+                        generation = frame.id;
+                        s.frame_generation = generation;
+                        s.width = frame.width;
+                        s.height = frame.height;
+                        s.pixels = Some(frame.pixels);
+                        changed = true;
+                    }
                 }
             }
         }
@@ -424,11 +463,24 @@ mod tests {
         while rx.recv_timeout(Duration::from_millis(250)).is_ok() {
             assert!(Instant::now() < deadline, "static page did not settle");
         }
-        assert!(viewport.take_update().pixels.is_some());
+        let first = viewport.take_for_write();
+        assert!(first.pixels.is_some());
         for _ in 0..5 {
             assert_eq!(viewport.read_page().unwrap().title, "Still");
         }
         assert_eq!(rx.recv_timeout(Duration::from_millis(250)), Err(mpsc::RecvTimeoutError::Timeout));
+        viewport.navigate("data:text/html,<title>Next</title><body>Updated");
+        assert_eq!(viewport.read_page().unwrap().title, "Next");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while rx.recv_timeout(Duration::from_millis(250)).is_ok() {
+            assert!(Instant::now() < deadline, "second page did not settle");
+        }
+        assert!(viewport.snapshot().pixels.is_none());
+        viewport.frame_written();
+        rx.recv_timeout(Duration::from_secs(2)).expect("resume pending paint");
+        let next = viewport.take_update();
+        assert_eq!(next.frame_generation, first.frame_generation + 1);
+        assert!(next.pixels.is_some() && next.pixels != first.pixels);
         viewport.navigate("not a URL");
         rx.recv_timeout(Duration::from_secs(2)).expect("failed navigation must wake host");
         assert!(viewport.take_events().iter().any(|event| event.contains("invalid URL")));
