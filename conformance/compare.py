@@ -3590,7 +3590,7 @@ def sibling_order(evaluate, warmup=False):
     return float(result), (time.perf_counter() - start) * 1000
 
 
-def id_queries(evaluate, warmup=False, scoped=False):
+def id_queries(evaluate, warmup=False, scoped=False, duplicate=False):
     count = 16 if warmup else 512
     evaluate('''(() => {
         const root = document.querySelector('main');
@@ -3605,9 +3605,18 @@ def id_queries(evaluate, warmup=False, scoped=False):
         return 'ready';
     })()''')
     start = time.perf_counter()
-    result = evaluate('''((count, scoped) => {
+    result = evaluate('''((count, scoped, duplicate) => {
         const [target, a, b, tail] = window.idTargets;
         const scope = scoped ? target.parentNode : document;
+        if (duplicate) {
+            const outside = document.createElement('div');
+            outside.id = 'target';
+            document.body.prepend(outside);
+            if (scope.querySelector('#target') !== target) throw Error('wrong scoped duplicate');
+            outside.remove();
+            scope.appendChild(outside);
+            if (scope.querySelector('#target') !== target) throw Error('wrong initial order');
+        }
         const start = performance.now();
         for (let i = 0; i < count; ++i) {
             tail.id = i % 2 ? 'b' : 'a';
@@ -3627,7 +3636,7 @@ def id_queries(evaluate, warmup=False, scoped=False):
             b.remove();
         }
         return String(elapsed);
-    })(''' + str(count) + ',' + json.dumps(scoped) + ')')
+    })(''' + str(count) + ',' + json.dumps(scoped) + ',' + json.dumps(duplicate) + ')')
     return float(result), (time.perf_counter() - start) * 1000
 
 
@@ -6533,6 +6542,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'dirty-shallow': ('64 layout flushes after edits at depths 2 and 9', partial(dirty_branches, depth=2)),
         'id-queries': ('512 ID hit/miss pairs beside changing duplicate IDs after 3,000 rows', id_queries),
         'scoped-ids': ('512 element ID hit/miss pairs beside changing duplicate IDs after 3,000 rows', partial(id_queries, scoped=True)),
+        'duplicate-ids': ('512 scoped duplicate ID hit/miss pairs beside unrelated ID changes after 3,000 rows', partial(id_queries, scoped=True, duplicate=True)),
         'connect-subtree': ('attach one prepared subtree with 16,384 leaves, checking count and connectivity', connect_subtree),
         'sibling-order': ('4,096 checked adjacent and nonadjacent sibling comparisons at path length 128', sibling_order),
         'child-counts': ('1,024 checked element counts across alternating element and comment mutations on 4,096 children', child_counts),
@@ -6685,6 +6695,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'dirty-shallow': 'four checked flushes on separate branches',
               'id-queries': '16 pairs on a separate tree',
               'scoped-ids': '16 pairs on a separate tree',
+              'duplicate-ids': '16 pairs on a separate tree',
               'connect-subtree': '128 leaves in a separate tree, then removed',
               'sibling-order': '16 pairs on a separate tree',
               'child-counts': '16 reads in a separate fragment',
@@ -6869,7 +6880,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                 elif workload == 'slot-removal':
                     slot_removal(evaluate, warmup=True)
                 elif workload in ('slot-append', 'slot-pop', 'layout-reads', 'offset-sizes', 'inline-offsets',
-                                  'dirty-deep', 'dirty-shallow', 'id-queries', 'scoped-ids', 'sibling-order', 'connect-subtree',
+                                  'dirty-deep', 'dirty-shallow', 'id-queries', 'scoped-ids', 'duplicate-ids', 'sibling-order', 'connect-subtree',
                                   'scroll-offsets', 'scroll-reads', 'scroll-writes', 'scroll-pairs',
                                   'animation-seeks', 'animation-cancels', 'animation-samples', 'animation-replacement',
                                   'animation-steps', 'animation-sparse', 'named-spans', 'child-counts'):
@@ -7395,6 +7406,8 @@ if __name__ == '__main__':
                            help='check document ID hits and misses while unrelated duplicate IDs change')
     workloads.add_argument('--scoped-ids', dest='workload', action='store_const', const='scoped-ids',
                            help='check element ID hits and misses while unrelated duplicate IDs change')
+    workloads.add_argument('--duplicate-ids', dest='workload', action='store_const', const='duplicate-ids',
+                           help='check scoped duplicate order while unrelated IDs change')
     workloads.add_argument('--connect-subtree', dest='workload', action='store_const', const='connect-subtree',
                            help='attach a detached tree with 16,384 leaves in one operation')
     workloads.add_argument('--sibling-order', dest='workload', action='store_const', const='sibling-order',
