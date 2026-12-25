@@ -801,6 +801,7 @@ SMOKE_MINIMUMS = {
     'css/css-nesting/cssom.html': 14,
     'css/css-nesting/invalidation-004.html': 1,
     'css/css-nesting/nested-rule-cssom-invalidation.html': 1,
+    'css/css-transforms/parsing/transform-computed.html': 9,
     'css/cssom/CSSConditionRule-conditionText.html': 1,
     'css/cssom/CSSGroupingRule-cssRules.html': 1,
     'css/cssom/CSSKeyframesRule.html': 2,
