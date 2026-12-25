@@ -1467,6 +1467,24 @@ class Handler(BaseHTTPRequestHandler):
     do_HEAD = do_POST
     do_OPTIONS = do_POST
 
+    def serve_directory(self, url, directory):
+        if not directory.is_relative_to(WPT) or not directory.is_dir():
+            self.send_error(404)
+            return
+        if not url.path.endswith('/'):
+            self.send_response(301)
+            self.send_header('Location', url.path + '/' + ('?' + url.query if url.query else ''))
+            self.send_header('Content-Length', '0')
+            self.end_headers()
+            return
+        items = '\n'.join(
+            '<li><a href="' + quote(child.name) + ('/' if child.is_dir() else '')
+            + '">' + escape(child.name) + '</a></li>'
+            for child in sorted(directory.iterdir()))
+        body = ('<!doctype html><title>Directory listing for ' + escape(url.path)
+                + '</title><ul>' + items + '</ul>').encode()
+        self.send_fixture([(b'Content-Type', b'text/html')], body)
+
     def do_GET(self):
         url = urlsplit(self.path)
         if url.path == '/fetch/api/resources/inspect-headers.py':
@@ -1605,11 +1623,15 @@ class Handler(BaseHTTPRequestHandler):
         if body is None:
             path = local_file(name)
             if not path:
-                self.send_error(404)
+                self.serve_directory(url, (WPT / name).resolve())
                 return
             body = path.read_bytes()
-        if name.endswith('.sub.html'):
-            body = body.replace(b'{{domains[]}}', b'127.0.0.1').replace(
+        if '.sub.' in Path(name).name:
+            # Only loopback HTTP is configured here. Unsupported HTTPS, alternate
+            # domains and secondary ports stay unexpanded, never aliased to HTTP.
+            # localhost has the WPT-defined 127.0.0.1 cross-origin counterpart.
+            body = body.replace(b'{{host}}', b'localhost').replace(
+                b'{{domains[]}}', b'localhost').replace(
                 b'{{ports[http][0]}}', str(self.server.server_port).encode('ascii'))
         self.send_response(200)
         self.send_header('Content-Type', content_type)
@@ -1956,7 +1978,7 @@ done();'''.encode()
         threading.Thread(target=server.serve_forever, daemon=True).start()
         for page in pages:
             try:
-                url = f'http://127.0.0.1:{server.server_port}/{quote(page, safe="/?=()|")}'
+                url = f'http://localhost:{server.server_port}/{quote(page, safe="/?=()|")}'
                 timeout = args.timeout or default_timeout(page, generated)
                 if args.reference:
                     result = run_reference(url, timeout, browser)
