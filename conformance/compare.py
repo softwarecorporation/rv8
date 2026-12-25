@@ -3643,11 +3643,13 @@ def font_demand(evaluate, warmup=False):
     raise TimeoutError('font readiness did not settle')
 
 
-def font_check(evaluate, warmup=False, repeated=False):
-    script = '''((n, repeated) => {
+def font_check(evaluate, warmup=False, repeated=False, subsets=False):
+    script = '''((n, repeated, subsets) => {
         const set = document.fonts, faces = [], hits = [], misses = [];
         for (let i = 0; i < 512; ++i) {
-            const face = new FontFace('PerfFace' + i, 'url(data:font/woff2;base64,AA==)');
+            const family = 'PerfFace' + (subsets ? 511 : i);
+            const face = new FontFace(family, 'url(data:font/woff2;base64,AA==)');
+            if (subsets && i !== 511) face.unicodeRange = 'U+' + (0x400 + i).toString(16);
             set.add(face);
             faces.push(face);
             hits.push('100px PerfFace' + i);
@@ -3669,26 +3671,36 @@ def font_check(evaluate, warmup=False, repeated=False):
         const elapsed = performance.now() - start;
         verify();
         const face = faces[511], original = hits[511], renamed = misses[511];
+        if (subsets) {
+            // Select the best weight before testing its Unicode coverage.
+            face.weight = '700';
+            if (!set.check(original, 'A') || set.check('700 ' + original, 'A'))
+                throw Error('stale font weight');
+            face.weight = '400';
+        }
         if (set.check(original, 'A') || !set.delete(face) || set.has(face) || !set.check(original, 'A'))
             throw Error('incorrect font deletion');
         set.add(face);
         if (set.check(original, 'A')) throw Error('font not restored');
         face.family = 'PerfMiss511';
         if (!set.check(original, 'A') || set.check(renamed, 'A')) throw Error('stale font family');
+        // Chromium keeps a stale family when renaming back into a populated family.
+        if (subsets && !set.delete(face)) throw Error('renamed face missing');
         face.family = 'PerfFace511';
+        if (subsets) set.add(face);
         if (set.check(original, 'A') || !set.check(renamed, 'A')) throw Error('font family not restored');
         face.unicodeRange = 'U+0042';
         if (!set.check(original, 'A') || set.check(original, 'B')) throw Error('stale Unicode range');
-        face.unicodeRange = 'U+0000-10FFFF';
+        face.unicodeRange = subsets ? 'U+0041' : 'U+0000-10FFFF';
         if (set.check(original, 'A')) throw Error('Unicode range not restored');
         verify();
         set.clear();
         if (set.size !== 0 || !set.check(original, 'A')) throw Error('fonts not cleared');
         return JSON.stringify([elapsed, hitTrue, missTrue]);
     })'''
-    pairs = 512 if warmup else 8192
+    pairs = 512 if warmup else (4096 if subsets else 8192)
     start = time.perf_counter()
-    result = evaluate(f'{script}({pairs}, {json.dumps(repeated)})')
+    result = evaluate(f'{script}({pairs}, {json.dumps(repeated or subsets)}, {json.dumps(subsets)})')
     elapsed = (time.perf_counter() - start) * 1000
     page_ms, hit_true, miss_true = json.loads(result)
     if hit_true != 0 or miss_true != pairs or not page_ms >= 0:
@@ -4572,6 +4584,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'font-rules': ('256 font rule insert/delete pairs with synchronous size checks beside 8,192 unchanged rules', font_rules),
         'font-demand': ('64 CSS font URLs, only the last family used for four glyphs', font_demand),
         'font-repeat': ('8,192 Unicode hit/miss pairs on one shorthand among 512 families', partial(font_check, repeated=True)),
+        'font-subsets': ('4,096 Unicode hit/miss pairs on one family with 512 subsets', partial(font_check, subsets=True)),
         'computed-names': ('50 computed style enumerations with 512 custom properties, all names checked after timing', computed_names),
         'css-style-churn': ('1,600 unique 65-rule style blocks, checking computed margins after each insertion and removal', css_style_churn),
         'collections': ('20,000 distinct NodeLists with alternating selectors and indexed reads', collections),
@@ -4656,6 +4669,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'font-rules': 'parse the background stylesheet and check eight edit pairs',
               'font-demand': 'two distinct warmup URLs with one family used',
               'font-repeat': '512 Unicode hit/miss pairs on a separate set of faces, then clear',
+              'font-subsets': '512 Unicode hit/miss pairs on a separate set of faces, then clear',
               'computed-names': '2 enumerations on the same element',
               'css-style-churn': '20 distinct warmup blocks',
               'string-churn': '128 disjoint attribute values',
@@ -4753,7 +4767,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         page_label, host_label = 'page push/pop and return checks', 'host including identity and cascade checks'
     elif workload == 'css-rule-scan':
         page_label, host_label = 'page scans and checks', 'host including selector mutation checks'
-    elif workload in ('font-check', 'font-repeat'):
+    elif workload in ('font-check', 'font-repeat', 'font-subsets'):
         page_label, host_label = 'page font checks', 'host including setup and mutation checks'
     elif workload == 'font-demand':
         page_label, host_label = 'page insertion through ready and layout', 'host including polls and setup'
@@ -4862,7 +4876,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                     text_writes(evaluate, 100)
                     evaluate('delete window.compareTextWrites')
                 elif workload in ('css-adoption', 'empty-style', 'rule-presence', 'css-rule-scan', 'css-style-churn', 'computed-names',
-                                  'font-check', 'font-repeat', 'font-demand', 'font-rules', 'string-churn', 'parsed-attributes', 'attribute-names', 'text-lengths',
+                                  'font-check', 'font-repeat', 'font-subsets', 'font-demand', 'font-rules', 'string-churn', 'parsed-attributes', 'attribute-names', 'text-lengths',
                                   'text-siblings', 'text-arguments'):
                     measure(evaluate, warmup=True)
                 elif workload == 'listeners':
@@ -5113,6 +5127,8 @@ if __name__ == '__main__':
                            help='insert and delete font rules beside a large unchanged stylesheet')
     workloads.add_argument('--font-repeat', dest='workload', action='store_const', const='font-repeat',
                            help='check one shorthand repeatedly with alternating Unicode coverage, then verify mutations')
+    workloads.add_argument('--font-subsets', dest='workload', action='store_const', const='font-subsets',
+                           help='check 4,096 hit/miss pairs across 512 Unicode subsets of one family, then verify mutations')
     workloads.add_argument('--computed-names', dest='workload', action='store_const', const='computed-names',
                            help='enumerate computed style 50 times with 512 custom properties and verify every name')
     workloads.add_argument('--css-style-churn', dest='workload', action='store_const', const='css-style-churn',
