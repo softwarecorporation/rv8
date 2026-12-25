@@ -980,6 +980,7 @@ SMOKE_MINIMUMS = {
     'dom/nodes/CharacterData-substringData.html': 28,
     'dom/nodes/CharacterData-surrogates.html': 8,
     'dom/nodes/Node-normalize.html': 4,
+    'dom/nodes/Node-normalize-live-boundaries.html': 3,
     'dom/nodes/Text-constructor.html': 16,
     'dom/nodes/Text-joined-code-units.html': 4,
     'dom/nodes/Text-splitText.html': 6,

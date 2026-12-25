@@ -3252,25 +3252,34 @@ def urls(evaluate, iterations=2000):
     return page_ms, elapsed
 
 
-def text_joins(evaluate, warmup=False):
+def text_joins(evaluate, warmup=False, *, normalize=False):
     size = 64 if warmup else 2048
     start = time.perf_counter()
-    result = evaluate(r'''(size => {
-        const root = document.createDocumentFragment(), range = document.createRange();
+    result = evaluate(r'''((size, normalize) => {
+        const root = document.createDocumentFragment();
         for (let i = 0; i < size; ++i) {
             root.appendChild(new Text('ab\ud83d'));
             root.appendChild(new Text('\ude00cd'));
         }
+        if (normalize) {
+            const first = root.firstChild;
+            const start = performance.now();
+            root.normalize();
+            const elapsed = performance.now() - start;
+            return JSON.stringify([elapsed, root.childNodes.length,
+                first === root.firstChild && first.data === 'ab😀cd'.repeat(size)]);
+        }
+        const range = document.createRange();
         range.selectNodeContents(root);
         const start = performance.now();
         const values = [root.textContent, root.lastChild.wholeText, range.toString()];
         const elapsed = performance.now() - start;
         const expected = 'ab😀cd'.repeat(size);
         return JSON.stringify([elapsed, root.childNodes.length, values.every(v => v === expected)]);
-    })(''' + str(size) + ')')
+    })(''' + str(size) + ',' + json.dumps(normalize) + ')')
     elapsed = (time.perf_counter() - start) * 1000
     page_ms, children, valid = json.loads(result)
-    if not valid or children != size * 2 or not page_ms >= 0:
+    if not valid or children != (1 if normalize else size * 2) or not page_ms >= 0:
         raise RuntimeError(f'invalid joined text: {result}')
     return page_ms, elapsed
 
@@ -5708,6 +5717,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'parsed-attributes': ('8,192 checked reads of distinct 1,024-unit parsed ASCII, Latin-1 and wide attributes', parsed_attributes),
         'string-churn': ('16,384 distinct 1,024-unit Latin-1 attribute writes and checked reads', string_churn),
         'text-joins': ('textContent, wholeText and Range reads across 2,048 split emoji', text_joins),
+        'text-normalize': ('normalize 4,096 text nodes containing 2,048 split emoji', partial(text_joins, normalize=True)),
         'html-serialization': ('16 innerHTML reads of 256 paragraphs with a changing escaped tail', html_serialization),
         'xml-serialization': ('8 XMLSerializer passes over 4,096 cloned XML children, mutating the root attribute and checking the exact escaped output on every pass', xml_serialization),
         'encoding': ('50,000 TextEncoder.encodeInto calls (offset views, UTF-8 boundaries)', encoding),
@@ -5864,6 +5874,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'reflected-urls': '512 checked reads per property on separate inert documents',
               'query-appends': '128 checked appends on a separate URL',
               'text-joins': 'three checked reads across 64 split emoji',
+              'text-normalize': 'normalize a separate fragment of 64 split emoji',
               'html-serialization': '2 checked reads of a separate eight-paragraph fragment',
               'xml-serialization': '2 fully checked passes over a separate 128-child XML document',
               'response-read': '8 chunks on a separate stream, fully consumed and checked',
@@ -5974,6 +5985,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         page_label, host_label = 'page iteration and checks', 'host including setup and checks, excluding mutation control'
     elif workload == 'text-joins':
         page_label, host_label = 'page text reads', 'host including fragment setup and exact checks'
+    elif workload == 'text-normalize':
+        page_label, host_label = 'page normalize', 'host including fragment setup and exact checks'
     elif workload == 'html-serialization':
         page_label, host_label = 'page text writes, serialization and exact checks', 'host including HTML setup and checks'
     elif workload == 'xml-serialization':
@@ -6155,7 +6168,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                     reflected_urls(evaluate, 512)
                 elif workload == 'query-appends':
                     query_appends(evaluate, 128)
-                elif workload in ('xml-serialization', 'html-serialization', 'text-joins'):
+                elif workload in ('xml-serialization', 'html-serialization', 'text-joins', 'text-normalize'):
                     measure(evaluate, warmup=True)
                 elif workload == 'window-names':
                     window_names(evaluate, 5)
@@ -6375,6 +6388,8 @@ if __name__ == '__main__':
                            help='replace and read back distinct Latin-1 values on one detached element')
     workloads.add_argument('--text-joins', dest='workload', action='store_const', const='text-joins',
                            help='read a 4,096-node fragment with surrogate pairs split across adjacent text nodes')
+    workloads.add_argument('--text-normalize', dest='workload', action='store_const', const='text-normalize',
+                           help='merge split surrogate pairs and check surviving text and node identity')
     workloads.add_argument('--html-serialization', dest='workload', action='store_const', const='html-serialization',
                            help='serialize 256 HTML paragraphs 16 times and check every escaped result')
     workloads.add_argument('--xml-serialization', dest='workload', action='store_const', const='xml-serialization',
