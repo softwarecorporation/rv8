@@ -934,6 +934,8 @@ SMOKE_MINIMUMS = {
     'webidl/ecmascript-binding/class-string-interface.any.html': 8,
     'css/cssom/CSS-namespace-object-class-string.html': 4,
     'console/console-namespace-object-class-string.any.html': 4,
+    'console/idlharness.any.html': 28,
+    'webidl/ecmascript-binding/namespace-prototypes.html': 4,
     'webidl/ecmascript-binding/attributes-accessors-unique-function-objects.html': 1,
     'webidl/ecmascript-binding/constructors.html': 15,
     'webidl/ecmascript-binding/default-toJSON-cross-realm.html': 2,
