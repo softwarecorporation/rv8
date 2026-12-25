@@ -4643,6 +4643,65 @@ def form_values(evaluate, iterations=1000, count=200):
     return page_ms, elapsed
 
 
+def form_validity(evaluate, iterations=2048, count=256):
+    start = time.perf_counter()
+    result = evaluate('''((iterations, count) => {
+        const form = document.createElement('form');
+        const fieldset = form.appendChild(document.createElement('fieldset'));
+        document.querySelector('main').appendChild(form);
+        try {
+            const inputs = [];
+            for (let i = 0; i < count; ++i) {
+                const input = document.createElement('input');
+                input.type = 'text';
+                input.required = i < 2;
+                input.value = 'initial-' + i;
+                fieldset.appendChild(input);
+                if (!input.isConnected || input.form !== form || !input.matches(':valid'))
+                    throw Error('incorrect form validity setup at ' + i);
+                inputs.push(input);
+            }
+            const input = inputs[0], second = inputs[1];
+            const values = Array.from({length: iterations}, (_, i) => 'edited-' + i);
+            const check = (firstValid, secondValid, phase) => {
+                const valid = firstValid && secondValid;
+                if (form.matches(':valid') !== valid || fieldset.matches(':valid') !== valid ||
+                    input.matches(':valid') !== firstValid || second.matches(':valid') !== secondValid ||
+                    form.matches(':invalid') !== !valid || fieldset.matches(':invalid') !== !valid ||
+                    input.matches(':invalid') !== !firstValid || second.matches(':invalid') !== !secondValid)
+                    throw Error('incorrect form validity: ' + phase);
+            };
+            check(true, true, 'initial');
+            let edits = 0;
+            const start = performance.now();
+            for (const value of values) {
+                input.value = value;
+                if (input.value !== value || !form.matches(':valid') ||
+                    !fieldset.matches(':valid') || !input.matches(':valid'))
+                    throw Error('incorrect valid value edit at ' + edits);
+                ++edits;
+            }
+            const elapsed = performance.now() - start;
+            input.value = '';
+            check(false, true, 'first invalid');
+            second.value = '';
+            check(false, false, 'both invalid');
+            input.value = 'restored-first';
+            check(true, false, 'one restored');
+            second.value = 'restored-second';
+            check(true, true, 'both restored');
+            return JSON.stringify([elapsed, inputs.length, edits]);
+        } finally {
+            form.remove();
+        }
+    })(''' + str(iterations) + ', ' + str(count) + ')')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, inputs, edits = json.loads(result)
+    if inputs != count or edits != iterations or not page_ms >= 0:
+        raise RuntimeError(f'invalid form validity batch: {result}')
+    return page_ms, elapsed
+
+
 def textarea_values(evaluate, iterations=200):
     # Seed via defaultValue so the first equal write must set the dirty flag.
     result = evaluate(r'''(() => {
@@ -5509,6 +5568,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'file-lists': ('2,000 detached file inputs and first files reads, empty FileLists checked after page timing', file_lists),
         'file-controls': ('2,000 file inputs appended after reading files, identity checked after page timing', partial(file_lists, connect=True)),
         'form-values': ('200,000 value assignments on 200 connected text/password inputs (90% same, 10% changed), checks after page timing', form_values),
+        'form-validity': ('2,048 distinct nonempty required text value edits among 256 connected text inputs in one fieldset, checking value and form/fieldset/input :valid each time', form_validity),
         'textarea-values': ('200 equal 64 KiB LF multiline value writes on one detached textarea', textarea_values),
         'fractional': ('250,000 distinct fractional DOMRect.x writes and reads', fractional),
         'rotating-rects': ('250,000 distinct fractional DOMRect.x writes and reads across 8 rectangles',
@@ -5622,6 +5682,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'file-lists': '50 file inputs, then release warmup inputs and lists',
               'file-controls': '50 connected file inputs, then clear the container and references',
               'form-values': '400 value writes, then clear warmup controls and closure',
+              'form-validity': '64 checked edits on a separate 16-input form, with full invalidation/restoration controls, then remove',
               'textarea-values': '10 equal writes, then release warmup textarea and closure',
               'fractional': '5,000 disjoint warmup values, then release warmup rectangle and closure',
               'rotating-rects': '5,000 disjoint warmup values, then release warmup rectangles and closure',
@@ -5735,6 +5796,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         page_label, host_label = 'page push/pop and return checks', 'host including identity and cascade checks'
     elif workload == 'css-rule-scan':
         page_label, host_label = 'page scans and checks', 'host including selector mutation checks'
+    elif workload == 'form-validity':
+        page_label, host_label = 'page value edits and validity checks', 'host including setup, invalidation/restoration controls and cleanup'
     elif workload == 'form-names':
         page_label, host_label = 'page named reads and checks', 'host including setup, mutation controls and cleanup'
     elif workload == 'named-controls':
@@ -5891,6 +5954,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                 elif workload == 'form-values':
                     form_values(evaluate, 20, 20)
                     evaluate("document.querySelector('main').textContent = ''; delete window.compareFormValues")
+                elif workload == 'form-validity':
+                    form_validity(evaluate, 64, 16)
                 elif workload == 'textarea-values':
                     textarea_values(evaluate, 10)
                     evaluate('delete window.compareTextareaValues')
@@ -6204,6 +6269,8 @@ if __name__ == '__main__':
                            help='repeat --file-lists with insertion into the document inside the timer')
     workloads.add_argument('--form-values', dest='workload', action='store_const', const='form-values',
                            help='assign connected text/password values 200,000 times, 90%% unchanged, checking selection and dirty flags')
+    workloads.add_argument('--form-validity', dest='workload', action='store_const', const='form-validity',
+                           help='make 2,048 distinct nonempty required text value edits in a 256-input form and fieldset, checking :valid and untimed invalidation/restoration')
     workloads.add_argument('--textarea-values', dest='workload', action='store_const', const='textarea-values',
                            help='repeat 200 equal 64 KiB multiline textarea writes, checking selection, normalization and dirty state')
     workloads.add_argument('--fractional', dest='workload', action='store_const', const='fractional',
