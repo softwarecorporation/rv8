@@ -3509,10 +3509,10 @@ def inline_offsets(evaluate, warmup=False):
     return float(result), (time.perf_counter() - start) * 1000
 
 
-def rect_lists(evaluate, warmup=False):
+def rect_lists(evaluate, warmup=False, *, full=False):
     count = 64 if warmup else 4096
     start = time.perf_counter()
-    result = evaluate('''(count => {
+    result = evaluate('''((count, full) => {
         const host = document.body.appendChild(document.createElement('div'));
         try {
             host.style.cssText = 'position:absolute;left:23px;top:31px;width:37px;font:16px/24px monospace';
@@ -3528,6 +3528,12 @@ def rect_lists(evaluate, warmup=False):
                 const list = (i % 2 ? range : span).getClientRects();
                 if (list.length !== count || list[0].x !== 23 || list[count - 1].y !== top + 24 * (count - 1))
                     throw Error('wrong geometry for list ' + i + ': ' + list.length);
+                if (full) {
+                    for (let j = 0; j < count; ++j) {
+                        const rect = list[j];
+                        if (rect.width !== 31 || rect.y !== top + 24 * j) throw Error('wrong line ' + j);
+                    }
+                }
             }
             const elapsed = performance.now() - start;
             host.style.display = 'none';
@@ -3537,7 +3543,7 @@ def rect_lists(evaluate, warmup=False):
                 if (saved[i].width !== 31 || saved[i].y !== top + 24 * i) throw Error('stale line ' + i);
             return String(elapsed);
         } finally { host.remove(); }
-    })(''' + str(count) + ')')
+    })(''' + str(count) + ', ' + json.dumps(full) + ')')
     return float(result), (time.perf_counter() - start) * 1000
 
 
@@ -6757,6 +6763,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'offset-sizes': ('4,096 checked offset size pairs under 96 static ancestors and 32 resizes', offset_sizes),
         'inline-offsets': ('1,024 checked position triples inside a 256-line inline', inline_offsets),
         'rect-lists': ('four alternating Element and Range geometry lists of 4,096 lines, verifying snapshot and hidden states outside timing', rect_lists),
+        'rect-all': ('four alternating Element and Range geometry lists, reading all 4,096 rectangles per list', partial(rect_lists, full=True)),
         'inline-wrap': ('four forced layouts of 4,096 sibling spans inside one inline, alternating one and eight words per line', inline_wrap),
         'scroll-reads': ('8,192 checked reads of the last of 2,048 scroll boxes, then verify movement and insertion', scroll_reads),
         'scroll-writes': ('1,024 checked moves of the last of 2,048 scroll boxes', lambda evaluate, warmup=False: scroll_reads(evaluate, warmup, move=True)),
@@ -6918,6 +6925,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'offset-sizes': '64 size pairs in a separate subtree',
               'inline-offsets': '32 position triples in a separate subtree',
               'rect-lists': 'four lists of 64 lines in a separate subtree',
+              'rect-all': 'four fully checked lists of 64 lines in a separate subtree',
               'inline-wrap': 'four layouts of 64 words in a separate subtree',
               'scroll-reads': '64 reads in a separate tree',
               'scroll-writes': '64 moves in a separate tree',
@@ -7114,7 +7122,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                     manual_slots(evaluate, warmup=True)
                 elif workload == 'slot-removal':
                     slot_removal(evaluate, warmup=True)
-                elif workload in ('slot-append', 'slot-late', 'slot-pop', 'layout-reads', 'offset-sizes', 'inline-offsets', 'rect-lists', 'inline-wrap',
+                elif workload in ('slot-append', 'slot-late', 'slot-pop', 'layout-reads', 'offset-sizes', 'inline-offsets', 'rect-lists', 'rect-all', 'inline-wrap',
                                   'dirty-deep', 'dirty-shallow', 'id-queries', 'scoped-ids', 'duplicate-ids', 'sibling-order', 'connect-subtree', 'connect-policy',
                                   'scroll-offsets', 'scroll-reads', 'scroll-writes', 'scroll-pairs',
                                   'animation-seeks', 'animation-cancels', 'animation-samples', 'animation-replacement',
@@ -7635,7 +7643,9 @@ if __name__ == '__main__':
     workloads.add_argument('--inline-offsets', dest='workload', action='store_const', const='inline-offsets',
                            help='read offsets inside a multiline inline across padding changes')
     workloads.add_argument('--rect-lists', dest='workload', action='store_const', const='rect-lists',
-                           help='read Element and Range client rectangles on 4,096 lines')
+                           help='read the first and last client rectangles on 4,096 lines')
+    workloads.add_argument('--rect-all', dest='workload', action='store_const', const='rect-all',
+                           help='read every Element and Range client rectangle on 4,096 lines')
     workloads.add_argument('--inline-wrap', dest='workload', action='store_const', const='inline-wrap',
                            help='wrap 4,096 inline siblings at two widths and verify word positions')
     workloads.add_argument('--offset-sizes', dest='workload', action='store_const', const='offset-sizes',

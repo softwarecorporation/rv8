@@ -58,6 +58,26 @@ The largest gap is element creation. A separate macOS sample of the RV8 script t
 
 On a second Mac (M1 Pro), the same RV8 binary took 22.93 ms [22.49, 33.60] inside the page and 23.44 ms [23.01, 34.09] from the host across five runs. Creation took 6.50 ms, attribute writes 3.23 ms, text writes 4.91 ms, insertion 3.15 ms, selection 0.25 ms and checked reads 5.50 ms. Renderer RSS grew by 42.88 MiB [42.61, 43.12]. Both Macs spent more time creating elements than selecting them. Compare engines on the same machine; the second run only checks where RV8 spends time.
 
+## Late slot assignment improved, but reading every rectangle is still expensive
+
+Build [RV8 cdacb1d](https://github.com/softwarecorporation/rv8/commit/cdacb1d9285cad1c631f2be5a2f5a8a6812325b9) with the flags above, save its renderer and run these commands with the current harness. That release passed 56,707 smoke assertions on 918 pages. The table uses the same Mac, reference versions and five-round method as above.
+
+```sh
+for workload in slot-late rect-lists rect-all; do
+    python3 conformance/compare.py "$renderer" --"$workload" --engines chromium webkit firefox
+done
+```
+
+| Page work (ms) | RV8 | Chromium | WebKit | Firefox |
+| --- | ---: | ---: | ---: | ---: |
+| Append 512 children, then name and check each slot | 1.13 [1.11, 1.68] | 5.00 [4.40, 5.70] | <1 [0, 1] | 1 [0, 2] |
+| Read the first and last rectangles in each list | 14.22 [12.60, 16.02] | 1.30 [1.10, 1.30] | 1 [1, 2] | 2 [2, 12] |
+| Read all 4,096 rectangles in each list | 30.74 [25.77, 36.86] | 3.30 [3.20, 5.30] | 3 [3, 5] | 5 [4, 6] |
+
+Both geometry runs alternate four `Element` and `Range` lists. `--rect-all` also checks every line's width and vertical position inside the timer. Run both: deferring object creation can shift work from list construction to the first read. Median RSS growth for endpoint reads versus full reads was 24.36 versus 27.45 MiB for RV8, 7.58 versus 9.44 MiB for Chromium and 7.20 versus 7.64 MiB for Firefox. Firefox's full-read samples ranged from −36.88 to 10.91 MiB, so its small median difference is inconclusive.
+
+In ten alternating `--slot-late` pairs against [RV8 8ee2252](https://github.com/softwarecorporation/rv8/commit/8ee2252bb762a5b5144cc206638480f7abfbe413), median page time fell from 12.79 to 1.19 ms and host time from 16.25 to 4.80 ms. RSS growth overlapped. An unassigned last child that gains a name can extend the matching slot's list without rescanning its siblings. WebKit's zero median on the page clock was below timer resolution. Its median host time was 3.95 ms versus RV8's 4.00 ms in the cross-engine run.
+
 ## What changed between RV8 builds
 
 For a same-engine comparison, save the [older renderer](https://github.com/softwarecorporation/rv8/commit/717e94a0704cc359fb77de28348d6ca1dfe4f911) before rebuilding with the same flags. Use the newer runner for both binaries. `--baseline` alternates ten pairs and needs no Playwright installation.
