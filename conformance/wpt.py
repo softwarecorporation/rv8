@@ -1427,6 +1427,7 @@ IMAGE_DECODE_MINIMUMS = {
     for page, count in (
         ('decode/image-decode', 15),
         ('decode/image-decode-path-changes', 8),
+        ('decode/image-decode-svg.tentative', 13),
         ('decode/image-decode-picture', 8),
         ('decode/image-decode-with-quick-attach', 9),
         ('decode/image-decode-image-document', 1),
