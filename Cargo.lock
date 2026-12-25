@@ -8589,6 +8589,7 @@ dependencies = [
  "http 1.4.2",
  "httparse",
  "icu_locid",
+ "icu_properties 1.5.1",
  "icu_segmenter 1.5.0",
  "indexmap",
  "ipc-channel 0.22.0",
