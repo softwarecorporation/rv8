@@ -586,6 +586,7 @@ SMOKE_MINIMUMS = {
     'html/semantics/forms/the-fieldset-element/fieldset-willvalidate.html': 1,
     'html/semantics/selectors/pseudo-classes/valid-invalid-fieldset-disconnected.html': 2,
     'html/semantics/selectors/pseudo-classes/valid-invalid.html': 30,
+    'html/semantics/selectors/pseudo-classes/readwrite-readonly-type-change.html': 1,
     'html/interaction/focus/processing-model/focus-fixup-rule-one-no-dialogs.html': 8,
     'dom/nodes/moveBefore/fieldset-child-blur-event.html': 1,
     'html/infrastructure/common-dom-interfaces/collections/htmlformcontrolscollection.html': 16,
@@ -1348,6 +1349,7 @@ TYPED_INPUT_MINIMUMS = {
     'html/semantics/forms/the-textarea-element/change-to-empty-value.html': 1,
     **{f'html/semantics/forms/the-input-element/{name}.html': count for name, count in (
         ('change-to-empty-value', 1),
+        ('input-disabled-fieldset-dynamic', 1),
         ('input-whitespace', 1), ('maxlength-number', 1), ('change-set-value', 2),
         ('type-change-in-keypress-listener', 1), ('defaultValue-clobbering', 2),
     )},
