@@ -3573,6 +3573,58 @@ def css_rule_scan(evaluate, warmup=False):
     return page_ms, elapsed
 
 
+def font_check(evaluate, warmup=False):
+    script = '''(n => {
+        const set = document.fonts, faces = [], hits = [], misses = [];
+        for (let i = 0; i < 512; ++i) {
+            const face = new FontFace('PerfFace' + i, 'url(data:font/woff2;base64,AA==)');
+            set.add(face);
+            faces.push(face);
+            hits.push('100px PerfFace' + i);
+            misses.push('100px PerfMiss' + i);
+        }
+        function verify() {
+            if (set.size !== faces.length || faces.some(f => !set.has(f) || f.status !== 'unloaded'))
+                throw Error('unexpected font identity or status');
+        }
+        verify();
+        // An unloaded match returns false; a missing family needs no load.
+        let hitTrue = 0, missTrue = 0;
+        const start = performance.now();
+        for (let i = 0; i < n; ++i) {
+            hitTrue += set.check(hits[i & 511], 'A');
+            missTrue += set.check(misses[i & 511], 'A');
+        }
+        const elapsed = performance.now() - start;
+        verify();
+        const face = faces[511], original = hits[511], renamed = misses[511];
+        if (set.check(original, 'A') || !set.delete(face) || set.has(face) || !set.check(original, 'A'))
+            throw Error('incorrect font deletion');
+        set.add(face);
+        if (set.check(original, 'A')) throw Error('font not restored');
+        face.family = 'PerfMiss511';
+        if (!set.check(original, 'A') || set.check(renamed, 'A')) throw Error('stale font family');
+        face.family = 'PerfFace511';
+        if (set.check(original, 'A') || !set.check(renamed, 'A')) throw Error('font family not restored');
+        face.unicodeRange = 'U+0042';
+        if (!set.check(original, 'A') || set.check(original, 'B')) throw Error('stale Unicode range');
+        face.unicodeRange = 'U+0000-10FFFF';
+        if (set.check(original, 'A')) throw Error('Unicode range not restored');
+        verify();
+        set.clear();
+        if (set.size !== 0 || !set.check(original, 'A')) throw Error('fonts not cleared');
+        return JSON.stringify([elapsed, hitTrue, missTrue]);
+    })'''
+    pairs = 512 if warmup else 8192
+    start = time.perf_counter()
+    result = evaluate(f'{script}({pairs})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, hit_true, miss_true = json.loads(result)
+    if hit_true != 0 or miss_true != pairs or not page_ms >= 0:
+        raise RuntimeError(f'invalid font checks: {result}')
+    return page_ms, elapsed
+
+
 def collections(evaluate, iterations=20000):
     script = '''(n => {
         const root = document.querySelector('main');
@@ -4438,6 +4490,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         'empty-style': ('50,000 empty textContent and innerHTML writes on a connected empty style element', empty_style),
         'rule-presence': ('32,768 in-operator checks on a retained CSSRuleList', rule_presence),
         'css-rule-scan': ('50 passes over 256 retained CSS rules, checking each selector and color', css_rule_scan),
+        'font-check': ('8,192 FontFaceSet.check hit/miss pairs across 512 unloaded families', font_check),
         'computed-names': ('50 computed style enumerations with 512 custom properties, all names checked after timing', computed_names),
         'css-style-churn': ('1,600 unique 65-rule style blocks, checking computed margins after each insertion and removal', css_style_churn),
         'collections': ('20,000 distinct NodeLists with alternating selectors and indexed reads', collections),
@@ -4518,6 +4571,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
               'empty-style': '100 warmup writes and a real insertion and removal',
               'rule-presence': '64 checks after parsing, plus one rule read',
               'css-rule-scan': '2 passes over the same rules',
+              'font-check': '512 hit/miss pairs on a separate set of faces, then clear',
               'computed-names': '2 enumerations on the same element',
               'css-style-churn': '20 distinct warmup blocks',
               'string-churn': '128 disjoint attribute values',
@@ -4615,6 +4669,8 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         page_label, host_label = 'page push/pop and return checks', 'host including identity and cascade checks'
     elif workload == 'css-rule-scan':
         page_label, host_label = 'page scans and checks', 'host including selector mutation checks'
+    elif workload == 'font-check':
+        page_label, host_label = 'page font checks', 'host including setup and mutation checks'
     elif workload == 'css-style-churn':
         page_label, host_label = 'page edits and cascade checks', 'host including evaluation'
     elif workload in ('srcset', 'srcset-short'):
@@ -4718,7 +4774,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
                     text_writes(evaluate, 100)
                     evaluate('delete window.compareTextWrites')
                 elif workload in ('css-adoption', 'empty-style', 'rule-presence', 'css-rule-scan', 'css-style-churn', 'computed-names',
-                                  'string-churn', 'parsed-attributes', 'attribute-names', 'text-lengths',
+                                  'font-check', 'string-churn', 'parsed-attributes', 'attribute-names', 'text-lengths',
                                   'text-siblings', 'text-arguments'):
                     measure(evaluate, warmup=True)
                 elif workload == 'listeners':
@@ -4956,6 +5012,8 @@ if __name__ == '__main__':
                            help='check 32,768 CSS rule indices without reading the corresponding values')
     workloads.add_argument('--css-rule-scan', dest='workload', action='store_const', const='css-rule-scan',
                            help='scan 256 retained selectors and declarations 50 times and check selector mutation')
+    workloads.add_argument('--font-check', dest='workload', action='store_const', const='font-check',
+                           help='alternate 8,192 unloaded font family hits with 8,192 misses, then verify mutations')
     workloads.add_argument('--computed-names', dest='workload', action='store_const', const='computed-names',
                            help='enumerate computed style 50 times with 512 custom properties and verify every name')
     workloads.add_argument('--css-style-churn', dest='workload', action='store_const', const='css-style-churn',
