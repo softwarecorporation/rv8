@@ -1307,6 +1307,7 @@ SMOKE_MINIMUMS = {
     'web-animations/animation-model/keyframe-effects/effect-value-overlapping-keyframes.html': 2,
     'web-animations/animation-model/keyframe-effects/effect-value-replaced-animations.html': 5,
     'web-animations/animation-model/rv8/accumulation.html': 1,
+    'web-animations/animation-model/rv8/commit.html': 2,
     'web-animations/animation-model/rv8/direction.html': 1,
     'web-animations/animation-model/rv8/geometry.html': 1,
     'web-animations/animation-model/rv8/lists.html': 2,
