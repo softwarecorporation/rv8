@@ -242,9 +242,12 @@ The runner rejects incomplete reports, including a missing second port test.
 `--offscreen` runs 32 checks on five OffscreenCanvas pages, including 2D and
 WebGL contexts, resize, bitmap transfer and a round trip through a blob worker.
 The constructor and structured clone transfer-error pages also run in smoke.
-`--urls` runs 1,858 checks across 13 URLs for construction, origin, setters,
-static parsing and JSON serialization. The runner checks the variant list and
-each subset's minimum count so loading a fixture alone cannot pass a page.
+`--urls` runs 3,747 checks across 20 pages for construction, origin, static
+parsing, JSON serialization and setters on URL objects, anchors and areas.
+Smoke also checks live base URL changes using `www.localhost` as the distinct
+loopback host for `{{domains[www]}}`.
+The runner checks the variant list and each subset's minimum count so loading
+a fixture alone cannot pass a page.
 `--search-params` runs 94 checks on 12 URLSearchParams pages, including the
 constructor page shared with smoke, parameter mutation and URL serialization.
 `--messaging` runs HTTP window `.any.js` pages in `webmessaging` and its
@@ -385,6 +388,10 @@ distinct HTTP paths, queries and fragments. Each iteration reads and checks
 `href`, `pathname`, `search` and `hash`. Python independently checks the count
 and checksum of the field lengths. The workload never reads `searchParams`,
 so it measures the cost of URLs whose `URLSearchParams` is unused.
+Use `--hyperlinks` for 512 warmup and 8,192 timed reads alternating between
+an anchor and an area. Every 256 iterations the page changes the document
+base and both relative links. Each iteration checks `href`, `pathname`,
+`search` and `hash`. Host timing includes fixture creation and cleanup.
 Use `--query-appends` for 128 warmup and 2,048 timed `searchParams.append()`
 calls on a URL with an existing query and fragment. Page timing includes the
 final `href` read. Host timing also includes checking every encoded pair.

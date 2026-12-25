@@ -559,6 +559,9 @@ SMOKE_MINIMUMS = {
     'orientation-event/orientation/create-event.https.html': 1,
     'html/editing/dnd/synthetic/001.html': 16,
     SEARCH_PARAMS_CONSTRUCTOR: 27,
+    'html/infrastructure/urls/dynamic-changes-to-base-urls/dynamic-urls.sub.html': 19,
+    'custom-elements/reactions/customized-builtins/HTMLModElement.html': 8,
+    'custom-elements/reactions/customized-builtins/HTMLEmbedElement.html': 8,
     'custom-elements/CustomElementRegistry.html': 46,
     'custom-elements/CustomElementRegistry-getName.html': 4,
     'custom-elements/Document-createElement.html': 36,
@@ -1100,6 +1103,9 @@ SEARCH_PARAMS_MINIMUMS = {
     'url/urlsearchparams-stringifier.any.html': 14,
 }
 URL_MINIMUMS = {
+    'url/a-element.html': 889,
+    'url/a-element-origin.html': 402,
+    'html/semantics/links/links-created-by-a-and-area-elements/non-parsable-url-getter-setter.window.html': 38,
     'url/url-constructor.any.html?include=file': 137,
     'url/url-constructor.any.html?include=javascript': 13,
     'url/url-constructor.any.html?include=mailto': 14,
@@ -1109,6 +1115,10 @@ URL_MINIMUMS = {
     'url/url-setters.any.html?include=javascript': 7,
     'url/url-setters.any.html?include=mailto': 7,
     'url/url-setters.any.html?exclude=(file|javascript|mailto)': 246,
+    'url/url-setters-a-area.window.html?include=file': 43,
+    'url/url-setters-a-area.window.html?include=javascript': 13,
+    'url/url-setters-a-area.window.html?include=mailto': 13,
+    'url/url-setters-a-area.window.html?exclude=(file|javascript|mailto)': 491,
     'url/url-setters-stripping.any.html': 260,
     'url/url-statics-parse.any.html': 8,
     'url/url-statics-canparse.any.html': 8,
@@ -1767,11 +1777,11 @@ class Handler(BaseHTTPRequestHandler):
                 return
             body = path.read_bytes()
         if '.sub.' in Path(name).name:
-            # Only loopback HTTP is configured here. Unsupported HTTPS, alternate
-            # domains and secondary ports stay unexpanded, never aliased to HTTP.
-            # localhost has the WPT-defined 127.0.0.1 cross-origin counterpart.
+            # Keep the www subdomain distinct from the primary loopback host.
+            # Unsupported HTTPS, alternate domains and secondary ports stay unexpanded.
             body = body.replace(b'{{host}}', b'localhost').replace(
                 b'{{domains[]}}', b'localhost').replace(
+                b'{{domains[www]}}', b'www.localhost').replace(
                 b'{{ports[http][0]}}', str(self.server.server_port).encode('ascii'))
         self.send_response(200)
         self.send_header('Content-Type', content_type)
