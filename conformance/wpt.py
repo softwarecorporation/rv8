@@ -1040,6 +1040,7 @@ SMOKE_MINIMUMS = {
     'dom/nodes/Document-createTextNode.html': 6,
     'dom/nodes/Document-createAttribute.html': 36,
     'dom/nodes/attributes.html': 67,
+    'dom/nodes/rv8/detached-attributes.html': 2,
     'dom/nodes/attributes-namednodemap.html': 8,
     'dom/nodes/Element-hasAttribute.html': 2,
     'dom/nodes/Element-hasAttributes.html': 2,
