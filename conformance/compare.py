@@ -252,6 +252,25 @@ def collection_names(evaluate):
     return page_ms, elapsed
 
 
+def matrix_dictionary(evaluate, warmup=False):
+    count = 128 if warmup else 16384
+    start = time.perf_counter()
+    result = evaluate('''(count => {
+        const matrix = new DOMMatrix();
+        let reads = 0;
+        const step = Object.create({get e() { return ++reads; }});
+        step.f = -2;
+        const start = performance.now();
+        for (let i = 0; i < count; ++i) matrix.multiplySelf(step);
+        return JSON.stringify([performance.now() - start, reads, matrix.e, matrix.f, matrix.is2D]);
+    })(''' + str(count) + ')')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, reads, x, y, is_2d = json.loads(result)
+    if (reads, x, y, is_2d) != (count, count * (count + 1) // 2, -2 * count, True) or not page_ms >= 0:
+        raise RuntimeError(f'invalid DOMMatrix dictionary conversion: {result}')
+    return page_ms, elapsed
+
+
 def slot_flatten(evaluate, warmup=False):
     reads = 64 if warmup else 8192
     start = time.perf_counter()
@@ -4358,6 +4377,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
         'registry-parse': ('parse 12,288 built-in elements after registering 1,024 custom elements outside timing', registry_parse),
         'registry-names': ('32,768 getName hit/miss pairs; round trip includes 1,024 custom element definitions', registry_names),
         'registry-upgrades': ('register 1,024 definitions with one pending upgrade after 8,192 ordinary elements', registry_upgrades),
+        'matrix-dictionary': ('16,384 DOMMatrix.multiplySelf calls with an inherited getter and an own translation', matrix_dictionary),
         'slot-flatten': ('8,192 assignedNodes({flatten:true}) reads of four selected nodes among 512 unrelated host children; every result identity/order checked, nested named/manual fallback and assignment mutations checked outside page timing', slot_flatten),
         'manual-slots': ('4,096 manual assign calls alternating four Element/Text nodes between two slots among 512 populated unrelated slots; counts, identities and final order checked after page timing', manual_slots),
         'slot-renames': ('8,192 slot name changes with immediate assignedSlot reads across four groups of 16 children', slot_renames),
@@ -4447,6 +4467,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
     warmup = {'encoding': '500 encodeInto calls', 'clone': '100 structuredClone calls',
               'evaluations': '20 sequential calls',
               'caret-rects': '64 warmup reads on a separate fixture',
+              'matrix-dictionary': '128 checked translations on a separate matrix',
               'slot-flatten': '64 checked reads plus full mutation controls on separate fixtures, removed',
               'manual-slots': '32 assign calls on a separate fixture with 512 unrelated slots, fully checked and removed',
               'slot-removal': '8 removals on a separate fixture with 128 unrelated slots, fully checked and removed',
@@ -4605,7 +4626,7 @@ def compare(runners, workload, rounds, cached_import_batches=1):
             with runners[name]() as (pid, evaluate):
                 if workload == 'evaluations':
                     evaluations(evaluate, 20)
-                elif workload in ('slot-flatten', 'caret-rects'):
+                elif workload in ('matrix-dictionary', 'slot-flatten', 'caret-rects'):
                     measure(evaluate, warmup=True)
                 elif workload == 'manual-slots':
                     manual_slots(evaluate, warmup=True)
@@ -4809,6 +4830,8 @@ if __name__ == '__main__':
                            help='look up registered and unknown custom element constructors')
     workloads.add_argument('--registry-upgrades', dest='workload', action='store_const', const='registry-upgrades',
                            help='register custom elements after parsing a large document')
+    workloads.add_argument('--matrix-dictionary', dest='workload', action='store_const', const='matrix-dictionary',
+                           help='convert DOMMatrixInit dictionaries and check inherited getter calls and translations')
     workloads.add_argument('--slot-flatten', dest='workload', action='store_const', const='slot-flatten',
                            help='time 8,192 flattened reads of four selected nodes among 512 unrelated host children; verify nested fallback and named/manual assignment mutations')
     workloads.add_argument('--manual-slots', dest='workload', action='store_const', const='manual-slots',
