@@ -3284,6 +3284,29 @@ def text_joins(evaluate, warmup=False, *, normalize=False):
     return page_ms, elapsed
 
 
+def text_append(evaluate, warmup=False):
+    count = 64 if warmup else 8192
+    start = time.perf_counter()
+    result = evaluate('''(count => {
+        const text = new Text('開始😀');
+        const chunks = ['a', '😀', '漢字', 'abc'];
+        const offsets = [1, 3, 5, 8];
+        const start = performance.now();
+        for (let i = 0; i < count; ++i) {
+            text.appendData(chunks[i % 4]);
+            if (text.length !== 4 + 8 * Math.floor(i / 4) + offsets[i % 4])
+                throw Error('incorrect code-unit count at ' + i);
+        }
+        return JSON.stringify([performance.now() - start,
+            text.data === '開始😀' + 'a😀漢字abc'.repeat(count / 4)]);
+    })(''' + str(count) + ')')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, correct = json.loads(result)
+    if not correct or not page_ms >= 0:
+        raise RuntimeError(f'invalid text append: {result}')
+    return page_ms, elapsed
+
+
 def normalize_runs(evaluate, warmup=False):
     size = 64 if warmup else 2048
     start = time.perf_counter()
@@ -5763,6 +5786,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'text-joins': ('textContent, wholeText and Range reads across 2,048 split emoji', text_joins),
         'text-normalize': ('normalize 4,096 text nodes containing 2,048 split emoji', partial(text_joins, normalize=True)),
         'normalize-runs': ('normalize 2,048 pairs of text nodes separated by br under a live Range', normalize_runs),
+        'text-append': ('8,192 mixed Unicode appends, checking UTF-16 length after each', text_append),
         'html-serialization': ('16 innerHTML reads of 256 paragraphs with a changing escaped tail', html_serialization),
         'xml-serialization': ('8 XMLSerializer passes over 4,096 cloned XML children, mutating the root attribute and checking the exact escaped output on every pass', xml_serialization),
         'encoding': ('50,000 TextEncoder.encodeInto calls (offset views, UTF-8 boundaries)', encoding),
@@ -5922,6 +5946,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'text-joins': 'three checked reads across 64 split emoji',
               'text-normalize': 'normalize a separate fragment of 64 split emoji',
               'normalize-runs': 'normalize a separate fragment of 64 pairs with checked endpoints',
+              'text-append': '64 checked appends to a separate text node',
               'html-serialization': '2 checked reads of a separate eight-paragraph fragment',
               'xml-serialization': '2 fully checked passes over a separate 128-child XML document',
               'response-read': '8 chunks on a separate stream, fully consumed and checked',
@@ -6033,6 +6058,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         page_label, host_label = 'page iteration and checks', 'host including setup and checks, excluding mutation control'
     elif workload == 'text-joins':
         page_label, host_label = 'page text reads', 'host including fragment setup and exact checks'
+    elif workload == 'text-append':
+        page_label, host_label = 'page appends and length checks', 'host including setup and exact text check'
     elif workload in ('text-normalize', 'normalize-runs'):
         page_label, host_label = 'page normalize', 'host including fragment setup and exact checks'
     elif workload == 'html-serialization':
@@ -6218,7 +6245,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                     reflected_urls(evaluate, 512)
                 elif workload == 'query-appends':
                     query_appends(evaluate, 128)
-                elif workload in ('xml-serialization', 'html-serialization', 'text-joins', 'text-normalize', 'normalize-runs'):
+                elif workload in ('xml-serialization', 'html-serialization', 'text-joins', 'text-normalize', 'normalize-runs', 'text-append'):
                     measure(evaluate, warmup=True)
                 elif workload == 'window-names':
                     window_names(evaluate, 5)
@@ -6440,6 +6467,8 @@ if __name__ == '__main__':
                            help='read a 4,096-node fragment with surrogate pairs split across adjacent text nodes')
     workloads.add_argument('--text-normalize', dest='workload', action='store_const', const='text-normalize',
                            help='merge split surrogate pairs and check surviving text and node identity')
+    workloads.add_argument('--text-append', dest='workload', action='store_const', const='text-append',
+                           help='append Unicode chunks and check each UTF-16 length and the final content')
     workloads.add_argument('--normalize-runs', dest='workload', action='store_const', const='normalize-runs',
                            help='merge separated text runs and check live Range endpoints')
     workloads.add_argument('--html-serialization', dest='workload', action='store_const', const='html-serialization',
