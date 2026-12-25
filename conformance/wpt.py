@@ -648,6 +648,7 @@ SMOKE_MINIMUMS = {
     'css/css-font-loading/fontface-loadingevent.html': 1,
     'css/css-font-loading/fontface-override-descriptor-getter-setter.sub.html': 24,
     'css/css-font-loading/fontfaceset-clear-css-connected.html': 1,
+    'css/css-font-loading/fontfaceset-cross-document-css-connected.html': 18,
     'css/css-font-loading/fontfaceset-delete-css-connected.html': 1,
     'css/css-font-loading/fontfaceset-glyph-demand.html': 4,
     'css/css-font-loading/fontfaceset-has.html': 1,
