@@ -617,6 +617,7 @@ SMOKE_MINIMUMS = {
     'editing/other/exec-command-never-throw-exceptions.tentative.html': 6,
     'editing/other/recursive-exec-command-calls.tentative.html': 1,
     'editing/other/exec-command-without-editable-element.tentative.html': 212,
+    'editing/other/insert-text-code-units.html': 12,
     'editing/other/link-boundaries-insertion.html': 2,
     'editing/plaintext-only/delete-part-of-white-spaces.html?white-space=pre': 7,
     'editing/plaintext-only/delete-part-of-white-spaces.html?white-space=pre-wrap': 7,
@@ -1382,7 +1383,7 @@ STORAGE_PROPERTY_MINIMUMS = {
 }
 TYPED_INPUT_MINIMUMS = {
     'css/selectors/invalidation/user-valid-user-invalid.html': 1,
-    'editing/other/printable-key-default.html': 4,
+    'editing/other/printable-key-default.html': 8,
     **{f'editing/other/inserttext-last-mutation.html?whiteSpace={mode}': 16
        for mode in ('normal', 'pre', 'pre-wrap', 'pre-line')},
     'html/semantics/forms/constraints/form-validation-validity-textarea-defaultValue.html': 5,
