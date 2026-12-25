@@ -923,6 +923,7 @@ SMOKE_MINIMUMS = {
     'css/cssom-view/scrollParent-quirks-mode.html': 1,
     'css/cssom-view/scrollParent-shadow-tree.html': 4,
     'css/cssom-view/scrollParent-slotted-target.html': 2,
+    'css/selectors/invalidation/rv8-empty-siblings.html': 2,
     'css/cssom/computed-style-set-property.html': 5,
     'css/cssom/getComputedStyle-detached-subtree.html': 6,
     'css/cssom/getComputedStyle-display-none-001.html': 2,
