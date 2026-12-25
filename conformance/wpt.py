@@ -667,7 +667,7 @@ SMOKE_MINIMUMS = {
     'css/cssom-view/range-bounding-client-rect-with-display-contents.html': 1,
     'css/cssom-view/range-bounding-client-rect-with-nested-text.html': 1,
     'css/cssom-view/caret-position-source.html': 6,
-    'css/cssom-view/range-client-rects-boundaries.html': 4,
+    'css/cssom-view/range-client-rects-boundaries.html': 5,
     'css/cssom-view/range-client-rects-surrogate-indexing.html': 1,
     'css/css-text/overflow-wrap/overflow-wrap-anywhere-span-002.html': 1,
     'css/css-text/overflow-wrap/overflow-wrap-break-word-keep-all-001.html': 2,
