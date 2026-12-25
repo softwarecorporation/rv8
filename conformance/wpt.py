@@ -835,6 +835,7 @@ SMOKE_MINIMUMS = {
     'css/cssom/computed-style-003.html': 1,
     'css/cssom/computed-style-004.html': 2,
     'css/cssom/getComputedStyle-dynamic-subdoc.html': 1,
+    'css/cssom-view/scroll-options-axes.html': 6,
     'dom/events/scrolling/instant-scroll-targets.html': 1,
     'dom/events/scrolling/scrollend-event-fired-after-instant-scroll-in-microtask.html': 1,
     'dom/events/scrolling/scroll-event-fired-to-element.html': 4,
