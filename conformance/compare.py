@@ -3434,6 +3434,29 @@ def query_appends(evaluate, count=2048):
     return page_ms, elapsed
 
 
+def frame_size(evaluate, iterations=8192):
+    start = time.perf_counter()
+    result = evaluate('''(n => {
+        const frame = document.querySelector('iframe');
+        const viewport = frame.contentWindow.visualViewport;
+        let sum = 0;
+        const start = performance.now();
+        for (let i = 0; i < n; ++i) {
+            const width = 213 + ((i >> 9) & 1);
+            if (i % 512 === 0) frame.width = width;
+            const w = viewport.width, h = viewport.height;
+            if (w !== width || h !== 145) throw Error(`stale frame at ${i}: ${w}x${h}`);
+            sum += w + h;
+        }
+        return JSON.stringify([performance.now() - start, sum]);
+    })''' + f'({iterations})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, total = json.loads(result)
+    if total != iterations * 358.5 or not page_ms >= 0:
+        raise RuntimeError(f'invalid frame size reads: {result}')
+    return page_ms, elapsed
+
+
 def frame_count(evaluate):
     start = time.perf_counter()
     result = evaluate('''(() => {
@@ -5998,6 +6021,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'drag-files': ('256 DataTransfer.files metadata reads for a 128 KiB file', drag_files),
         'handlers': ('5,000 detached buttons with onclick attributes, 1,000 direct handler calls', handlers),
         'frames': ('50 sequential same-origin iframe loads', frames),
+        'frame-size': ('8,192 checked iframe viewport size reads with 16 alternating widths', frame_size),
         'frame-count': ('100,000 window.length reads with 16 child frames', frame_count),
         'images': ('1,000 detached Image constructions and dimension checks (no src)', images),
         'srcset': ('200 detached images with 512 srcset densities plus duplicate 1x, DPR 1', srcset),
@@ -6127,6 +6151,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'drag-files': '8 reads on a separate drag data store',
               'handlers': '50 detached buttons and 10 direct handler calls',
               'frames': '3 iframe loads',
+              'frame-size': '1,024 checked dimension pairs in the same iframe',
               'frame-count': '16 blank frames and 1,000 warmup reads',
               'srcset': '10 warmup images', 'srcset-short': '10 warmup images',
               'collections': '50 NodeLists', 'detached': '50 style changes and size reads'}.get(
@@ -6451,6 +6476,9 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                     evaluate('delete window.compareDrag')
                 elif workload == 'frames':
                     frames(evaluate, 3)
+                elif workload == 'frame-size':
+                    evaluate("document.body.appendChild(document.createElement('iframe')).height = '145'")
+                    frame_size(evaluate, 1024)
                 elif workload == 'frame-count':
                     total = evaluate('''(() => {
                         const root = document.querySelector('main');
@@ -6796,6 +6824,8 @@ if __name__ == '__main__':
                            help='measure detached buttons with identical onclick attributes and invoke every fifth handler directly')
     workloads.add_argument('--frames', dest='workload', action='store_const', const='frames',
                            help='navigate one iframe through 50 local documents, then remove it')
+    workloads.add_argument('--frame-size', dest='workload', action='store_const', const='frame-size',
+                           help='read a retained iframe VisualViewport across parent resizes')
     workloads.add_argument('--frame-count', dest='workload', action='store_const', const='frame-count',
                            help='read window.length 100,000 times with 16 blank frames and validate removal')
     workloads.add_argument('--images', dest='workload', action='store_const', const='images',
@@ -6824,7 +6854,7 @@ if __name__ == '__main__':
     print('RV8:', args.binary)
     with ExitStack() as stack:
         url, font_requests = URL, None
-        if args.workload in ('frames', 'font-demand', 'module-blockers') or args.workload.startswith('idb-'):
+        if args.workload in ('frames', 'frame-size', 'font-demand', 'module-blockers') or args.workload.startswith('idb-'):
             url, font_requests = stack.enter_context(frame_server())
         runners = {'RV8': lambda: rv8(args.binary, url)}
         if args.baseline:
