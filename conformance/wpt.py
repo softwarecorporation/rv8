@@ -1249,6 +1249,7 @@ SMOKE_MINIMUMS = {
     'web-animations/interfaces/Animation/overallProgress.html': 6,
     'web-animations/interfaces/Animation/pause.html': 5,
     'web-animations/interfaces/Animation/pending.html': 4,
+    'web-animations/interfaces/Animation/persist.html': 2,
     'web-animations/interfaces/Animation/play.html': 1,
     'web-animations/interfaces/Animation/ready.html': 4,
     'web-animations/interfaces/Animation/startTime.html': 6,
