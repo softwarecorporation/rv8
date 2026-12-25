@@ -3534,6 +3534,40 @@ def scroll_reads(evaluate, warmup=False, move=False):
     return float(result), (time.perf_counter() - start) * 1000
 
 
+def id_queries(evaluate, warmup=False):
+    count = 16 if warmup else 512
+    evaluate('''(() => {
+        const root = document.querySelector('main');
+        root.textContent = '';
+        function add(id) {
+            const node = root.appendChild(document.createElement('div'));
+            node.id = id;
+            return node;
+        }
+        for (let i = 0; i < 3000; ++i) add('row' + i);
+        window.idTargets = [add('target'), add('a'), add('b'), add('b')];
+        return 'ready';
+    })()''')
+    start = time.perf_counter()
+    result = evaluate('''(count => {
+        const [target, a, b, tail] = window.idTargets;
+        const start = performance.now();
+        for (let i = 0; i < count; ++i) {
+            tail.id = i % 2 ? 'b' : 'a';
+            if (document.querySelector('#target') !== target || document.querySelector('#absent') !== null)
+                throw Error('wrong ID result at ' + i);
+        }
+        const elapsed = performance.now() - start;
+        const all = document.querySelectorAll('#a, #b');
+        if (all.length !== 3 || all[0] !== a || all[1] !== b || all[2] !== tail)
+            throw Error('wrong duplicate order');
+        b.before(tail);
+        if (document.querySelector('#b') !== tail) throw Error('stale first duplicate');
+        return String(elapsed);
+    })(''' + str(count) + ')')
+    return float(result), (time.perf_counter() - start) * 1000
+
+
 def dirty_branches(evaluate, warmup=False, depth=128):
     count = 4 if warmup else 64
     evaluate('''(depth => {
@@ -6410,6 +6444,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'scroll-pairs': ('1,024 checked pairs of alternating scroll writes', scroll_pairs),
         'dirty-deep': ('64 layout flushes after edits at depths 128 and 135', dirty_branches),
         'dirty-shallow': ('64 layout flushes after edits at depths 2 and 9', partial(dirty_branches, depth=2)),
+        'id-queries': ('512 ID hit/miss pairs beside changing duplicate IDs after 3,000 rows', id_queries),
         'child-counts': ('1,024 checked element counts across alternating element and comment mutations on 4,096 children', child_counts),
         'named-spans': ('32,768 retained named spans without animations in a detached tree', named_spans),
         'animation-replacement': ('time to next frame after finishing 4,096 effects, every 16th persisted', animation_replacement),
@@ -6557,6 +6592,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'scroll-pairs': '64 pairs in a separate tree',
               'dirty-deep': 'four checked flushes on separate branches',
               'dirty-shallow': 'four checked flushes on separate branches',
+              'id-queries': '16 pairs on a separate tree',
               'child-counts': '16 reads in a separate fragment',
               'named-spans': '128 spans in a separate tree',
               'animation-replacement': '64 effects on another target',
@@ -6739,7 +6775,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                 elif workload == 'slot-removal':
                     slot_removal(evaluate, warmup=True)
                 elif workload in ('slot-append', 'slot-pop', 'layout-reads', 'offset-sizes', 'inline-offsets',
-                                  'dirty-deep', 'dirty-shallow',
+                                  'dirty-deep', 'dirty-shallow', 'id-queries',
                                   'scroll-offsets', 'scroll-reads', 'scroll-writes', 'scroll-pairs',
                                   'animation-seeks', 'animation-cancels', 'animation-samples', 'animation-replacement',
                                   'animation-steps', 'animation-sparse', 'named-spans', 'child-counts'):
@@ -7259,6 +7295,8 @@ if __name__ == '__main__':
                            help='edit two deep branches before reading all three heights')
     workloads.add_argument('--dirty-shallow', dest='workload', action='store_const', const='dirty-shallow',
                            help='repeat the dirty branch check near the root')
+    workloads.add_argument('--id-queries', dest='workload', action='store_const', const='id-queries',
+                           help='check document ID hits and misses while unrelated duplicate IDs change')
     workloads.add_argument('--child-counts', dest='workload', action='store_const', const='child-counts',
                            help='check childElementCount across alternating element and comment edits')
     workloads.add_argument('--named-spans', dest='workload', action='store_const', const='named-spans',
