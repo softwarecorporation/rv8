@@ -1190,7 +1190,7 @@ SMOKE_MINIMUMS = {
     'html/dom/documents/dom-tree-accessors/document.getElementsByName/document.getElementsByName-id.html': 1,
     'html/dom/documents/dom-tree-accessors/document.getElementsByName/document.getElementsByName-interface.html': 1,
     'html/dom/documents/dom-tree-accessors/document.getElementsByName/document.getElementsByName-liveness.html': 1,
-    'html/dom/documents/dom-tree-accessors/document.getElementsByName/document.getElementsByName-mutations.html': 2,
+    'html/dom/documents/dom-tree-accessors/document.getElementsByName/document.getElementsByName-mutations.html': 3,
     'html/dom/documents/dom-tree-accessors/document.getElementsByName/document.getElementsByName-namespace.html': 1,
     'html/dom/documents/dom-tree-accessors/document.getElementsByName/document.getElementsByName-newelements.html': 27,
     'html/dom/documents/dom-tree-accessors/document.getElementsByName/document.getElementsByName-null-undef.html': 2,
