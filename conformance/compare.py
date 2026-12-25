@@ -3618,14 +3618,21 @@ def animation_replacement(evaluate, warmup=False):
     raise TimeoutError('animation replacement did not reach the next frame')
 
 
-def animation_samples(evaluate, warmup=False):
+def animation_samples(evaluate, warmup=False, sparse=False):
     count = 16 if warmup else 512
     start = time.perf_counter()
-    result = evaluate('''(count => {
+    result = evaluate('''((count, sparse) => {
         const target = document.body.appendChild(document.createElement('div'));
-        const effect = new KeyframeEffect(target,
-            Array.from({length: 513}, (_, i) => ({opacity: (i % 16) / 16})),
-            {duration: 1024, fill:'both'});
+        const intervals = sparse ? 8192 : 512;
+        const duration = intervals * 2;
+        const frames = Array.from({length: intervals + 1}, (_, i) => ({opacity: (i % 16) / 16}));
+        if (sparse) {
+            frames[0].marginLeft = '1px';
+            frames[intervals].marginLeft = (duration + 1) + 'px';
+            frames[0].marginTop = (duration + 1) + 'px';
+            frames[intervals].marginTop = '1px';
+        }
+        const effect = new KeyframeEffect(target, frames, {duration, fill:'both'});
         const animation = new Animation(effect, document.timeline);
         try {
             animation.currentTime = 0;
@@ -3633,14 +3640,17 @@ def animation_samples(evaluate, warmup=False):
             if (+style.opacity !== 0) throw Error('initial sample missing');
             const start = performance.now();
             for (let i = 0; i < count; ++i) {
-                const index = i * 73 % 512;
+                const index = i * 73 % intervals;
                 animation.currentTime = 2 * index + 1;
                 const expected = ((index % 16) + ((index + 1) % 16)) / 32;
                 if (+style.opacity !== expected) throw Error('wrong opacity at ' + index + ': ' + style.opacity);
+                if (sparse && (style.marginLeft !== (2 * index + 2) + 'px' ||
+                               style.marginTop !== (duration - 2 * index) + 'px'))
+                    throw Error('wrong sparse margins at ' + index);
             }
             return String(performance.now() - start);
         } finally { animation.cancel(); target.remove(); }
-    })(''' + str(count) + ')')
+    })(''' + str(count) + ',' + json.dumps(sparse) + ')')
     return float(result), (time.perf_counter() - start) * 1000
 
 
@@ -6355,6 +6365,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'named-spans': ('32,768 retained named spans without animations in a detached tree', named_spans),
         'animation-replacement': ('time to next frame after finishing 4,096 effects, every 16th persisted', animation_replacement),
         'animation-samples': ('512 checked opacity samples across 513 keyframes in shuffled order', animation_samples),
+        'animation-sparse': ('512 checked seeks across 8,193 opacity frames and two endpoint-only margins', partial(animation_samples, sparse=True)),
         'animation-steps': ('2,048 checked seeks and opacity reads across 64 easing steps', animation_steps),
         'animation-seeks': ('4 seeks each on 2,048 targetless animations with time and state checks', animation_seeks),
         'animation-cancels': ('2,048 listener-free animation cancellations with idle state checks', animation_cancels),
@@ -6499,6 +6510,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'named-spans': '128 spans in a separate tree',
               'animation-replacement': '64 effects on another target',
               'animation-samples': '16 samples on another target',
+              'animation-sparse': '16 samples on another target',
               'animation-steps': '32 seeks on a separate target',
               'animation-seeks': '32 separate animations',
               'animation-cancels': '32 separate cancellations',
@@ -6678,7 +6690,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                 elif workload in ('slot-append', 'slot-pop', 'layout-reads', 'offset-sizes', 'inline-offsets',
                                   'scroll-offsets', 'scroll-reads', 'scroll-writes', 'scroll-pairs',
                                   'animation-seeks', 'animation-cancels', 'animation-samples', 'animation-replacement',
-                                  'animation-steps', 'named-spans', 'child-counts'):
+                                  'animation-steps', 'animation-sparse', 'named-spans', 'child-counts'):
                     measure(evaluate, warmup=True)
                 elif workload == 'shadow-insert':
                     shadow_insert(evaluate, warmup=True)
@@ -7199,6 +7211,8 @@ if __name__ == '__main__':
                            help='time replacement through the next frame and check persisted and surviving effects')
     workloads.add_argument('--animation-samples', dest='workload', action='store_const', const='animation-samples',
                            help='seek a paused effect and read interpolated opacity at every midpoint')
+    workloads.add_argument('--animation-sparse', dest='workload', action='store_const', const='animation-sparse',
+                           help='check two sparse margin tracks alongside dense opacity keyframes')
     workloads.add_argument('--animation-steps', dest='workload', action='store_const', const='animation-steps',
                            help='check the clock and opacity within and across easing steps')
     workloads.add_argument('--animation-cancels', dest='workload', action='store_const', const='animation-cancels',
