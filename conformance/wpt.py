@@ -567,6 +567,9 @@ SMOKE_MINIMUMS = {
     'custom-elements/reactions/customized-builtins/HTMLImageElement.html': 22,
     'custom-elements/reactions/customized-builtins/HTMLMetaElement.html': 6,
     'custom-elements/reactions/customized-builtins/HTMLParamElement.html': 4,
+    'custom-elements/reactions/customized-builtins/HTMLMediaElement.html': 28,
+    'custom-elements/reactions/customized-builtins/HTMLSourceElement.html': 10,
+    'html/semantics/embedded-content/media-elements/loading-the-media-resource/resource-selection-candidate-remove-onerror.html': 1,
     'custom-elements/CustomElementRegistry.html': 46,
     'custom-elements/CustomElementRegistry-getName.html': 4,
     'custom-elements/Document-createElement.html': 36,
@@ -1669,6 +1672,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_error(400)
                 return
             delay = 2
+        elif name == 'html/semantics/embedded-content/media-elements/loading-the-media-resource/resources/delayed-broken-video.py':
+            headers, source = runpy.run_path(str(WPT / name))['main'](None, None)
+            self.send_fixture(headers, source.encode())
+            return
         elif name == SCRIPT_ELEMENT + 'module/resources/delayed-modulescript.py' and not url.query:
             # These graph tests request only the fixture's default delay.
             fixture = runpy.run_path(str(WPT / SCRIPT_ELEMENT / 'module/resources/delayed-modulescript.py'))
