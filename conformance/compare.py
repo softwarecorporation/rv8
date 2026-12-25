@@ -3643,13 +3643,14 @@ def font_demand(evaluate, warmup=False):
     raise TimeoutError('font readiness did not settle')
 
 
-def font_check(evaluate, warmup=False, repeated=False, subsets=False):
+def font_check(evaluate, warmup=False, repeated=False, subsets=None):
     script = '''((n, repeated, subsets) => {
         const set = document.fonts, faces = [], hits = [], misses = [];
         for (let i = 0; i < 512; ++i) {
             const family = 'PerfFace' + (subsets ? 511 : i);
             const face = new FontFace(family, 'url(data:font/woff2;base64,AA==)');
-            if (subsets && i !== 511) face.unicodeRange = 'U+' + (0x400 + i).toString(16);
+            if (subsets && i !== 511)
+                face.unicodeRange = subsets === 'overlap' ? 'U+400-5FF' : 'U+' + (0x400 + i).toString(16);
             set.add(face);
             faces.push(face);
             hits.push('100px PerfFace' + i);
@@ -3661,11 +3662,12 @@ def font_check(evaluate, warmup=False, repeated=False, subsets=False):
         }
         verify();
         // An unloaded match returns false; a missing family needs no load.
-        if (repeated) faces[511].unicodeRange = 'U+0041';
+        if (repeated) faces[511].unicodeRange = subsets === 'overlap' ? 'U+41, U+400-5FF' : 'U+0041';
+        const hitText = subsets === 'overlap' ? String.fromCodePoint(0x400) : 'A';
         let hitTrue = 0, missTrue = 0;
         const start = performance.now();
         for (let i = 0; i < n; ++i) {
-            hitTrue += set.check(repeated ? hits[511] : hits[i & 511], 'A');
+            hitTrue += set.check(repeated ? hits[511] : hits[i & 511], hitText);
             missTrue += repeated ? set.check(hits[511], 'B') : set.check(misses[i & 511], 'A');
         }
         const elapsed = performance.now() - start;
@@ -3700,7 +3702,7 @@ def font_check(evaluate, warmup=False, repeated=False, subsets=False):
     })'''
     pairs = 512 if warmup else (4096 if subsets else 8192)
     start = time.perf_counter()
-    result = evaluate(f'{script}({pairs}, {json.dumps(repeated or subsets)}, {json.dumps(subsets)})')
+    result = evaluate(f'{script}({pairs}, {json.dumps(repeated or bool(subsets))}, {json.dumps(subsets)})')
     elapsed = (time.perf_counter() - start) * 1000
     page_ms, hit_true, miss_true = json.loads(result)
     if hit_true != 0 or miss_true != pairs or not page_ms >= 0:
@@ -4584,7 +4586,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'font-rules': ('256 font rule insert/delete pairs with synchronous size checks beside 8,192 unchanged rules', font_rules),
         'font-demand': ('64 CSS font URLs, only the last family used for four glyphs', font_demand),
         'font-repeat': ('8,192 Unicode hit/miss pairs on one shorthand among 512 families', partial(font_check, repeated=True)),
-        'font-subsets': ('4,096 Unicode hit/miss pairs on one family with 512 subsets', partial(font_check, subsets=True)),
+        'font-subsets': ('4,096 Unicode hit/miss pairs on one family with 512 subsets', partial(font_check, subsets='sparse')),
+        'font-overlap': ('4,096 hit/miss pairs with 512 faces covering the same character', partial(font_check, subsets='overlap')),
         'computed-names': ('50 computed style enumerations with 512 custom properties, all names checked after timing', computed_names),
         'css-style-churn': ('1,600 unique 65-rule style blocks, checking computed margins after each insertion and removal', css_style_churn),
         'collections': ('20,000 distinct NodeLists with alternating selectors and indexed reads', collections),
@@ -4670,6 +4673,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'font-demand': 'two distinct warmup URLs with one family used',
               'font-repeat': '512 Unicode hit/miss pairs on a separate set of faces, then clear',
               'font-subsets': '512 Unicode hit/miss pairs on a separate set of faces, then clear',
+              'font-overlap': '512 overlapping hit/miss pairs on a separate set of faces, then clear',
               'computed-names': '2 enumerations on the same element',
               'css-style-churn': '20 distinct warmup blocks',
               'string-churn': '128 disjoint attribute values',
@@ -4767,7 +4771,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         page_label, host_label = 'page push/pop and return checks', 'host including identity and cascade checks'
     elif workload == 'css-rule-scan':
         page_label, host_label = 'page scans and checks', 'host including selector mutation checks'
-    elif workload in ('font-check', 'font-repeat', 'font-subsets'):
+    elif workload in ('font-check', 'font-repeat', 'font-subsets', 'font-overlap'):
         page_label, host_label = 'page font checks', 'host including setup and mutation checks'
     elif workload == 'font-demand':
         page_label, host_label = 'page insertion through ready and layout', 'host including polls and setup'
@@ -4876,7 +4880,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                     text_writes(evaluate, 100)
                     evaluate('delete window.compareTextWrites')
                 elif workload in ('css-adoption', 'empty-style', 'rule-presence', 'css-rule-scan', 'css-style-churn', 'computed-names',
-                                  'font-check', 'font-repeat', 'font-subsets', 'font-demand', 'font-rules', 'string-churn', 'parsed-attributes', 'attribute-names', 'text-lengths',
+                                  'font-check', 'font-repeat', 'font-subsets', 'font-overlap', 'font-demand', 'font-rules', 'string-churn', 'parsed-attributes', 'attribute-names', 'text-lengths',
                                   'text-siblings', 'text-arguments'):
                     measure(evaluate, warmup=True)
                 elif workload == 'listeners':
@@ -5129,6 +5133,8 @@ if __name__ == '__main__':
                            help='check one shorthand repeatedly with alternating Unicode coverage, then verify mutations')
     workloads.add_argument('--font-subsets', dest='workload', action='store_const', const='font-subsets',
                            help='check 4,096 hit/miss pairs across 512 Unicode subsets of one family, then verify mutations')
+    workloads.add_argument('--font-overlap', dest='workload', action='store_const', const='font-overlap',
+                           help='check overlapping ranges on 512 faces, then verify single-face mutations')
     workloads.add_argument('--computed-names', dest='workload', action='store_const', const='computed-names',
                            help='enumerate computed style 50 times with 512 custom properties and verify every name')
     workloads.add_argument('--css-style-churn', dest='workload', action='store_const', const='css-style-churn',
