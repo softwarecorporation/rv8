@@ -930,6 +930,7 @@ SMOKE_MINIMUMS = {
     'css/css-typed-om/factory-font-relative-length.html': 12,
     'css/css-typed-om/rv8-unit-conversions.html': 3,
     'css/css-typed-om/stylevalue-subclasses/numeric-objects/create-a-type.tentative.html': 8,
+    'css/css-typed-om/stylevalue-subclasses/numeric-objects/cssMathNegate-type.html': 2,
     'css/css-typed-om/stylevalue-subclasses/numeric-objects/numeric-factory.tentative.html': 34,
     'css/css-typed-om/stylevalue-subclasses/numeric-objects/cssUnitValue.html': 36,
     'css/css-typed-om/stylevalue-subclasses/numeric-objects/cssUnitValue-value.html': 1,
