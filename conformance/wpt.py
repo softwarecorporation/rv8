@@ -1101,6 +1101,8 @@ SMOKE_MINIMUMS = {
     'dom/nodes/Node-compareDocumentPosition.html': 1444,
     'dom/nodes/rv8-disconnected-position.html': 2,
     'dom/nodes/Node-lookupNamespaceURI.html': 75,
+    'dom/nodes/Node-lookupPrefix.xhtml': 11,
+    'dom/nodes/ProcessingInstruction-literal-1.xhtml': 1,
     'dom/nodes/Node-nodeValue.html': 7,
     'dom/nodes/Node-properties.html': 726,
     'dom/nodes/Node-textContent.html': 81,
