@@ -410,6 +410,119 @@ def collection_ends(evaluate, warmup=False, *, attributes=False):
     return page_ms, elapsed
 
 
+def table_section_rows(evaluate, warmup=False, *, retained=False):
+    count, iterations = (32, 128) if warmup else (128, 512)
+    start = time.perf_counter()
+    result = evaluate('''((n, iterations, retained) => {
+        const body = document.createElement('tbody');
+        const expected = Array.from({length: n}, () => {
+            const row = body.appendChild(document.createElement('tr'));
+            for (let i = 0; i < 2; ++i) {
+                const cell = row.appendChild(document.createElement('td'));
+                for (let j = 0; j < 2; ++j)
+                    cell.appendChild(document.createElement('span'));
+            }
+            return row;
+        });
+        const list = body.rows;
+        let matches = 0;
+        const start = performance.now();
+        if (retained) {
+            for (let i = 0; i < iterations; ++i) {
+                matches += list.length === n;
+                matches += list.item(n - 1) === expected[n - 1];
+            }
+        } else {
+            for (let i = 0; i < iterations; ++i) {
+                matches += body.rows.length === n;
+                matches += body.rows.item(n - 1) === expected[n - 1];
+            }
+        }
+        const elapsed = performance.now() - start;
+        let controls = 0;
+        function check(list, expected) {
+            if (list.length !== expected.length) throw Error('stale section rows length');
+            for (let i = 0; i < expected.length; ++i)
+                if (list[i] !== expected[i] || list.item(i) !== expected[i])
+                    throw Error('stale section row identity/order at ' + i);
+            if (list.item(expected.length) !== null || list[expected.length] !== undefined ||
+                expected.length in list || list.item(-1) !== null || list[-1] !== undefined)
+                throw Error('incorrect section rows bounds');
+            ++controls;
+        }
+        check(list, expected);
+        const extra = body.appendChild(document.createElement('tr'));
+        expected.push(extra);
+        check(list, expected);
+        extra.remove();
+        expected.pop();
+        check(list, expected);
+        const replacement = document.createElement('tr');
+        body.replaceChild(replacement, expected[1]);
+        expected[1] = replacement;
+        check(list, expected);
+        body.insertBefore(expected[n - 1], expected[0]);
+        expected.unshift(expected.pop());
+        check(list, expected);
+        const other = document.createElement('tbody'), otherList = other.rows;
+        const moved = expected.shift();
+        other.appendChild(moved);
+        check(list, expected);
+        check(otherList, [moved]);
+        body.appendChild(moved);
+        expected.push(moved);
+        check(list, expected);
+        check(otherList, []);
+        const nested = expected[0].appendChild(document.createElement('td'))
+            .appendChild(document.createElement('table'))
+            .appendChild(document.createElement('tbody'));
+        nested.appendChild(document.createElement('tr'));
+        check(list, expected);
+        body.appendChild(document.createElementNS('urn:rv8:table-section-rows', 'tr'));
+        check(list, expected);
+        const firstTable = document.createElement('table');
+        firstTable.appendChild(body);
+        check(list, expected);
+        body.remove();
+        check(list, expected);
+        document.createElement('table').appendChild(body);
+        check(list, expected);
+        document.implementation.createHTMLDocument('').adoptNode(body);
+        check(list, expected);
+        const inserted = body.insertRow(1);
+        expected.splice(1, 0, inserted);
+        check(list, expected);
+        body.deleteRow(1);
+        expected.splice(1, 1);
+        check(list, expected);
+        function named(key, expected) {
+            for (let i = 0; i < 2; ++i)
+                if (list.namedItem(key) !== expected) throw Error('stale section row name: ' + key);
+        }
+        const row = expected[0];
+        row.id = 'row-id';
+        row.setAttribute('name', 'row-name');
+        named('row-id', row);
+        named('row-name', row);
+        row.id = 'changed-id';
+        row.setAttribute('name', 'changed-name');
+        named('row-id', null);
+        named('row-name', null);
+        named('changed-id', row);
+        named('changed-name', row);
+        row.removeAttribute('id');
+        row.removeAttribute('name');
+        named('changed-id', null);
+        named('changed-name', null);
+        return JSON.stringify([elapsed, matches, controls]);
+    })(''' + f'{count}, {iterations}, {json.dumps(retained)})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, matches, controls = json.loads(result)
+    if matches != iterations * 2 or controls != 17 or not page_ms >= 0:
+        raise RuntimeError(f'invalid table section rows reads: {result}')
+    return page_ms, elapsed
+
+
 def matrix_dictionary(evaluate, warmup=False):
     count = 128 if warmup else 16384
     start = time.perf_counter()
@@ -5182,6 +5295,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'collection-names': ('32,768 namedItem hits and misses on 1,024 live children with 32 ID changes', collection_names),
         'collection-ends': ('4,096 indexed identity and length reads on a retained detached class collection, alternating inward: 0, 4095, 1, 4094, ...; bounds, reorder, removal, class and ID mutations checked outside page timing', collection_ends),
         'collection-attributes': ('4,096 data-noise writes on a nonmatching b, each followed by tail identity and length checks on a retained detached class collection of 4,096 matches; bounds, reorder, removal, class and ID mutations checked outside page timing', partial(collection_ends, attributes=True)),
+        'table-section-rows': ('512 repeated tbody.rows length and tail item checks on 128 detached rows, two cells per row and two spans per cell; mutation controls outside page timing', table_section_rows),
+        'table-section-rows-retained': ('512 retained tbody.rows length and tail item checks on 128 detached rows, two cells per row and two spans per cell; mutation controls outside page timing', partial(table_section_rows, retained=True)),
         'collapsed-ranges': ('8,192 collapsed element Range geometry reads among 512 hidden siblings', collapsed_ranges),
         'caret-rects': ('8,192 checked getClientRect reads on four saved CaretPositions, then verify relayout', caret_rects),
         'range-bounds': ('100 shrinking Range bounding boxes across 512 rendered text rows', range_bounds),
@@ -5306,6 +5421,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'token-noops': '256 checked iterations on a separate element',
               'collection-ends': '32 checked inward reads and length checks on a separate detached fixture, with full bounds and mutation controls',
               'collection-attributes': '32 warmup writes with tail and length checks on a separate detached fixture, with full bounds and mutation controls',
+              'table-section-rows': '128 checked iterations on a separate 32-row fixture, with full mutation controls',
+              'table-section-rows-retained': '128 checked iterations on a separate 32-row fixture, with full mutation controls',
               'caret-rects': '64 warmup reads on a separate fixture',
               'matrix-dictionary': '128 checked translations on a separate matrix',
               'slot-flatten': '64 checked reads plus full mutation controls on separate fixtures, removed',
@@ -5418,6 +5535,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         page_label, host_label = 'page inward reads and length checks (zero = below clock resolution)', 'host including setup and mutation controls'
     elif workload == 'collection-attributes':
         page_label, host_label = 'page data-noise writes and tail and length checks (zero = below clock resolution)', 'host including setup and mutation controls'
+    elif workload in ('table-section-rows', 'table-section-rows-retained'):
+        page_label, host_label = 'page rows reads and checks (zero = below clock resolution)', 'host including setup and mutation controls'
     elif workload in ('slot-flatten', 'slot-wide'):
         page_label, host_label = 'page flattened reads and checks', 'host including setup, mutation controls and cleanup'
     elif workload == 'manual-slots':
@@ -5525,7 +5644,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
             with runners[name]() as (pid, evaluate):
                 if workload == 'evaluations':
                     evaluations(evaluate, 20)
-                elif workload in ('token-noops', 'token-reads', 'sparse-iterator', 'collection-ends', 'collection-attributes', 'matrix-dictionary', 'slot-flatten', 'slot-wide', 'caret-rects'):
+                elif workload in ('token-noops', 'token-reads', 'sparse-iterator', 'collection-ends', 'collection-attributes', 'table-section-rows', 'table-section-rows-retained', 'matrix-dictionary', 'slot-flatten', 'slot-wide', 'caret-rects'):
                     measure(evaluate, warmup=True)
                 elif workload == 'manual-slots':
                     manual_slots(evaluate, warmup=True)
@@ -5753,6 +5872,10 @@ if __name__ == '__main__':
                            help='read 4,096 class matches from alternating ends inward, timing indexed identity and length checks; verify bounds and mutations outside page timing')
     workloads.add_argument('--collection-attributes', dest='workload', action='store_const', const='collection-attributes',
                            help='write data-noise 4,096 times on a nonmatching b, checking class collection tail identity and length after each write; verify bounds and mutations outside page timing')
+    workloads.add_argument('--table-section-rows', dest='workload', action='store_const', const='table-section-rows',
+                           help='repeat tbody.rows length and tail item checks 512 times on 128 rows; validate live mutations outside page timing')
+    workloads.add_argument('--table-section-rows-retained', dest='workload', action='store_const', const='table-section-rows-retained',
+                           help='run the table section rows comparison with one retained collection instead of repeated getters')
     workloads.add_argument('--collapsed-ranges', dest='workload', action='store_const', const='collapsed-ranges',
                            help='check collapsed range geometry among 512 hidden siblings')
     workloads.add_argument('--caret-rects', dest='workload', action='store_const', const='caret-rects',
