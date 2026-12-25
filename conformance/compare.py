@@ -2783,6 +2783,40 @@ def urls(evaluate, iterations=2000):
     return page_ms, elapsed
 
 
+def xml_serialization(evaluate, warmup=False):
+    size, passes = (128, 2) if warmup else (4096, 8)
+    script = '''((size, passes) => {
+        const doc = document.implementation.createDocument(null, 'r');
+        const root = doc.documentElement;
+        const serialize = new XMLSerializer();
+        const body = '<n a="x">some &amp; text</n>'.repeat(size);
+        const template = doc.createElement('n');
+        template.setAttribute('a', 'x');
+        template.textContent = 'some & text';
+        for (let i = 0; i < size; ++i) root.appendChild(template.cloneNode(true));
+        let checked = 0, units = 0;
+        const start = performance.now();
+        for (let i = 0; i < passes; ++i) {
+            root.setAttribute('i', i);
+            const result = serialize.serializeToString(doc);
+            if (result !== `<r i="${i}">${body}</r>`)
+                throw Error('incorrect XML serialization at ' + i + ': ' + result.slice(0, 120));
+            ++checked;
+            units += result.length;
+        }
+        return JSON.stringify([performance.now() - start, checked, units]);
+    })'''
+    start = time.perf_counter()
+    result = evaluate(f'{script}({size}, {passes})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, checked, units = json.loads(result)
+    body = '<n a="x">some &amp; text</n>' * size
+    expected = sum(len(f'<r i="{i}">{body}</r>') for i in range(passes))
+    if checked != passes or units != expected or not page_ms >= 0:
+        raise RuntimeError(f'invalid XML serialization batch: {result}')
+    return page_ms, elapsed
+
+
 def query_appends(evaluate, count=2048):
     script = '''(n => {
         const url = new URL('https://example.org/?seed=a%20b&x=~#end');
@@ -4871,6 +4905,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'attribute-names': ('500,000 checked getAttribute calls: lowercase and alternating-case HTML hits, HTML misses, exact and wrong-case SVG names', attribute_names),
         'parsed-attributes': ('8,192 checked reads of distinct 1,024-unit parsed ASCII, Latin-1 and wide attributes', parsed_attributes),
         'string-churn': ('16,384 distinct 1,024-unit Latin-1 attribute writes and checked reads', string_churn),
+        'xml-serialization': ('8 XMLSerializer passes over 4,096 cloned XML children, mutating the root attribute and checking the exact escaped output on every pass', xml_serialization),
         'encoding': ('50,000 TextEncoder.encodeInto calls (offset views, UTF-8 boundaries)', encoding),
         'encoder-stream': ('32 sequential TextEncoderStream writes of 8 KiB ASCII (256 KiB), every byte and close checked', encoder_stream),
         'stream-queue': ('200 default ReadableStreams x 100 integer enqueues, desiredSize and close checked; consumption and checksum after page timing', stream_queue),
@@ -4998,6 +5033,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'idb-index': '32 checked calls over a separate 32-record database, then delete it',
               'response': '100 empty responses', 'urls': '100 URLs', 'images': '50 detached images',
               'query-appends': '128 checked appends on a separate URL',
+              'xml-serialization': '2 fully checked passes over a separate 128-child XML document',
               'response-read': '8 chunks on a separate stream, fully consumed and checked',
               'window-names': '500 named reads, then remove warmup DOM and closure',
               'fragment-ids': '100 ID reads, then release warmup fragment closure',
@@ -5080,6 +5116,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         page_label, host_label = 'page awaited writes and close', 'host including setup, checks and polls, excluding rejection control'
     elif workload == 'header-iteration':
         page_label, host_label = 'page iteration and checks', 'host including setup and checks, excluding mutation control'
+    elif workload == 'xml-serialization':
+        page_label, host_label = 'page attribute writes, serialization and exact checks', 'host including XML setup and checks'
     elif workload == 'blob-slices':
         page_label, host_label = 'page slice and awaited arrayBuffer reads', 'host including setup, verification and polls'
     elif workload == 'blob-stream':
@@ -5226,6 +5264,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                     urls(evaluate, 100)
                 elif workload == 'query-appends':
                     query_appends(evaluate, 128)
+                elif workload == 'xml-serialization':
+                    xml_serialization(evaluate, warmup=True)
                 elif workload == 'window-names':
                     window_names(evaluate, 5)
                     evaluate("document.querySelector('main').textContent = ''; delete window.compareWindowNames")
@@ -5412,6 +5452,8 @@ if __name__ == '__main__':
                            help='read distinct parsed attribute values without timing the parser or setters')
     workloads.add_argument('--string-churn', dest='workload', action='store_const', const='string-churn',
                            help='replace and read back distinct Latin-1 values on one detached element')
+    workloads.add_argument('--xml-serialization', dest='workload', action='store_const', const='xml-serialization',
+                           help='serialize 4,096 cloned XML children 8 times, changing a root attribute and checking the complete escaped output each time')
     workloads.add_argument('--evaluations', dest='workload', action='store_const', const='evaluations',
                            help='measure 200 sequential host-to-page calls and validate the counter after each')
     workloads.add_argument('--encoding', dest='workload', action='store_const', const='encoding',

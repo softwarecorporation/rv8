@@ -8679,6 +8679,7 @@ dependencies = [
  "webdriver",
  "webrender_api",
  "x25519-dalek",
+ "xml",
  "xml5ever",
  "zeroize",
 ]
