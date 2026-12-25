@@ -38,29 +38,28 @@ fork commit before updating the RV8 pin. Never push to `servo/servo`.
 
 A checkout of Rover must sit beside the RV8 checkout, as `../rover`, from
 Rover's private main at `cfcbf35` on, which gives `snapshot::selection_scripts`.
-Servo
-starts once per process, so every tab is a process of its own and tabs share
+Servo starts once per process, so every tab is a process of its own and tabs share
 no state. Each tab is 800 by 600.
 
+Run both commands from the RV8 root. The runner looks for the renderer next
+to its own executable. The two Cargo workspaces default to different target
+directories, so use the same explicit directory for both.
+
 ```bash
-cargo build --features servo-render --bin rv8-conformance-renderer
-cargo build --manifest-path conformance/runner/Cargo.toml
-target/debug/rv8-conformance
+cargo build --target-dir target --features servo-render --bin rv8-conformance-renderer &&
+cargo run --target-dir target --manifest-path conformance/runner/Cargo.toml
 ```
 
 The runner prints one line per test, `pass` or `fail` with the reason, and
 exits with 0 only when every test passed. Give it one test's name to see the
 test's own output.
 
-## What the engine still lacks
+## What the runner checks
 
-All 29 tests pass, and so does a test of the runner's own, whose name starts
-with `rv8_`. The runner reads a page with Rover's own page-reading script,
-which runs in the world of the host and finishes on RV8. The engine still
-lacks:
-
-- constructors such as `Event`, which page script needs to dispatch an
-  event.
+The test count depends on the Rover checkout. RV8 adds its own check, whose
+name starts with `rv8_`. The runner reads a page with Rover's own page-reading
+script in the host's isolated world. These checks cover browser automation.
+Use Web Platform Tests below for web API compatibility.
 
 The runner gives a field new text as the engine of WebKit does. A script
 of the host, `select.js` of Rover, watches the click and selects the whole
