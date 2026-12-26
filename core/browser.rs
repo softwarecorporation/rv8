@@ -284,13 +284,13 @@ impl Browser {
             }
             BrowserMessage::RendererCrashed { tab_id } => {
                 let tab_id = TabId(tab_id);
-                info!("Renderer crashed for tab {}", tab_id.0);
                 let tabs = self.tabs.read().await;
-                if let Some(tab) = tabs.get(&tab_id) {
-                    tab.lock().await.mark_crashed();
-                }
+                // Closing a tab removes it before the IPC disconnect arrives.
+                let Some(tab) = tabs.get(&tab_id) else { return };
+                info!("Renderer crashed for tab {}", tab_id.0);
+                tab.lock().await.mark_crashed();
                 drop(tabs);
-                // ponytail: mark crashed but don't auto-restart yet
+                self.process_manager.terminate_renderer(tab_id).await;
             }
             BrowserMessage::ScriptResult {
                 callback_id,

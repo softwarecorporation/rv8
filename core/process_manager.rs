@@ -269,12 +269,21 @@ impl ProcessManager {
 
     /// Terminate a renderer process
     pub async fn terminate_renderer(&self, tab_id: TabId) {
-        let mut renderers = self.renderers.lock().await;
-        if let Some(mut process) = renderers.remove(&tab_id) {
+        let process = self.renderers.lock().await.remove(&tab_id);
+        if let Some(process) = process {
             info!("Terminating renderer for tab {}", tab_id.0);
-            let _ = process._child.kill();
-            self.ipc_server.close_channel(&process.channel_id).await;
+            self.stop_renderer(process).await;
         }
+    }
+
+    async fn stop_renderer(&self, mut process: ChildProcess) {
+        // A disconnected renderer may still be running. Always reap it, even if kill fails.
+        let _ = process._child.kill();
+        let result = tokio::task::spawn_blocking(move || process._child.wait()).await;
+        if !matches!(result, Ok(Ok(_))) {
+            log::warn!("Failed to reap renderer: {result:?}");
+        }
+        self.ipc_server.close_channel(&process.channel_id).await;
     }
 
     /// Spawn GPU process (if not already running)
@@ -362,10 +371,10 @@ impl ProcessManager {
         info!("Shutting down all child processes");
 
         // Terminate all renderers
-        let mut renderers = self.renderers.lock().await;
-        for (tab_id, mut process) in renderers.drain() {
+        let renderers = std::mem::take(&mut *self.renderers.lock().await);
+        for (tab_id, process) in renderers {
             debug!("Terminating renderer for tab {}", tab_id.0);
-            let _ = process._child.kill();
+            self.stop_renderer(process).await;
         }
 
         // Terminate GPU process
