@@ -446,6 +446,7 @@ SMOKE_SEARCH_PARAMS = {
     'url/urlsearchparams-foreach.any.html': 6,
     'url/urlsearchparams-size.any.html': 4,
     'url/urlsearchparams-sort.any.html': 17,
+    'url/urlsearchparams-stringifier.any.html': 14,
 }
 ENCODING_STREAM_MINIMUMS = {
     'encoding/streams/backpressure.any.html': 4,
@@ -1643,6 +1644,7 @@ SMOKE_MINIMUMS = {
     'xhr/send-response-upload-event-loadstart.htm': 1,
     'xhr/send-response-upload-event-progress.htm': 1,
     'xhr/send-response-upload-event-loadend.htm': 1,
+    'xhr/send-usp.any.html': 129,
     'xhr/abort-during-headers-received.window.html': 1,
     'xhr/abort-during-loading.window.html': 1,
     'xhr/abort-with-error.any.html': 1,
@@ -1664,7 +1666,6 @@ SEARCH_PARAMS_MINIMUMS = {
     'url/urlsearchparams-getall.any.html': 2,
     'url/urlsearchparams-has.any.html': 4,
     'url/urlsearchparams-set.any.html': 2,
-    'url/urlsearchparams-stringifier.any.html': 14,
 }
 REFLECTION_MINIMUMS = {
     **SMOKE_REFLECTION,

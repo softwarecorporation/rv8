@@ -366,8 +366,9 @@ of 56,660 assertions in total. It excludes `reflection-original.html`, which
 identifies the split pages as authoritative. Failures count even when the
 test harness itself finishes successfully.
 `--search-params` runs 94 checks on 12 URLSearchParams pages. Smoke shares
-58 checks on five pages covering construction, live iteration, size changes,
-stable sorting and updates between a URL and its parameter list.
+72 checks on six pages covering construction, live iteration, size changes,
+stable sorting, serialization and updates between a URL and its parameter list.
+Smoke also checks all 128 ASCII values in one XHR URLSearchParams upload.
 `--messaging` runs HTTP window `.any.js` pages in `webmessaging` and its
 `message-channels` directory. Four also run in `--structured-clone`, so don't
 add the totals. Some tests need server features the runner lacks.
