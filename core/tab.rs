@@ -277,11 +277,15 @@ impl Tab {
         self.pending_frame_pauses = self.pending_frame_pauses.saturating_sub(1);
     }
 
-    pub(crate) fn receive_frame(&mut self, frame: RenderFrame) -> bool {
+    pub(crate) fn acknowledge_frame(&self, id: u64) {
         let _ = self
             .renderer_client
             .tx
-            .send(crate::ipc::RendererMessage::FrameConsumed { id: frame.id });
+            .send(crate::ipc::RendererMessage::FrameConsumed { id });
+    }
+
+    pub(crate) fn receive_frame(&mut self, frame: RenderFrame) -> bool {
+        self.acknowledge_frame(frame.id);
         if self.pending_frame_pauses != 0 {
             return false;
         }

@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex as StdMutex};
 use tokio::sync::{Mutex, RwLock};
 use tokio::task::JoinSet;
 
+use super::process_manager::BrowserEvent;
 use super::{BrowserConfig, ProcessManager, Tab, TabId};
 use crate::compositor::Compositor;
 use crate::extensions::ExtensionRuntime;
@@ -141,7 +142,7 @@ pub struct Browser {
     shutdown: tokio::sync::broadcast::Sender<()>,
 
     /// Renderer → browser IPC events
-    browser_events: tokio::sync::mpsc::UnboundedReceiver<BrowserMessage>,
+    browser_events: tokio::sync::mpsc::UnboundedReceiver<BrowserEvent>,
     /// Extension tab operation receiver
     tab_op_rx: tokio::sync::mpsc::Receiver<BrowserTabOp>,
     /// Pending script execution callbacks keyed by callback id.
@@ -173,8 +174,6 @@ impl Browser {
         extension_runtime.set_cookie_jar(network.cookie_jar_arc());
         info!("Network manager initialized");
 
-        let (browser_event_tx, browser_event_rx) = tokio::sync::mpsc::unbounded_channel();
-
         let (tab_op_tx, tab_op_rx) = tokio::sync::mpsc::channel(64);
         let next_tab_id = Arc::new(std::sync::atomic::AtomicU64::new(1));
         let script_callbacks: ScriptCallbackMap = Arc::new(StdMutex::new(HashMap::new()));
@@ -186,15 +185,13 @@ impl Browser {
         extension_runtime.set_tab_driver(tab_driver);
 
         // Initialize process manager
-        let process_manager = if config.multi_process {
+        let mut process_manager = if config.multi_process {
             ProcessManager::new_multi_process()
         } else {
             ProcessManager::new_single_process()
         };
+        let browser_event_rx = process_manager.browser_event_queue();
         let process_manager = Arc::new(process_manager);
-        process_manager
-            .set_browser_event_forwarder(browser_event_tx)
-            .await;
         info!(
             "Process manager initialized (multi_process={})",
             config.multi_process
@@ -633,8 +630,18 @@ impl Browser {
                     break;
                 }
 
-                Some(msg) = self.browser_events.recv() => {
-                    self.handle_renderer_message(msg).await;
+                Some(event) = self.browser_events.recv() => {
+                    match event {
+                        BrowserEvent::Message(msg) => self.handle_renderer_message(msg).await,
+                        BrowserEvent::Frame { tab_id, id, frame } => {
+                            let pixels = frame.lock().unwrap().take();
+                            if let Some(frame) = pixels {
+                                self.handle_renderer_message(BrowserMessage::FrameReady { tab_id, frame }).await;
+                            } else if let Some(tab) = self.tabs.read().await.get(&TabId(tab_id)) {
+                                tab.lock().await.acknowledge_frame(id);
+                            }
+                        }
+                    }
                 }
 
                 _ = pressure_tick.tick() => {
