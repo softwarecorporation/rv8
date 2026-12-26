@@ -1436,6 +1436,7 @@ SMOKE_MINIMUMS = {
     'html/syntax/parsing/html_content_in_foreign_context.html': 1,
     'html/syntax/parsing/html5lib_url.html?file=tests11': 13,
     'domxpath/fn-id.html': 8,
+    'domxpath/rv8-checkedness.window.html': 2,
     'html/semantics/scripting-1/the-template-element/additions-to-parsing-xhtml-documents/node-document.html': 5,
     'html/semantics/scripting-1/the-template-element/additions-to-parsing-xhtml-documents/template-child-nodes.html': 4,
     'html/semantics/scripting-1/the-template-element/additions-to-parsing-xhtml-documents/tag-name.xhtml': 1,
