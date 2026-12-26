@@ -191,3 +191,34 @@ In five rotating rounds of the changed-text workload, RV8 still trailed all thre
 | Chromium 151.0.7922.34 | 24.40 [20.70, 25.20] | 30.08 [25.52, 32.27] | 14.06 [13.98, 14.08] |
 | WebKit 26.5 | 24.00 [22.00, 25.00] | 31.58 [30.68, 35.60] | Unavailable |
 | Firefox 153.0 | 34.00 [31.00, 36.00] | 53.38 [41.87, 61.30] | 4.23 [1.84, 11.89] |
+
+## Nullable text writes no longer intern every value
+
+Assigning 16,384 distinct strings to `Text.textContent` took **32.18 ms instead of 75.63 ms**. Median renderer RSS growth fell from **27.80 to 5.16 MiB**. The V8 bridge now passes the original string to the setter without keeping every value in the string table. Null and undefined still clear the text.
+
+Build [e3f9bc7](https://github.com/softwarecorporation/rv8/commit/e3f9bc7ee93cf2eb08ec7d95fa464dad3d99e66f) as `$before` and [0b8445e](https://github.com/softwarecorporation/rv8/commit/0b8445e3ad1e14648c8de6b13369ed8615f558b0) as `$after`, each with its recorded Servo pin. Use the current harness for both binaries. These are ten alternating runs per side on an M5 Pro during concurrent builds.
+
+```sh
+for workload in nullable-arguments row-reflow; do
+    python3 conformance/compare.py "$after" --"$workload" --baseline "$before"
+    python3 conformance/compare.py "$after" --"$workload" --engines chromium webkit firefox
+done
+```
+
+| Workload | Before ms [min, max] | After ms [min, max] | Host median ms | RSS growth median MiB |
+| --- | ---: | ---: | ---: | ---: |
+| Write `textContent` | 75.63 [66.92, 101.64] | 32.18 [29.06, 36.45] | 76.14 → 33.05 | 27.80 → 5.16 |
+| Edit first and last rows | 78.71 [44.06, 149.78] | 70.41 [38.89, 274.47] | 209.63 → 205.80 | 22.01 → 21.61 |
+
+The setter test preallocates 1,024-unit ASCII, Latin-1 and wide strings before timing. It checks every length and the final value on a detached text node. The warmup uses different inputs and checks nulls, nested conversion and isolated UTF-16 surrogates. This measures conversion and storage, not layout.
+
+The row test edits an existing text node in the first and last of 4,096 blocks, alternating one and two lines 15 times at each end. It forces a height read on every change and checks sibling placement. The host timer also includes building and removing the tree. **The paired timings show no clear reflow improvement.**
+
+Five rotating rounds on the same machine gave these medians. The ranges for RV8 and WebKit row edits overlap. RSS is for the standalone RV8 renderer versus summed browser process trees, and excludes WebKit because its XPC processes escape that tree. RSS growth is neither peak memory nor total allocation.
+
+| Engine | Text writes ms [min, max] | Host ms | RSS growth MiB | Row edits ms [min, max] | Host ms | RSS growth MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| RV8 | 34.44 [32.90, 39.41] | 35.28 | 5.16 | 65.98 [56.94, 133.56] | 162.95 | 21.62 |
+| Chromium 151.0.7922.34 | 10.70 [8.00, 14.50] | 14.99 | 33.70 | 24.70 [23.00, 28.20] | 49.62 | 20.62 |
+| WebKit 26.5 | 2.00 [2.00, 3.00] | 7.20 | Unavailable | 68.00 [65.00, 70.00] | 113.59 | Unavailable |
+| Firefox 153.0 | 18.00 [15.00, 23.00] | 28.84 | 0.08 | 10.00 [9.00, 13.00] | 64.59 | 14.98 |
