@@ -544,6 +544,28 @@ of each loop and reports grouped milliseconds, individual ns/call and host
 navigation time. It samples renderer RSS after 250 ms on the blank page and
 again 250 ms after validation. It excludes browser and GPU processes.
 
+To measure [native DOM callback costs](../docs/benchmarks.md#native-dom-callbacks-still-trail-other-engines),
+run the current harness with one release renderer for a four-engine comparison,
+or with two release renderers for a paired comparison against Chromium:
+
+```sh
+python3 conformance/compare_callbacks.py "$renderer" >four.jsonl 2>four.tsv
+python3 conformance/compare_callbacks.py "$before" "$after" >paired.jsonl 2>paired.tsv
+```
+
+Use Python 3.10 or later and Playwright on macOS. Each engine gets a fresh
+process and the same case order in each round. The four-engine run uses six
+rounds. The paired run uses all six engine orders three times each. Each case
+warms up with 4,096 reads, then times 98,304 checked reads on a detached `div`.
+The nested case also verifies argument conversion, object identity and recovery
+from a thrown exception. The total sums the nine page timers per session.
+
+The runner samples renderer RSS before the suite and 250 ms and one second
+afterward. It checks Chromium's renderer PID twice. For WebKit and Firefox it
+identifies the active content process with a separate CPU probe after the last
+sample. Missing or ambiguous PIDs leave the corresponding memory column blank.
+The JSON lines retain each session's order, checks, raw timings and samples.
+
 For the [midpoint text comparison](../docs/benchmarks.md#midpoint-edits-reuse-the-nearer-text-boundary),
 run the same two-build harness with Playwright Chromium:
 

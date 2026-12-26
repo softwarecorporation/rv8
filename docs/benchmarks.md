@@ -477,6 +477,25 @@ On an M1 Pro running macOS 26.5.1, all 18 paired rounds improved. RV8 skips empt
 
 The read loops exclude setup, navigation and paint. The RSS range crosses zero, so this run does not show a clear memory saving. To reproduce it, build [RV8 f8aeadd](https://github.com/softwarecorporation/rv8/commit/f8aeaddf8848d6117a690cff6346cdc2addc6cb0) with its recorded Servo pin and `experimental-indexeddb` in release mode. Apply only [the qualified attribute read patch](https://github.com/softwarecorporation/servo/commit/aca58acb5050724f2aca05b78a3efc016a7aca38) to that pin, rebuild and run the [attribute read comparison](../conformance/readme.md#compare-synchronous-page-work) with Playwright 1.62.0.
 
+### Native DOM callbacks still trail other engines
+
+Keeping the return slot and string arguments in [one V8 callback frame](https://github.com/softwarecorporation/servo/commit/adfffa735c6dd88907f5cbe79435b0e9b75d9aba) reduced the total time for nine DOM read loops in all 18 M1 Pro pairs. The median paired reduction was **5.22%** (11.960 ms, range 0.680 to 19.990 ms). Session medians went from 229.555 to 217.770 ms. Renderer RSS growth went from 12.125 to 12.227 MiB. The paired change ranged from −0.078 to +0.281 MiB, so this run shows no clear memory saving.
+
+A separate six-round run compared that candidate with three Playwright browsers. The nested case converts a JavaScript object to an attribute name, checking object identity, a lone surrogate and a second attribute getter inside the conversion. It accounts for 81.640 ms of RV8's median case timings.
+
+| Median per session | RV8 candidate | Chromium 151 | WebKit 26.5 | Firefox 153 |
+| --- | ---: | ---: | ---: | ---: |
+| Sum of nine read loops (ms) | 218.865 | 41.400 | 27.500 | 53.500 |
+| Nested conversion alone (ms) | 81.640 | 14.950 | 11.000 | 20.000 |
+| Initial renderer RSS (MiB) | 68.312 | 72.094 | 102.625 | 178.711 |
+| Renderer RSS growth after one second (MiB) | 12.305 | 9.609 | 14.117 | 3.492 |
+
+Use the **after** build from the attribute read comparison above as the baseline. Apply only the callback frame change to that Servo checkout, rebuild and run [both callback commands](../conformance/readme.md#compare-synchronous-page-work). These isolated release builds predate later changes to DOM string handling. In this run both RV8 builds replaced a lone surrogate in an attribute with U+FFFD in a separate probe. The timed checks use well-formed attribute values and preserve the lone surrogate in a text node.
+
+The machine ran macOS 26.5.1 with Playwright 1.62.0. Page timers exclude navigation, setup and paint. Browser clocks can round individual short cases to zero. RSS includes shared pages and different process responsibilities, so these figures cannot rank whole-browser or peak memory.
+
+The same paired run on an M5 Pro compiling several engine builds showed no consistent difference. The candidate won 9 of 18 pairs, with timing differences from −538 to +499 ms. Keep build jobs off the benchmark host when checking a small change like this one.
+
 ### Midpoint edits reuse the nearer text boundary
 
 On the M1 Pro, the median time for 2,999 one-letter edits fell from **16.985 to 9.080 ms**. The text on each side repeated `é中🚀` 512 times. RV8 finds the nearer boundary first, then searches the remaining slice for the other boundary. The mixed text and both lone-surrogate cases improved in all 18 paired rounds. Splitting and rejoining a surrogate pair still took about 36 ms.
