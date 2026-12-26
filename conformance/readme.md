@@ -443,14 +443,14 @@ The suite excludes whole pages rather than filtering individual subtests:
 
 ### DOM collections
 
-`--collections` runs 548 checks across 89 pages. `COLLECTION_MINIMUMS` lists
+`--collections` runs 549 checks across 90 pages. `COLLECTION_MINIMUMS` lists
 each page's minimum report size. The suite includes all testharness pages in
 `dom/collections` and `dom/lists`. It checks `classList` argument conversion,
 `blocking` tokens on link, script and style elements, live `getElementsByClassName`
-results after class and tree mutations, and `childNodes` after removal and
-replacement. It also checks collection identity and whether a retained
-`fieldset.elements` sees a custom element upgrade outside a form. The
-`dom/nodes` pages also run under `--dom-nodes`.
+results after class and tree mutations, and `childNodes` while removing a tail
+past an earlier indexed read and then appending again. It also checks collection
+identity and whether a retained `fieldset.elements` sees a custom element
+upgrade outside a form. The `dom/nodes` pages also run under `--dom-nodes`.
 
 The checks cover live mutations, iteration, indexed and named property
 descriptors, assignment, deletion, expandos, `DOMStringMap`, and `NamedNodeMap`.
@@ -584,6 +584,22 @@ afterward. It checks Chromium's renderer PID twice. For WebKit and Firefox it
 identifies the active content process with a separate CPU probe after the last
 sample. Missing or ambiguous PIDs leave the corresponding memory column blank.
 The JSON lines retain each session's order, checks, raw timings and samples.
+
+For [live child list reads during tail edits](../docs/benchmarks.md#tail-edits-can-preserve-earlier-child-nodes),
+use two release renderers and Playwright Chromium:
+
+```sh
+python3 conformance/compare_child_nodes.py "$before" "$after" >children.jsonl 2>children.tsv
+```
+
+The runner checks 49 mutation states in each fresh renderer. Each of 12 rounds
+uses the same four workloads for all three engines. All six engine orders run
+twice. Each workload primes `childNodes.item()` at the midpoint, then alternates
+editing the observed parent (`local`) and another parent (`control`). After one
+warmup per side, the runner takes the median of seven checked page timings.
+`penalty` is local minus control within a session. Renderer RSS growth spans
+the replay, setup and loops, from 250 ms after navigation to a second after
+the last loop. The JSON lines include the states, raw times and RSS snapshots.
 
 For [short DOM string returns](../docs/benchmarks.md#short-mixed-strings-return-faster-on-the-m1-pro),
 use the same Python and Playwright setup. Pass two release renderers, then

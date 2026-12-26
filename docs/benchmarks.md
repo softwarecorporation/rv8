@@ -511,6 +511,21 @@ The wider sweep reduced the total for 32 loops in all 16 pairs (median 7.02%). T
 
 Start with the **after** build from the [detached text comparison](#reading-textcontent-from-detached-elements). Apply only the single-pass return change to its Servo checkout and rebuild. Run the [short-return commands](../conformance/readme.md#compare-synchronous-page-work) with Playwright 1.62.0. The M1 Pro ran macOS 26.5.1. The runner measures page time only, excluding process startup, navigation and validation.
 
+### Tail edits can preserve earlier child nodes
+
+Removing the last child used to discard the cached path to an earlier `childNodes` index. RV8 now keeps that prefix if the removed node was outside it. In a primed list of 2,048 children, 1,500 midpoint reads during append/remove cycles took less time in all 12 pairs. Editing an unrelated parent showed no consistent change.
+
+| Page work (median ms) | Before | After | Chromium | Paired change (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Read midpoint, edit same parent | 12.510 | 1.565 | 3.200 | −10.970 |
+| Read midpoint, edit other parent | 1.580 | 1.560 | 0.200 | −0.030 |
+| Read first child, edit same parent | 1.565 | 1.560 | 0.200 | −0.015 |
+| Iterate to midpoint 40 times, edit same parent | 10.410 | 10.030 | 3.200 | −0.385 |
+
+Renderer RSS growth across the full suite was 152.07 MiB before, 152.34 MiB after and 32.25 MiB in Chromium. Paired changes ranged from −0.91 to +1.05 MiB, so this change showed no clear memory saving. The suite creates many detached trees. These snapshots do not isolate list storage or measure peak memory.
+
+The M1 Pro ran macOS 26.5.1 and Playwright 1.62.0. To reproduce, build [RV8 7587510](https://github.com/softwarecorporation/rv8/commit/7587510d6fb82c249f57dc21d20107258ba01d30) with its Servo pin, then apply only the [tail-removal change](https://github.com/softwarecorporation/servo/commit/e31004a112b149bbf75c32bc135ba2bc9753bcf2) to Servo and rebuild. Use the [current child list runner](../conformance/readme.md#compare-synchronous-page-work). Paired changes are medians of differences within a round.
+
 ### Reading a short suffix with `substringData`
 
 On a shared M1 Pro, the candidate reduced the sum of five tail loops in all 12 pairs. With a known UTF-16 length, it can walk mixed text backward to the requested unit instead of decoding the entire prefix. A read starting on a low surrogate skips just the high half of that pair. An empty read still checks the offset.
