@@ -309,6 +309,13 @@ for live Range updates declare a long WPT timeout.
 and `--cssom` in `css/cssom` (183 pages at the current pin, including tentative tests).
 All three exclude HTTPS, substituted and manual pages. Tests needing
 testdriver actions can fail or time out even in reference browsers.
+The smoke suite pairs the 11 upstream `AddEventListenerOptions-signal` checks
+with three RV8 checks in `dom/events/rv8-signal-registration.any.html`.
+Under the [DOM abort steps](https://dom.spec.whatwg.org/#add-an-event-listener),
+aborting a signal removes its original registration. It must leave a callback
+registered again during dispatch intact, even when the first listener used
+`once`. The three extra checks are local regressions, not upstream WPT scores.
+
 `--window-names --timeout 120` runs 19 static HTML pages for named and indexed
 Window access and prototype identity. The long deletion test performs 200,000 assertions. The suite
 excludes substituted cross-origin tests and generated navigation scripts.

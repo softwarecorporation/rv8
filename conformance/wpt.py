@@ -799,6 +799,8 @@ SMOKE_MINIMUMS = {
     'custom-elements/upgrading/late-candidates.html': 2,
     'custom-elements/upgrading/non-extensible-element.html': 1,
     'custom-elements/upgrading/upgrade-custom-element-error-event.html': 4,
+    'dom/events/AddEventListenerOptions-signal.any.html': 11,
+    'dom/events/rv8-signal-registration.any.html': 3,
     'dom/events/Body-FrameSet-Event-Handlers.html': 48,
     'dom/events/EventTarget-add-listener-platform-object.html': 1,
     'dom/events/CustomEvent.html': 3,
