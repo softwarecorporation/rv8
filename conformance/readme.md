@@ -85,6 +85,8 @@ files relative to `third_party/servo/tests/wpt/tests/`:
 cargo build --locked --release --features servo-render --bin rv8-conformance-renderer
 python3 conformance/wpt.py
 python3 conformance/wpt.py --dom-nodes --timeout 120
+python3 conformance/wpt.py --templates
+python3 conformance/wpt.py --templates --reference chromium
 python3 conformance/wpt.py --cssom
 python3 conformance/wpt.py --cssom --reference chromium
 python3 conformance/wpt.py --animation-types --timeout 120
@@ -123,6 +125,12 @@ for engine in chromium firefox webkit; do
 done
 python3 conformance/wpt.py --reference chromium encoding/encodeInto.any.html
 ```
+
+`--templates` runs 287 checks on 18 pages covering template contents, cloning,
+adoption and serialization. The four document-brand assertions in
+`template-contents-owner-document-type.html` expect `[object Document]`.
+RV8 and Chromium 151 return `[object HTMLDocument]`. The suite reports these
+failures separately from the smoke checks for direct fragment adoption.
 
 `--animation-types` runs six upstream pages outside the smoke suite. They test
 how each supported CSS property interpolates, adds and accumulates. The pages

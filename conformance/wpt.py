@@ -1816,6 +1816,30 @@ RANGE_MINIMUMS = {
     'dom/ranges/Range-in-shadow-after-the-shadow-removed.html?mode=open': 2,
 }
 
+TEMPLATE_MINIMUMS = {
+    f'html/semantics/scripting-1/the-template-element/{name}.html': count
+    for name, count in {
+        'additions-to-serializing-xhtml-documents/outerhtml': 3,
+        'additions-to-the-steps-to-clone-a-node/template-clone-children': 3,
+        'additions-to-the-steps-to-clone-a-node/templates-copy-document-owner': 5,
+        'definitions/template-contents-owner-document-type': 4,
+        'definitions/template-contents-owner-test-001': 2,
+        'definitions/template-contents-owner-test-002': 3,
+        'definitions/template-contents': 9,
+        'innerhtml-on-templates/innerhtml': 4,
+        'serializing-html-templates/outerhtml': 3,
+        'template-element/content-attribute': 7,
+        'template-element/node-document-changes': 6,
+        'template-element/template-as-a-descendant': 12,
+        'template-element/template-content-hierarcy': 2,
+        'template-element/template-content-node-document': 3,
+        'template-element/template-content': 216,
+        'template-element/template-descendant-body': 1,
+        'template-element/template-descendant-frameset': 3,
+        'template-element/template-descendant-head': 1,
+    }.items()
+}
+
 ANIMATION_TYPE_MINIMUMS = {
     f'web-animations/animation-model/animation-types/{operation}-per-property-{part:03}.html': count
     for operation, counts in [('interpolation', (275, 233)), ('addition', (221, 189)),
@@ -1830,6 +1854,7 @@ PAGE_MINIMUMS = {
     'css/css-display/animations/display-interpolation-none.html': 25,
     **ANIMATION_TYPE_MINIMUMS,
     **RANGE_MINIMUMS,
+    **TEMPLATE_MINIMUMS,
     **WINDOW_NAME_MINIMUMS,
     **SMOKE_MINIMUMS,
     **ENCODING_STREAM_MINIMUMS,
@@ -2483,6 +2508,8 @@ def main():
                         help='run dom/nodes HTML, XHTML, XML and SVG reporter pages and window scripts')
     suites.add_argument('--ranges', action='store_const', dest='selection', const=RANGE_MINIMUMS,
                         help='run pinned DOM Range and StaticRange pages, including both shadow modes')
+    suites.add_argument('--templates', action='store_const', dest='selection', const=TEMPLATE_MINIMUMS,
+                        help='run template cloning, content ownership, adoption and serialization pages')
     suites.add_argument('--cssom', action='store_const', dest='static_directory', const='css/cssom',
                         help='run top-level static HTTP css/cssom testharness pages and window scripts')
     suites.add_argument('--cssom-view', action='store_const', dest='static_directory', const='css/cssom-view',
