@@ -252,7 +252,9 @@ fn main() {
                             eprintln!("[rv8] viewportd: cannot write a page read: {error}");
                         }
                     }
-                    Err(error) => eprintln!("[rv8] viewportd: page read failed: {error}"),
+                    Err(error) => {
+                        let _ = write_error(&mut io::stdout().lock(), &format!("page read: {error}"));
+                    }
                 }
             }
             Cmd::Updated => {

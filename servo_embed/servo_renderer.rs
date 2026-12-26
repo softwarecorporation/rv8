@@ -541,17 +541,26 @@ impl ServoRenderer {
         self.wait_for_navigation()
     }
 
-    pub(super) fn wait_for_navigation(&mut self) -> Result<(), String> {
-        let started = self.navigation_started.ok_or("no pending navigation")?;
+    fn wait_for_navigation(&mut self) -> Result<(), String> {
+        self.wait_for_navigation_until(None)
+            .ok_or("no pending navigation")?
+    }
+
+    /// A shorter read deadline must leave the navigation alive for the next command.
+    pub(super) fn wait_for_navigation_until(&mut self, deadline: Option<Instant>) -> Option<Result<(), String>> {
+        let started = self.navigation_started?;
         loop {
             if let Some(result) = self.poll_navigation() {
-                return result;
+                return Some(result);
             }
             let (since, seconds) = match self.loaded_at {
                 Some(loaded) => (loaded, FRAME_TIMEOUT_SECS),
                 None => (started, load_timeout_secs()),
             };
-            let remaining = Duration::from_secs(seconds).saturating_sub(since.elapsed());
+            let mut remaining = Duration::from_secs(seconds).saturating_sub(since.elapsed());
+            if let Some(deadline) = deadline {
+                remaining = remaining.min(deadline.checked_duration_since(Instant::now())?);
+            }
             let _ = self.servo_wake.recv_timeout(remaining);
         }
     }
@@ -993,6 +1002,11 @@ impl ServoRenderer {
         if let Some(reason) = self.page_unavailable() {
             return Err(reason);
         }
+        // A page-initiated load has no host navigation timer. Its body can be
+        // missing or only partly parsed until the webview reports completion.
+        if self.webview.is_some() && !self.load_complete.load(Ordering::Relaxed) {
+            return Err("a load is pending".to_string());
+        }
         use crate::js::JsValue;
         let script = format!(
             "({})({}, {})",
@@ -1000,7 +1014,11 @@ impl ServoRenderer {
             self.width,
             self.height
         );
-        match self.evaluate_script_value_sync(&script)? {
+        let result = self.evaluate_script_value_sync(&script);
+        if !self.load_complete.load(Ordering::Relaxed) && self.webview.is_some() {
+            return Err("a load is pending".to_string());
+        }
+        match result? {
             JsValue::String(answer) => super::page_read::parse(&answer, self.width, self.height),
             other => Err(format!("the page read returned {other:?} instead of text")),
         }
@@ -1121,7 +1139,10 @@ impl ServoRenderer {
         loop {
             self.servo.spin_event_loop();
             if let Some(result) = reply.take() {
-                return result.map_err(|err| format!("JavaScript evaluation failed: {err:?}"));
+                return result.map_err(|err| match err {
+                    embedder_traits::JavaScriptEvaluationError::WebViewNotReady => "a load is pending".to_string(),
+                    _ => format!("JavaScript evaluation failed: {err:?}"),
+                });
             }
             if Rc::strong_count(&reply) == 1 {
                 return Err("JavaScript evaluation failed: channel disconnected".to_string());

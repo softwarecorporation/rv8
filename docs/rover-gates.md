@@ -30,6 +30,8 @@ The fork of Servo used to drop a new navigation while the same webview had a loa
 
 `page_read_matches_the_frame` reads a page with a link, a button and a text field. Each comes back with its role, its name and its rectangle, and pixels inside each rectangle have the page’s colours. The `READ` command of `viewportd` returns the same read as JSON, and `tests/viewportd_tests.rs` checks it.
 
+When a click starts a top-level navigation, `READ` can return `RV8E` with `page read: a load is pending`. Retry the read after the destination loads. Do not replay the click: it may already have submitted a form. The daemon test holds the response open, checks that no snapshot of the outgoing page arrives, then verifies the destination on the next read.
+
 The read comes from a script that runs in the page. It covers links, buttons, text fields, check boxes, radio buttons, select menus, images and headings. It leaves out an element outside the viewport, and it does not check that another element is drawn on top of one. Rover’s own page-reading script also runs on RV8, and it returns each control with the address of its page.
 
 ## 6. Keep users signed in across tabs: done

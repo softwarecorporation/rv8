@@ -637,6 +637,63 @@ fn slow_click_reports_uncertainty_before_a_queued_read_and_quit() {
     );
 }
 
+#[test]
+fn a_read_queued_after_a_link_click_never_returns_the_outgoing_page() {
+    use std::io::{BufRead, BufReader};
+
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = server.local_addr().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let (stream, _) = server.accept().unwrap();
+        let mut lines = BufReader::new(&stream).lines();
+        assert!(lines.next().unwrap().unwrap().starts_with("GET /next "));
+        for line in lines {
+            if line.unwrap().is_empty() {
+                break;
+            }
+        }
+        let _ = tx.send(stream);
+    });
+
+    let mut daemon = Daemon::start(&[]);
+    daemon.send(&format!(
+        "NAV data:text/html,<title>start</title><a style='display:block;height:60px' href='http://{address}/next'>Next</a>"
+    ));
+    wait_for_title(&mut daemon, "start").expect("link drawn");
+    daemon.send("CLICK 30 25\nREAD");
+    let mut held = rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("link followed");
+    let reply = daemon.wait_for(Duration::from_secs(5), |records| {
+        (records.error.is_some() || records.page_read.is_some())
+            .then(|| (records.error.clone(), records.page_read.clone()))
+    });
+    held.write_all(
+        concat!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n",
+            "<!doctype html><title>loading</title><body onload=\"document.title='finished'\">Next page"
+        )
+        .as_bytes(),
+    )
+    .unwrap();
+    drop(held);
+    wait_for_title(&mut daemon, "finished").expect("destination loaded");
+    daemon.send("READ");
+    let read = daemon.wait_for(Duration::from_secs(5), |records| {
+        records
+            .page_read
+            .clone()
+            .filter(|page| page["title"] == "finished")
+    });
+    assert_eq!(daemon.quit(), Some(0));
+    assert_eq!(
+        reply,
+        Some((Some("page read: a load is pending".into()), None))
+    );
+    assert!(read.is_some(), "a second read must reach the destination");
+}
+
 /// A load that never finishes is reported to the host within the limit, the
 /// daemon keeps answering meanwhile, and it loads another page afterwards.
 #[test]

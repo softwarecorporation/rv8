@@ -34,7 +34,7 @@ enum ViewportCmd {
     FindInPage { query: String, forward: bool },
     FindStop,
     Click { x: f32, y: f32 },
-    Read(Sender<Result<PageRead, String>>),
+    Read(Sender<Result<PageRead, String>>, Instant),
 }
 
 const IDLE: u8 = 0;
@@ -176,10 +176,11 @@ impl ServoViewport {
     /// answer within five seconds.
     pub fn read_page(&self) -> Result<PageRead, String> {
         let (tx, rx) = mpsc::channel();
+        let timeout = Duration::from_secs(5);
         self.tx
-            .send(ViewportCmd::Read(tx))
+            .send(ViewportCmd::Read(tx, Instant::now() + timeout))
             .map_err(|_| "the viewport thread is gone".to_string())?;
-        rx.recv_timeout(Duration::from_secs(5))
+        rx.recv_timeout(timeout)
             .map_err(|_| "the viewport thread did not answer a page read".to_string())?
     }
 }
@@ -295,20 +296,17 @@ fn viewport_thread(
                 s.find_matches = 0;
                 s.find_active = 0;
             }
-            Ok(ViewportCmd::Read(reply)) => {
+            Ok(ViewportCmd::Read(reply, deadline)) => {
                 // A read waits for a load that is pending, so that it reads the
                 // page the host asked for and not the one it replaces.
-                if let Some(url) = pending.take() {
-                    let result = renderer.wait_for_navigation();
-                    finish_navigation(&mut renderer, &errors, &snap, url, result);
-                    changed = true;
+                if pending.is_some() {
+                    if let Some(result) = renderer.wait_for_navigation_until(Some(deadline)) {
+                        let url = pending.take().expect("pending navigation");
+                        finish_navigation(&mut renderer, &errors, &snap, url, result);
+                        changed = true;
+                    }
                 }
-                let result = renderer.read_page();
-                if let Err(error) = &result {
-                    report(&errors, format!("page read: {error}"));
-                    changed = true;
-                }
-                let _ = reply.send(result);
+                let _ = reply.send(renderer.read_page());
             }
             Ok(ViewportCmd::Click { x, y }) => {
                 if let Err(error) = renderer.click_and_wait(x, y) {
