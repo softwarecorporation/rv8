@@ -447,3 +447,20 @@ The first 10,000 `setAttribute` calls took **9.95 ms before and 5.27 ms after** 
 These are medians from 12 rounds on the M1 Pro. The final paired RSS change ranged from −0.77 to +0.03 MiB. In a separate control that obtained all nodes before any writes, the first overwrite took 5.71 vs 5.33 ms and the paired differences crossed zero. These measurements cover synchronous loops and checked single-renderer snapshots, excluding navigation and paint from the timers. They do not establish a peak memory or whole-page speed improvement.
 
 To reproduce the isolated change, build [RV8 4257789](https://github.com/softwarecorporation/rv8/commit/4257789d2d2be5f0490217383a4b60f91e2715ea) with its recorded Servo pin and `experimental-indexeddb`. Apply only [the attribute overwrite patch](https://github.com/softwarecorporation/servo/commit/b426ec06a15ca707f0b9e03f87126b7cbe9b36cc) to that pin, rebuild and run the [overwrite comparison](../conformance/readme.md#compare-synchronous-page-work) with Playwright 1.62.0.
+
+### Editing a prefix no longer decodes an untouched tail
+
+On the M5 Pro, 16,384 checked `replaceData` calls fell from **485.55 ms to 5.34 ms** at the median of ten alternating pairs. All ten pairs improved. The text node contained 4,096 lone high surrogates after the edit. RV8 used to rebuild both the original UTF-16 units and the display string on every edit. It now updates just the edited span when no surrogate can be split or joined. Renderer RSS growth was similar (7.84 vs 7.88 MiB).
+
+In a separate five-round comparison, all four engines ran the same loop and preserved the full text and Range offsets. These are medians [minimum, maximum] with other builds running. The page timer excludes setup, navigation and paint.
+
+| Engine | Page time (ms) | RSS growth (MiB) |
+| --- | ---: | ---: |
+| RV8 renderer | 5.73 [5.19, 6.25] | 7.92 [7.83, 7.92] |
+| Chromium 151 | 9.50 [8.20, 13.70] | 4.56 [4.53, 4.66] |
+| WebKit 26.5 | 11.00 [10.00, 13.00] | unavailable |
+| Firefox 153 | 35.00 [28.00, 48.00] | 1.28 [1.19, 1.33] |
+
+This is an unusual input. On a second Mac (M1 Pro), 2,999 edits at the front, middle or end improved in all 72 paired runs with isolated high or low surrogates. The ASCII and well-formed mixed controls improved in only 35 of 72 pairs. The RSS figures compare a renderer with browser process trees, not peak memory or whole-browser efficiency.
+
+To reproduce the first two runs, build the same release baseline as the attribute test above. Apply only [the scalar edit patch](https://github.com/softwarecorporation/servo/commit/7c5c0781786f0137d0b4ff434ca01e9eecddb9cc) to that Servo pin, rebuild and use the [current text comparison commands](../conformance/readme.md#compare-synchronous-page-work).

@@ -657,6 +657,18 @@ without forcing garbage collection. Loaded RSS retains all measured nodes
 through their closure. Short page times may report zero.
 For example, run `python3 conformance/compare.py target/release/rv8-conformance-renderer --text-writes --engines chromium webkit firefox`.
 
+Use `--text-replace-unpaired` to [measure edits before lone surrogates](../docs/benchmarks.md#editing-a-prefix-no-longer-decodes-an-untouched-tail).
+After 32 warmup edits on a different node, the page replaces two letters
+16,384 times and checks each substring. The untouched tail repeats `x\uD800yz`
+4,096 times. The host timer also includes setup, the exact final string and
+both live Range offsets. `--text-replace` uses well-formed Unicode and only
+512 edits, so compare builds within each workload.
+
+```sh
+python3 conformance/compare.py "$after" --text-replace-unpaired --baseline "$before"
+python3 conformance/compare.py "$after" --text-replace-unpaired --engines chromium webkit firefox
+```
+
 Use `--selectors` for 200 warmup and 16,000 timed selector calls on six
 detached elements. Four valid selector strings alternate over 4,000 iterations.
 They combine child and descendant combinators, classes, attribute operators,
