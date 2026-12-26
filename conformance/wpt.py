@@ -1999,6 +1999,7 @@ TYPED_INPUT_MINIMUMS = {
        for mode in ('normal', 'pre', 'pre-wrap', 'pre-line')},
     'html/semantics/forms/constraints/form-validation-validity-textarea-defaultValue.html': 5,
     'html/semantics/forms/the-textarea-element/change-to-empty-value.html': 1,
+    'html/semantics/selectors/pseudo-classes/invalid-after-clone.html': 1,
     **{f'html/semantics/forms/the-input-element/{name}.html': count for name, count in (
         ('change-to-empty-value', 1),
         ('input-disabled-fieldset-dynamic', 1),

@@ -471,10 +471,12 @@ page uses a detached form, and the selection pages also cover textareas.
 The suite needs no testdriver actions, file picker, HTTPS, or dynamic fixtures.
 The two FileList pages also run in smoke, so do not add their totals twice.
 
-`--typed-inputs` runs 15 checks on nine upstream pages. `--user-validity`
-runs 18 checks on five pages, including the same computed-style check after
-an invalid email loses focus and the user corrects it. Three tentative checks
-assume a particular order for editing parts of dates and times.
+`--typed-inputs` runs 99 checks on 17 pages and variants. It covers keyboard
+editing, whitespace handling and whether cloned controls retain the original
+control's validity after a user edit. `--user-validity` runs 18 checks on five
+pages, including the same computed-style check after an invalid email loses
+focus and the user corrects it. Three tentative checks assume a particular
+order for editing parts of dates and times.
 
 The testdriver vendor hook sends clicks at WPT's hit-tested coordinates and
 forwards printable ASCII, Backspace and Tab to the renderer. Reference browsers
