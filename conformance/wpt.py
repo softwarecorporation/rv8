@@ -1634,6 +1634,7 @@ SMOKE_MINIMUMS = {
     'xhr/abort-event-listeners.any.html': 1,
     'xhr/open-during-abort-event.htm': 1,
     'xhr/open-during-abort-processing.htm': 1,
+    'xhr/rv8-reopen-response.window.html': 3,
     'xhr/rv8-upload-listeners.window.html': 6,
     'xhr/xmlhttprequest-network-error.htm': 1,
     'xhr/xmlhttprequest-network-error-sync.htm': 1,
