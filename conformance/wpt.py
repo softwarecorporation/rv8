@@ -1327,6 +1327,7 @@ SMOKE_MINIMUMS = {
     'domparsing/innerhtml-03.xhtml': 8,
     'domparsing/insert_adjacent_html-xhtml.xhtml': 30,
     'domparsing/xml-fragment-context.html': 8,
+    'domxpath/fn-id.html': 8,
     'html/semantics/scripting-1/the-template-element/additions-to-parsing-xhtml-documents/node-document.html': 5,
     'html/semantics/scripting-1/the-template-element/additions-to-parsing-xhtml-documents/template-child-nodes.html': 4,
     'html/semantics/scripting-1/the-template-element/additions-to-parsing-xhtml-documents/tag-name.xhtml': 1,
