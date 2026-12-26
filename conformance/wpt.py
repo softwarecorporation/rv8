@@ -589,6 +589,7 @@ SMOKE_MINIMUMS = {
     'html/browsers/browsing-the-web/read-media/pageload-video.html': 1,
     'html/semantics/forms/the-button-element/button-type.html': 3,
     'html/semantics/forms/the-form-element/form-autocomplete.html': 67,
+    'html/rendering/non-replaced-elements/tables/table-border-attributes-computed-style.html': 9,
     'html/semantics/tabular-data/the-table-element/table-rows.html': 5,
     'html/semantics/tabular-data/the-table-element/table-insertRow.html': 3,
     'html/semantics/tabular-data/the-table-element/remove-row.html': 6,
