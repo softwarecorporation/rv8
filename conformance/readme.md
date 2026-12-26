@@ -85,6 +85,8 @@ files relative to `third_party/servo/tests/wpt/tests/`:
 cargo build --locked --release --features servo-render --bin rv8-conformance-renderer
 python3 conformance/wpt.py
 python3 conformance/wpt.py --dom-nodes --timeout 120
+python3 conformance/wpt.py --selection
+python3 conformance/wpt.py --selection --reference chromium
 python3 conformance/wpt.py --templates
 python3 conformance/wpt.py --templates --reference chromium
 python3 conformance/wpt.py --cssom
@@ -126,6 +128,13 @@ for engine in chromium firefox webkit; do
 done
 python3 conformance/wpt.py --reference chromium encoding/encodeInto.any.html
 ```
+
+`--selection` runs 10,476 checks on seven upstream pages outside the smoke
+suite. These cover adding a range, collapsing a selection, deleting text
+and converting a selection to a string. The three collapse pages exercise
+both `collapse()` and `setPosition()`, including invalid offsets and nodes
+outside the active document. The suite skips `collapse-45.html` because
+`collapse-30.html` already runs those cases.
 
 `--templates` runs 287 checks on 18 pages covering template contents, cloning,
 adoption and serialization. The four document-brand assertions in

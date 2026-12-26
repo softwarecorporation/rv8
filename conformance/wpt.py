@@ -1850,6 +1850,17 @@ RANGE_MINIMUMS = {
     'dom/ranges/Range-in-shadow-after-the-shadow-removed.html?mode=open': 2,
 }
 
+SELECTION_MINIMUMS = {
+    'selection/addRange.tentative.html': 1,
+    'selection/collapse-00.html': 2655,
+    'selection/collapse-15.html': 2655,
+    # collapse-30 runs to the end. collapse-45 repeats indices 30 through 44.
+    'selection/collapse-30.html': 5133,
+    'selection/deleteFromDocument-HTMLDetails.html': 30,
+    'selection/stringifier.tentative.html': 1,
+    'selection/toString-ff-bug-001.html': 1,
+}
+
 TEMPLATE_MINIMUMS = {
     f'html/semantics/scripting-1/the-template-element/{name}.html': count
     for name, count in {
@@ -1888,6 +1899,7 @@ PAGE_MINIMUMS = {
     'css/css-display/animations/display-interpolation-none.html': 25,
     **ANIMATION_TYPE_MINIMUMS,
     **RANGE_MINIMUMS,
+    **SELECTION_MINIMUMS,
     **TEMPLATE_MINIMUMS,
     **WINDOW_NAME_MINIMUMS,
     **SMOKE_MINIMUMS,
@@ -2641,6 +2653,8 @@ def main():
                         help='run dom/nodes HTML, XHTML, XML and SVG reporter pages and window scripts')
     suites.add_argument('--ranges', action='store_const', dest='selection', const=RANGE_MINIMUMS,
                         help='run pinned DOM Range and StaticRange pages, including both shadow modes')
+    suites.add_argument('--selection', action='store_const', dest='selection', const=SELECTION_MINIMUMS,
+                        help='run Selection range insertion, collapse, deletion and stringification pages')
     suites.add_argument('--templates', action='store_const', dest='selection', const=TEMPLATE_MINIMUMS,
                         help='run template cloning, content ownership, adoption and serialization pages')
     suites.add_argument('--cssom', action='store_const', dest='static_directory', const='css/cssom',
