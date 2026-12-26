@@ -599,6 +599,7 @@ fn compare_keys(a: &Value, b: &Value) -> std::cmp::Ordering {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::storage::reopen;
     use serde_json::json;
     use sled::Config;
 
@@ -824,7 +825,7 @@ mod tests {
             ));
         }
 
-        let idb = IndexedDb::open(dir.path(), false).expect("reopen");
+        let idb = reopen(|| IndexedDb::open(dir.path(), false)).expect("reopen");
         assert!(matches!(
             idb.get_metadata("app"),
             Err(StorageError::NotFound(_))
@@ -858,7 +859,7 @@ mod tests {
                 .expect("put");
         }
 
-        let idb = IndexedDb::open(dir.path(), false).expect("reopen");
+        let idb = reopen(|| IndexedDb::open(dir.path(), false)).expect("reopen");
         let value = idb
             .get("app", "items", &json!(42))
             .expect("get")
