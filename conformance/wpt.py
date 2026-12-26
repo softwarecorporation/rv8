@@ -1329,6 +1329,7 @@ SMOKE_MINIMUMS = {
     'scroll-animations/scroll-timelines/null-scroll-source-crash.html': 1,
     'scroll-animations/scroll-timelines/pause-animation.html': 7,
     'scroll-animations/scroll-timelines/play-animation.html': 16,
+    'scroll-animations/scroll-timelines/progress-at-end-of-multiple-iterations.html': 2,
     'scroll-animations/scroll-timelines/reverse-animation.html': 11,
     'scroll-animations/scroll-timelines/scroll-animation-effect-fill-modes.tentative.html': 26,
     'scroll-animations/scroll-timelines/scroll-animation-effect-phases.tentative.html': 30,
