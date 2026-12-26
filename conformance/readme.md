@@ -157,13 +157,16 @@ not pass percentages. The runner requires at least 1,332 reported subtests
 across the six pages, checks each page separately and exits nonzero on failures.
 
 The smoke suite separately checks border-image width, slice and outset on five
-pages (1,162 assertions). To check composition, run the three mixed pages too:
+pages (1,162 assertions) and corner radii on two pages (198 assertions). To
+check composition, run the seven mixed pages too:
 
 ```sh
-python3 conformance/wpt.py css/css-backgrounds/animations/border-image-{width,slice,outset}-composition.html
+python3 conformance/wpt.py \
+  css/css-backgrounds/animations/border-image-{width,slice,outset}-composition.html \
+  css/css-backgrounds/animations/border-{top,bottom}-{left,right}-radius-composition.html
 ```
 
-On these pages, all 168 `Web Animations:` assertions pass. The 111 failures
+On these pages, all 252 `Web Animations:` assertions pass. The 187 failures
 under `Compositing CSS Animations:` are a separate gap. The command reports
 both groups and exits nonzero while either has failures.
 
