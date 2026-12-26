@@ -17,8 +17,6 @@ pub struct RendererProcess {
     browser_channel: RendererChannel,
     /// Servo embedder for rendering
     embedder: ServoEmbedder,
-    /// Current URL
-    current_url: String,
     /// Is shutting down
     shutting_down: bool,
 }
@@ -39,7 +37,6 @@ impl RendererProcess {
             tab_id,
             browser_channel,
             embedder,
-            current_url: String::new(),
             shutting_down: false,
         })
     }
@@ -54,8 +51,21 @@ impl RendererProcess {
                     let Some(msg) = message else { break };
                     self.handle_message(msg).await;
                 }
-                _ = self.embedder.wait_for_timer() => {
+                _ = self.embedder.wait_for_work() => {
                     self.embedder.poll_timers().await;
+                }
+            }
+
+            #[cfg(feature = "servo-render")]
+            if !self.shutting_down {
+                if self.embedder.refresh_url() {
+                    self.report_url();
+                }
+                if self.embedder.refresh_title() {
+                    let _ = self.browser_channel.send_title_changed(self.embedder.title());
+                }
+                if let Some(frame) = self.embedder.pending_frame() {
+                    let _ = self.browser_channel.send_frame_ready(frame);
                 }
             }
 
@@ -76,10 +86,10 @@ impl RendererProcess {
                 info!("Received late Initialize message, ignoring");
             }
             RendererMessage::Navigate { url } => {
-                self.navigate(&url).await;
+                self.load(Some(&url)).await;
             }
             RendererMessage::Reload => {
-                self.navigate(&self.current_url.clone()).await;
+                self.load(None).await;
             }
             RendererMessage::Stop => {
                 debug!("Stop loading requested");
@@ -107,12 +117,15 @@ impl RendererProcess {
         }
     }
 
-    /// Navigate to URL
-    async fn navigate(&mut self, url: &str) {
-        info!("Renderer {} navigating to: {}", self.tab_id, url);
-        self.current_url = url.to_string();
+    #[cfg(feature = "servo-render")]
+    fn report_url(&self) {
+        let _ = self.browser_channel.to_browser.send(BrowserMessage::Navigate {
+            tab_id: self.tab_id,
+            url: self.embedder.current_url().to_owned(),
+        });
+    }
 
-        // Send progress updates
+    async fn load(&mut self, url: Option<&str>) {
         let _ = self
             .browser_channel
             .to_browser
@@ -121,16 +134,18 @@ impl RendererProcess {
                 progress: 10,
             });
 
-        // Navigate via embedder
-        if let Err(e) = self.embedder.navigate(url).await {
+        let result = match url {
+            Some(url) => self.embedder.navigate(url).await,
+            None => self.embedder.reload().await,
+        };
+        if let Err(e) = result {
             error!("Navigation failed: {}", e);
             return;
         }
 
-        let title = self.embedder.title().to_string();
-        if !title.is_empty() {
-            let _ = self.browser_channel.send_title_changed(&title);
-        }
+        #[cfg(feature = "servo-render")]
+        self.report_url();
+        let _ = self.browser_channel.send_title_changed(self.embedder.title());
 
         if let Some(frame) = self.embedder.get_render_frame() {
             let _ = self.browser_channel.send_frame_ready(frame);
@@ -157,7 +172,7 @@ impl RendererProcess {
 
     /// Get current URL
     pub fn current_url(&self) -> &str {
-        &self.current_url
+        self.embedder.current_url()
     }
 
     /// Get tab ID

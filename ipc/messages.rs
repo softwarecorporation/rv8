@@ -27,7 +27,7 @@ pub struct ContentScriptInjection {
 /// Messages from renderer to browser process
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum BrowserMessage {
-    /// Request navigation to URL
+    /// The renderer committed this URL, including redirects and history updates.
     Navigate { tab_id: u64, url: String },
     /// Document title changed
     TitleChanged { tab_id: u64, title: String },

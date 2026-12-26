@@ -1,10 +1,10 @@
+use rv8::ipc::{self, BrowserMessage, IpcReceiver, IpcSender, IpcServer, RendererMessage};
 use std::process::Command;
+use std::time::Duration;
 
-#[test]
-fn renderer_replies_to_the_assigned_tab_and_exits_on_disconnect() {
-    use rv8::ipc::{self, BrowserMessage, IpcServer, RendererMessage};
-    use std::time::Duration;
-
+fn with_renderer(
+    check: impl FnOnce(IpcSender<RendererMessage>, IpcReceiver<BrowserMessage>) + Send + 'static,
+) {
     let (name, server) = IpcServer::create_bootstrap_server().unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_rv8"))
         .arg("--type=renderer")
@@ -19,6 +19,21 @@ fn renderer_replies_to_the_assigned_tab_and_exits_on_disconnect() {
         renderer
             .send(RendererMessage::Initialize { browser_tx })
             .unwrap();
+        check(renderer, events);
+        let _ = tx.send(());
+    });
+    let done = rx.recv_timeout(Duration::from_secs(15));
+    if done.is_err() {
+        let _ = child.kill();
+    }
+    let status = child.wait().unwrap();
+    done.expect("renderer IPC check failed or timed out");
+    assert!(status.success());
+}
+
+#[test]
+fn renderer_replies_to_the_assigned_tab_and_exits_on_disconnect() {
+    with_renderer(|renderer, events| {
         renderer
             .send(RendererMessage::ExecuteScript {
                 script: "1 + 2".into(),
@@ -26,23 +41,60 @@ fn renderer_replies_to_the_assigned_tab_and_exits_on_disconnect() {
             })
             .unwrap();
         drop(renderer);
-        let reply = events.recv().unwrap();
+        assert!(matches!(
+            events.recv().unwrap(),
+            BrowserMessage::ScriptResult {
+                tab_id: 4294967311,
+                callback_id: 17,
+                ..
+            }
+        ));
         assert!(events.recv().is_err());
-        tx.send(reply).unwrap();
     });
-    let reply = rx.recv_timeout(Duration::from_secs(10));
-    if reply.is_err() {
-        let _ = child.kill();
-    }
-    assert!(child.wait().unwrap().success());
-    assert!(matches!(
-        reply.unwrap(),
-        BrowserMessage::ScriptResult {
-            tab_id: 4294967311,
-            callback_id: 17,
-            ..
+}
+
+#[cfg(feature = "servo-render")]
+#[test]
+fn renderer_reports_page_changes_without_another_command() {
+    with_renderer(|renderer, events| {
+        let page = "data:text/html,<title>initial</title><style>html{background:red}</style>";
+        renderer
+            .send(RendererMessage::Navigate { url: page.into() })
+            .unwrap();
+        let mut url = String::new();
+        let mut title = String::new();
+        let mut pixel = None;
+        loop {
+            match events.recv().unwrap() {
+                BrowserMessage::Navigate { url: next, .. } => url = next,
+                BrowserMessage::TitleChanged { title: next, .. } => title = next,
+                BrowserMessage::FrameReady { frame, .. } => pixel = Some(frame.pixels[..4].to_vec()),
+                BrowserMessage::LoadComplete { .. } => break,
+                _ => (),
+            }
         }
-    ));
+        assert_eq!(url, url::Url::parse(page).unwrap().as_str());
+        assert_eq!(title, "initial");
+        assert_eq!(pixel.unwrap(), [0, 0, 255, 255]);
+        renderer
+            .send(RendererMessage::ExecuteScript {
+                script: "setTimeout(() => requestAnimationFrame(() => {
+                    document.title = ''; document.documentElement.style.background = 'lime';
+                }), 50)".into(),
+                callback_id: 18,
+            })
+            .unwrap();
+        let mut green = false;
+        while !green || !title.is_empty() {
+            match events.recv().unwrap() {
+                BrowserMessage::TitleChanged { title: next, .. } => title = next,
+                BrowserMessage::FrameReady { frame, .. } => green = frame.pixels[..4] == [0, 255, 0, 255],
+                BrowserMessage::ScriptResult { result, .. } => { result.unwrap(); }
+                other => panic!("unexpected page event: {other:?}"),
+            }
+        }
+        renderer.send(RendererMessage::Shutdown).unwrap();
+    });
 }
 
 #[test]

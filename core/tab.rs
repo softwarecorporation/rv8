@@ -4,6 +4,7 @@ use log::{debug, info};
 use rv8_browser_optimizations::memory::decompress;
 use std::sync::Arc;
 
+#[cfg(not(feature = "servo-render"))]
 use super::NavigationController;
 use crate::ipc::RendererClient;
 use crate::networking::NetworkManager;
@@ -54,7 +55,8 @@ pub struct Tab {
     /// Loading state
     state: TabState,
 
-    /// Navigation history
+    /// Servo owns its own session history, including same-document changes.
+    #[cfg(not(feature = "servo-render"))]
     navigation: NavigationController,
 
     /// IPC client for renderer process
@@ -88,11 +90,12 @@ impl Tab {
 
         Ok(Tab {
             id,
-            url: url.clone(),
+            #[cfg(not(feature = "servo-render"))]
+            navigation: NavigationController::new(url.clone()),
+            url,
             title: String::new(),
             favicon_url: None,
             state: TabState::New,
-            navigation: NavigationController::new(url),
             renderer_client,
             network,
             render_frame: None,
@@ -115,8 +118,8 @@ impl Tab {
         self.state = TabState::Loading;
         self.loading_progress = 0;
 
-        // Add to navigation history
-        self.navigation.push(parsed.to_string());
+        #[cfg(not(feature = "servo-render"))]
+        self.navigation.push(self.url.clone());
 
         // Send navigation request to renderer
         self.renderer_client.send_navigate(&self.url)?;
@@ -227,6 +230,10 @@ impl Tab {
         }
     }
 
+    pub(crate) fn set_committed_url(&mut self, url: String) {
+        self.url = url;
+    }
+
     /// Update title from renderer
     pub fn set_title(&mut self, title: String) {
         debug!("Tab {} title: {}", self.id.0, title);
@@ -241,9 +248,11 @@ impl Tab {
     /// Update loading progress
     pub fn set_loading_progress(&mut self, progress: u8) {
         self.loading_progress = progress.min(100);
-        if progress >= 100 {
-            self.state = TabState::Loaded;
-        }
+        self.state = if progress >= 100 {
+            TabState::Loaded
+        } else {
+            TabState::Loading
+        };
     }
 
     /// Update render frame

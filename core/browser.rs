@@ -231,6 +231,20 @@ impl Browser {
 
     async fn handle_renderer_message(&self, msg: BrowserMessage) {
         match msg {
+            BrowserMessage::Navigate { tab_id, url } => {
+                if let Some(tab) = self.tabs.read().await.get(&TabId(tab_id)) {
+                    let mut tab = tab.lock().await;
+                    tab.set_committed_url(url);
+                    self.extension_runtime.update_tab_url(tab_id, tab.url());
+                }
+            }
+            BrowserMessage::LoadProgress { tab_id, progress } => {
+                if let Some(tab) = self.tabs.read().await.get(&TabId(tab_id)) {
+                    tab.lock().await.set_loading_progress(progress);
+                    let status = if progress >= 100 { "complete" } else { "loading" };
+                    self.extension_runtime.update_tab_status(tab_id, Some(status.into()));
+                }
+            }
             BrowserMessage::FrameReady { tab_id, frame } => {
                 let tab_id = TabId(tab_id);
                 let tabs = self.tabs.read().await;
@@ -252,11 +266,11 @@ impl Browser {
                 let tab_id = TabId(tab_id);
                 let tabs = self.tabs.read().await;
                 if let Some(tab) = tabs.get(&tab_id) {
-                    let tab = tab.lock().await;
-                    let url = self.extension_runtime.tab(tab_id.0).map(|t| t.url).unwrap_or_default();
-                    let end_injections = self.build_content_script_injections(&url, "document_end");
+                    let mut tab = tab.lock().await;
+                    tab.set_loading_progress(100);
+                    let end_injections = self.build_content_script_injections(tab.url(), "document_end");
                     let _ = tab.inject_content_scripts(end_injections);
-                    let idle_injections = self.build_content_script_injections(&url, "document_idle");
+                    let idle_injections = self.build_content_script_injections(tab.url(), "document_idle");
                     let _ = tab.inject_content_scripts(idle_injections);
                 }
             }
@@ -387,10 +401,9 @@ impl Browser {
         let start_injections = self.build_content_script_injections(url, "document_start");
         let _ = tab.inject_content_scripts(start_injections);
         tab.navigate(url).await?;
+        self.extension_runtime.update_tab_url(tab_id.0, tab.url());
         drop(tab);
         drop(tabs);
-
-        self.extension_runtime.update_tab_url(tab_id.0, url);
 
         self.compositor.request_frame().await;
         Ok(())
@@ -932,6 +945,34 @@ mod tests {
         assert_eq!(tab.url(), "https://github.com/");
         drop(tab);
         drop(tabs);
+
+        let committed = "https://github.com/softwarecorporation/rv8";
+        browser
+            .handle_renderer_message(BrowserMessage::Navigate {
+                tab_id: tab_id.0,
+                url: committed.into(),
+            })
+            .await;
+        for (progress, status) in [(35, "loading"), (100, "complete"), (10, "loading")] {
+            browser
+                .handle_renderer_message(BrowserMessage::LoadProgress {
+                    tab_id: tab_id.0,
+                    progress,
+                })
+                .await;
+            let mirror = browser.extension_runtime.tab(tab_id.0).unwrap();
+            assert_eq!(mirror.url, committed);
+            assert_eq!(mirror.status.as_deref(), Some(status));
+            let tabs = browser.tabs.read().await;
+            let tab = tabs[&tab_id].lock().await;
+            assert_eq!(tab.url(), committed);
+            assert_eq!(tab.loading_progress(), progress);
+            assert_eq!(tab.state() == &crate::core::TabState::Loading, progress < 100);
+        }
+        browser
+            .handle_renderer_message(BrowserMessage::LoadComplete { tab_id: tab_id.0 })
+            .await;
+        assert_eq!(browser.tabs.read().await[&tab_id].lock().await.loading_progress(), 100);
 
         let result = browser
             .navigate_tab(TabId(999), "https://example.com")

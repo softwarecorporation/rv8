@@ -11,10 +11,11 @@
 use log::{debug, info, warn};
 #[cfg(not(feature = "servo-render"))]
 use parking_lot::RwLock;
-#[cfg(any(not(feature = "servo-render"), feature = "rv8-v8"))]
 use std::sync::Arc;
 #[cfg(feature = "rv8-v8")]
 use tokio::sync::Mutex;
+#[cfg(feature = "servo-render")]
+use tokio::{sync::Notify, time::Instant};
 
 use crate::ipc::ContentScriptInjection;
 use crate::js::JsValue;
@@ -118,6 +119,10 @@ pub struct ServoEmbedder {
     frame_generation: u64,
     #[cfg(feature = "servo-render")]
     servo: Option<servo_renderer::ServoRenderer>,
+    #[cfg(feature = "servo-render")]
+    wake: Arc<Notify>,
+    #[cfg(feature = "servo-render")]
+    next_frame: Instant,
 }
 
 impl ServoEmbedder {
@@ -159,10 +164,16 @@ impl ServoEmbedder {
         };
 
         #[cfg(feature = "servo-render")]
-        let servo = Some(
-            servo_renderer::ServoRenderer::new(config.width, config.height)
-                .map_err(|e| format!("Servo renderer init failed: {e}"))?,
-        );
+        let wake = Arc::new(Notify::new());
+        #[cfg(feature = "servo-render")]
+        let servo = {
+            let notify = wake.clone();
+            let renderer = ServoRenderer::with_waker(config.width, config.height, move || {
+                notify.notify_one();
+            })
+            .map_err(|e| format!("Servo renderer init failed: {e}"))?;
+            Some(renderer)
+        };
 
         Ok(ServoEmbedder {
             config,
@@ -185,6 +196,10 @@ impl ServoEmbedder {
             frame_generation: 0,
             #[cfg(feature = "servo-render")]
             servo,
+            #[cfg(feature = "servo-render")]
+            wake,
+            #[cfg(feature = "servo-render")]
+            next_frame: Instant::now(),
         })
     }
 
@@ -192,23 +207,22 @@ impl ServoEmbedder {
     pub async fn navigate(&mut self, url: &str) -> Result<(), String> {
         info!("Navigating to: {}", url);
 
-        self.current_url = url.to_string();
         self.loading = true;
         self.load_progress = 0;
 
         #[cfg(feature = "servo-render")]
         if let Some(ref mut servo) = self.servo {
-            servo.navigate(url)?;
-            self.title = servo.title();
-            self.frame_generation = self.frame_generation.saturating_add(1);
+            let result = servo.navigate(url);
             self.loading = false;
-            self.load_progress = 100;
+            result?;
+            self.update_page();
             return Ok(());
         }
 
         #[cfg(not(feature = "servo-render"))]
         {
             use log::error;
+            self.current_url = url.to_string();
             info!("Fetching URL: {}", url);
             match reqwest::get(url).await {
                 Ok(response) => {
@@ -252,7 +266,25 @@ impl ServoEmbedder {
         Ok(())
     }
 
-    /// Execute JavaScript in the context of the current document
+    #[cfg(feature = "servo-render")]
+    fn update_page(&mut self) {
+        self.refresh_url();
+        if let Some(servo) = &self.servo {
+            self.title = servo.title();
+            self.load_progress = 100;
+        }
+    }
+
+    pub(crate) async fn reload(&mut self) -> Result<(), String> {
+        #[cfg(feature = "servo-render")]
+        if let Some(servo) = &mut self.servo {
+            servo.reload()?;
+            self.update_page();
+            return Ok(());
+        }
+        self.navigate(&self.current_url.clone()).await
+    }
+
     pub async fn go_back(&mut self) {
         #[cfg(feature = "servo-render")]
         if let Some(ref mut servo) = self.servo {
@@ -462,7 +494,55 @@ impl ServoEmbedder {
         debug!("Scroll: ({}, {})", delta_x, delta_y);
     }
 
-    pub(crate) async fn wait_for_timer(&self) {
+    #[cfg(feature = "servo-render")]
+    pub(crate) async fn wait_for_work(&self) {
+        let needs_tick = self.servo.as_ref().is_some_and(|s| s.animating() || s.can_present());
+        tokio::select! {
+            _ = self.wake.notified() => (),
+            _ = tokio::time::sleep_until(self.next_frame), if needs_tick => (),
+        }
+    }
+
+    #[cfg(feature = "servo-render")]
+    pub(crate) fn refresh_url(&mut self) -> bool {
+        let Some(url) = self.servo.as_ref().and_then(ServoRenderer::take_url_change) else {
+            return false;
+        };
+        if self.current_url == url.as_str() {
+            return false;
+        }
+        self.current_url = url.into();
+        true
+    }
+
+    #[cfg(feature = "servo-render")]
+    pub(crate) fn refresh_title(&mut self) -> bool {
+        let Some(title) = self.servo.as_ref().and_then(ServoRenderer::take_title_change) else {
+            return false;
+        };
+        if self.title == title {
+            return false;
+        }
+        self.title = title;
+        true
+    }
+
+    #[cfg(feature = "servo-render")]
+    pub(crate) fn pending_frame(&mut self) -> Option<RenderFrame> {
+        let now = Instant::now();
+        if now < self.next_frame {
+            return None;
+        }
+        self.next_frame = now + std::time::Duration::from_millis(16);
+        if self.servo.as_ref()?.can_present() {
+            self.get_render_frame()
+        } else {
+            None
+        }
+    }
+
+    #[cfg(not(feature = "servo-render"))]
+    pub(crate) async fn wait_for_work(&self) {
         // Only standalone V8 registers timers here, on the renderer thread.
         // A new command cancels this wait and can change the next deadline.
         #[cfg(feature = "rv8-v8")]
@@ -477,7 +557,11 @@ impl ServoEmbedder {
 
     /// Poll and execute ready timers
     #[cfg(feature = "servo-render")]
-    pub async fn poll_timers(&self) {}
+    pub async fn poll_timers(&self) {
+        if let Some(servo) = &self.servo {
+            servo.tick();
+        }
+    }
 
     #[cfg(not(feature = "servo-render"))]
     pub async fn poll_timers(&self) {

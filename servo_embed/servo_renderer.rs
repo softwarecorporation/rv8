@@ -6,9 +6,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use std::cell::Cell;
-#[cfg(all(target_os = "macos", feature = "servo-render"))]
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 #[cfg(all(target_os = "macos", feature = "servo-render"))]
 use core_foundation::base::TCFType;
@@ -35,7 +33,7 @@ use surfman::{
 };
 
 use dpi::PhysicalSize;
-use embedder_traits::{InputEventId, InputEventResult, Scroll, WebViewPoint, WebViewVector};
+use embedder_traits::{InputEventId, InputEventResult, Scroll, TraversalId, WebViewPoint, WebViewVector};
 use servo::{
     DeviceIntPoint, DeviceIntRect, DeviceIntSize, DevicePoint, DeviceVector2D, EventLoopWaker,
     LoadStatus, RenderingContext, Servo, ServoBuilder, SoftwareRenderingContext, WebView,
@@ -55,6 +53,9 @@ struct TabFlags {
     load_complete: Arc<AtomicBool>,
     head_parsed: Arc<AtomicBool>,
     pending_input: Cell<Option<InputEventId>>,
+    pending_traversal: RefCell<Option<TraversalId>>,
+    url_changed: Cell<bool>,
+    title_changed: Cell<bool>,
     hidden: Cell<bool>,
     playing: Cell<bool>,
 }
@@ -66,6 +67,9 @@ impl TabFlags {
             load_complete: Arc::new(AtomicBool::new(false)),
             head_parsed: Arc::new(AtomicBool::new(false)),
             pending_input: Cell::new(None),
+            pending_traversal: RefCell::new(None),
+            url_changed: Cell::new(false),
+            title_changed: Cell::new(false),
             hidden: Cell::new(false),
             playing: Cell::new(false),
         }
@@ -121,7 +125,20 @@ impl WebViewDelegate for TabFlags {
         }
     }
 
-    fn notify_page_title_changed(&self, _webview: WebView, _title: Option<String>) {}
+    fn notify_url_changed(&self, _webview: WebView, _url: Url) {
+        self.url_changed.set(true);
+    }
+
+    fn notify_page_title_changed(&self, _webview: WebView, _title: Option<String>) {
+        self.title_changed.set(true);
+    }
+
+    fn notify_traversal_complete(&self, _webview: WebView, id: TraversalId) {
+        let mut pending = self.pending_traversal.borrow_mut();
+        if pending.as_ref() == Some(&id) {
+            *pending = None;
+        }
+    }
 
     fn notify_input_event_handled(
         &self,
@@ -501,16 +518,35 @@ impl ServoRenderer {
         Some(Duration::from_secs(load_timeout_secs()).saturating_sub(started.elapsed()))
     }
 
-    /// Starts loading `url` without waiting for it. Call `poll_navigation`
-    /// until it returns a result.
-    pub fn start_navigation(&mut self, url: &str) -> Result<(), String> {
-        let parsed = Url::parse(url).map_err(|e| format!("invalid URL: {e}"))?;
+    fn begin_load(&mut self) {
         self.load_complete.store(false, Ordering::Relaxed);
         self.head_parsed.store(false, Ordering::Relaxed);
         self.frame_ready.store(false, Ordering::Relaxed);
         self.loaded_at = None;
         self.presented_during_load = false;
         self.last_load_failed = false;
+        self.navigation_started = Some(Instant::now());
+    }
+
+    pub(super) fn reload(&mut self) -> Result<(), String> {
+        let webview = self.webview.clone().ok_or("no page to reload")?;
+        self.begin_load();
+        webview.reload();
+        self.wait_for_navigation()
+    }
+
+    pub(super) fn take_url_change(&self) -> Option<Url> {
+        if !self.delegate.url_changed.replace(false) {
+            return None;
+        }
+        self.webview.as_ref()?.url()
+    }
+
+    /// Starts loading `url` without waiting for it. Call `poll_navigation`
+    /// until it returns a result.
+    pub fn start_navigation(&mut self, url: &str) -> Result<(), String> {
+        let parsed = Url::parse(url).map_err(|e| format!("invalid URL: {e}"))?;
+        self.begin_load();
         if let Some(webview) = &self.webview {
             webview.load(parsed);
         } else {
@@ -521,7 +557,6 @@ impl ServoRenderer {
                     .build(),
             );
         }
-        self.navigation_started = Some(Instant::now());
         if let Some(webview) = &self.webview {
             webview.show();
         }
@@ -761,19 +796,30 @@ impl ServoRenderer {
     }
 
     pub fn go_back(&mut self) {
-        if let Some(webview) = &self.webview {
-            webview.go_back(1);
-            self.frame_ready.store(true, Ordering::Relaxed);
-            self.tick();
+        if let Some(webview) = self.webview.as_ref().filter(|view| view.can_go_back()) {
+            self.wait_for_traversal(webview.go_back(1));
         }
     }
 
     pub fn go_forward(&mut self) {
-        if let Some(webview) = &self.webview {
-            webview.go_forward(1);
-            self.frame_ready.store(true, Ordering::Relaxed);
-            self.tick();
+        if let Some(webview) = self.webview.as_ref().filter(|view| view.can_go_forward()) {
+            self.wait_for_traversal(webview.go_forward(1));
         }
+    }
+
+    fn wait_for_traversal(&self, id: TraversalId) {
+        // Serialise commands with the history change. Same-document traversals
+        // need not paint, so leave any actual new frame to the frame callback.
+        let pending = &self.delegate.pending_traversal;
+        pending.replace(Some(id));
+        if self.pump_until(|| pending.borrow().is_none(), Duration::from_secs(3)).is_err() {
+            pending.take();
+            log::warn!("Servo history traversal timed out");
+        }
+    }
+
+    pub(super) fn take_title_change(&self) -> Option<String> {
+        self.delegate.title_changed.replace(false).then(|| self.title())
     }
 
     pub fn handle_mouse_move(&mut self, x: f32, y: f32) {
