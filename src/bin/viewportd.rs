@@ -98,8 +98,7 @@ fn write_error(out: &mut impl Write, text: &str) -> io::Result<()> {
     out.flush()
 }
 
-fn write_page_read(out: &mut impl Write, json: &str) -> io::Result<()> {
-    let bytes = json.as_bytes();
+fn write_page_read(out: &mut impl Write, bytes: &[u8]) -> io::Result<()> {
     out.write_all(READ_MAGIC)?;
     out.write_all(&(bytes.len() as u32).to_le_bytes())?;
     out.write_all(bytes)?;
@@ -237,6 +236,7 @@ fn main() {
     let mut last_link_url = String::new();
 
     let mut out = binary_stdout();
+    let mut json = Vec::new();
     let write_events = |out: &mut _| {
         for event in viewport.take_events() {
             let _ = write_error(out, &event);
@@ -259,10 +259,12 @@ fn main() {
                 // Earlier commands can report errors while this read blocks the Updated handler.
                 write_events(&mut out);
                 match result.and_then(|read| {
-                    serde_json::to_string(&read)
+                    // Match serde_json's initial allocation on the first read.
+                    json.reserve(128);
+                    serde_json::to_writer(&mut json, &read)
                         .map_err(|error| format!("cannot encode a page read: {error}"))
                 }) {
-                    Ok(json) => {
+                    Ok(()) => {
                         let result = viewport.write_non_frame(|| write_page_read(&mut out, &json));
                         if let Err(error) = result {
                             eprintln!("[rv8] viewportd: cannot write a page read: {error}");
@@ -271,6 +273,12 @@ fn main() {
                     Err(error) => {
                         let _ = write_error(&mut out, &format!("page read: {error}"));
                     }
+                }
+                // Bound retained capacity, not the size of a page read.
+                if json.capacity() > 64 * 1024 {
+                    json = Vec::new();
+                } else {
+                    json.clear();
                 }
             }
             Cmd::Updated => {
