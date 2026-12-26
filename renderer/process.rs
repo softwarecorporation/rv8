@@ -48,15 +48,13 @@ impl RendererProcess {
     pub async fn run(&mut self, mut rx: mpsc::UnboundedReceiver<RendererMessage>) {
         info!("Renderer {} starting event loop", self.tab_id);
 
-        let mut timer_interval = tokio::time::interval(std::time::Duration::from_millis(10));
-
         while !self.shutting_down {
             tokio::select! {
                 message = rx.recv() => {
                     let Some(msg) = message else { break };
                     self.handle_message(msg).await;
                 }
-                _ = timer_interval.tick() => {
+                _ = self.embedder.wait_for_timer() => {
                     self.embedder.poll_timers().await;
                 }
             }

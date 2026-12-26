@@ -150,16 +150,19 @@ impl JsEngine {
 
         let data = crate::js::bindings::get_context_data(scope);
 
-        let callback_global = {
-            let callbacks = data.timer_callbacks.read();
-            callbacks.get(&timer_id).cloned()
+        let callback = {
+            let mut callbacks = data.timer_callbacks.write();
+            let Some(global) = callbacks.get(&timer_id) else {
+                return;
+            };
+            let callback = v8::Local::new(scope, global);
+            if !data.timer_manager.read().is_interval(timer_id) {
+                callbacks.remove(&timer_id);
+            }
+            callback
         };
-
-        if let Some(callback_global) = callback_global {
-            let callback: v8::Local<v8::Function> = v8::Local::new(scope, callback_global);
-            let recv = context.global(scope).into();
-            callback.call(scope, recv, &[]);
-        }
+        let recv = context.global(scope).into();
+        callback.call(scope, recv, &[]);
     }
 
     /// Dispatch a host event to V8 DOM listeners.
@@ -629,7 +632,7 @@ mod tests {
         ));
 
         engine
-            .execute("var result = 0; var id = setTimeout(function() { result = 42; }, 10);")
+            .execute("var result = 0; var id = setTimeout(function() { result += 42; }, 10);")
             .unwrap();
 
         assert_eq!(engine.execute_to_string("result").unwrap(), "0");
@@ -643,6 +646,7 @@ mod tests {
         engine.call_timer_callback(timer_id);
         assert_eq!(engine.execute_to_string("result").unwrap(), "42");
 
+        engine.call_timer_callback(timer_id);
         engine.call_timer_callback(9999);
         assert_eq!(engine.execute_to_string("result").unwrap(), "42");
     }

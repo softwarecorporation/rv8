@@ -156,45 +156,37 @@ impl TimerManager {
         self.timers.remove(&id);
     }
 
+    #[cfg(feature = "rv8-v8")]
+    pub(super) fn next_deadline(&self) -> Option<Instant> {
+        self.timers.values().map(|timer| timer.fire_time).min()
+    }
+
+    #[cfg(feature = "rv8-v8")]
+    pub(crate) fn is_interval(&self, id: TimerId) -> bool {
+        self.timers
+            .get(&id)
+            .is_some_and(|timer| timer.interval.is_some())
+    }
+
     /// Get timers that are ready to fire
     pub fn poll_ready_timers(&mut self) -> Vec<Timer> {
         let now = Instant::now();
         let mut ready = Vec::new();
-        let mut to_reschedule = Vec::new();
-
-        for (&id, timer) in &self.timers {
-            if !timer.cancelled && timer.fire_time <= now {
-                ready.push(Timer {
-                    id: timer.id,
-                    callback_id: timer.callback_id,
-                    fire_time: timer.fire_time,
-                    interval: timer.interval,
-                    cancelled: false,
-                });
-
-                // Reschedule intervals
-                if let Some(interval) = timer.interval {
-                    to_reschedule.push((id, interval));
-                }
+        self.timers.retain(|_, timer| {
+            if timer.cancelled {
+                return false;
             }
-        }
-
-        // Remove fired timeouts, reschedule intervals
-        for timer in &ready {
-            if timer.interval.is_none() {
-                self.timers.remove(&timer.id);
+            if timer.fire_time > now {
+                return true;
             }
-        }
-
-        for (id, interval) in to_reschedule {
-            if let Some(timer) = self.timers.get_mut(&id) {
+            ready.push(Timer { ..*timer });
+            if let Some(interval) = timer.interval {
                 timer.fire_time = now + interval;
+                return true;
             }
-        }
-
-        // Clean up cancelled timers
-        self.timers.retain(|_, t| !t.cancelled);
-
+            false
+        });
+        ready.sort_unstable_by_key(|timer| (timer.fire_time, timer.id));
         ready
     }
 }

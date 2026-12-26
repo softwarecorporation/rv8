@@ -481,10 +481,15 @@ fn set_timeout_callback(
     let Ok(callback) = v8::Local::<v8::Function>::try_from(args.get(0)) else {
         return;
     };
-    let delay = args.get(1).integer_value(scope).unwrap_or(0) as u64;
+    let Some(delay) = args.get(1).int32_value(scope) else {
+        return;
+    };
 
     let data = get_context_data(scope);
-    let timer_id = data.timer_manager.write().set_timeout(0, delay);
+    let timer_id = data
+        .timer_manager
+        .write()
+        .set_timeout(0, delay.max(0) as u64);
 
     // Store the callback
     data.timer_callbacks
@@ -502,10 +507,16 @@ fn set_interval_callback(
     let Ok(callback) = v8::Local::<v8::Function>::try_from(args.get(0)) else {
         return;
     };
-    let interval = args.get(1).integer_value(scope).unwrap_or(0) as u64;
+    let Some(interval) = args.get(1).int32_value(scope) else {
+        return;
+    };
 
     let data = get_context_data(scope);
-    let timer_id = data.timer_manager.write().set_interval(0, interval);
+    // A repeating timer must advance the next wake past the current tick.
+    let timer_id = data
+        .timer_manager
+        .write()
+        .set_interval(0, interval.max(1) as u64);
 
     // Store the callback
     data.timer_callbacks

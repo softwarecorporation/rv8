@@ -462,6 +462,19 @@ impl ServoEmbedder {
         debug!("Scroll: ({}, {})", delta_x, delta_y);
     }
 
+    pub(crate) async fn wait_for_timer(&self) {
+        // Only standalone V8 registers timers here, on the renderer thread.
+        // A new command cancels this wait and can change the next deadline.
+        #[cfg(feature = "rv8-v8")]
+        {
+            let deadline = self.timer_manager.read().next_deadline();
+            if let Some(deadline) = deadline {
+                return tokio::time::sleep_until(deadline.into()).await;
+            }
+        }
+        std::future::pending().await
+    }
+
     /// Poll and execute ready timers
     #[cfg(feature = "servo-render")]
     pub async fn poll_timers(&self) {}

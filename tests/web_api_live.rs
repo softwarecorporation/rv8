@@ -124,3 +124,66 @@ async fn live_page_dom_and_apis_smoke() {
     let frame = engine.capture_frame();
     assert!(frame.is_some(), "software-render path should produce a frame");
 }
+
+#[tokio::test]
+async fn timers_follow_the_next_deadline_after_commands_and_callbacks() {
+    use rv8::ipc::{self, BrowserMessage, RendererMessage};
+    use rv8::js::JsValue;
+    use rv8::renderer::RendererProcess;
+    use std::time::Duration;
+    use tokio::sync::mpsc;
+
+    let (tx, events) = ipc::channel().unwrap();
+    let mut renderer = RendererProcess::new(58, tx, ServoConfig::default())
+        .await
+        .unwrap();
+    let (sender, rx) = mpsc::unbounded_channel();
+    let (responses, mut replies) = mpsc::unbounded_channel();
+    ipc::bridge_ipc_receiver(events, responses);
+    let driver = async move {
+        let eval = |script: &str, callback_id| {
+            sender
+                .send(RendererMessage::ExecuteScript {
+                    script: script.into(),
+                    callback_id,
+                })
+                .unwrap();
+        };
+        eval("globalThis.trace = ''; globalThis.late = setTimeout(() => trace += 'late', 30000); 'armed'", 1);
+        let schedule = r#"
+            clearTimeout(late);
+            const interval = setInterval(() => {
+                trace += 'tick';
+                if (trace === 'ticktick') {
+                    clearInterval(interval);
+                    setTimeout(() => Promise.resolve().then(() => trace += 'done'), -1);
+                }
+            }, 0);
+            'scheduled'
+        "#;
+        loop {
+            let Some(BrowserMessage::ScriptResult {
+                callback_id,
+                result: Ok(JsValue::String(value)),
+                ..
+            }) = replies.recv().await
+            else {
+                panic!("missing script result")
+            };
+            match (callback_id, value.as_str()) {
+                (1, "armed") => eval(schedule, 2),
+                (2, "scheduled") | (3, "" | "tick" | "ticktick") => {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                    eval("trace", 3);
+                }
+                (3, "ticktickdone") => break,
+                other => panic!("unexpected timer order: {other:?}"),
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(4), async {
+        tokio::join!(renderer.run(rx), driver)
+    })
+    .await
+    .unwrap();
+}
