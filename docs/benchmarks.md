@@ -269,3 +269,21 @@ The retained spans finished faster in every pair and used **6.35 MiB less loaded
 We kept the identity index and rejected a follow-up that cached the wrapper class on every rooted object. On the M1 Pro, the extra field raised loaded RSS in 39 of 40 alternating release pairs. The four workloads were `--receiver-pool`, `--receiver-pairs`, `--named-spans` and `--rect-all`, with ten pairs each.
 
 Retaining 32,768 named spans used 102.55 → 103.40 MiB at the median and ran slower in nine pairs. Page time went from 67.57 ms [65.75, 70.18] to 70.53 ms [65.71, 81.67]. The receiver pool had a lower median with the field, 51.25 → 47.89 ms, but the ranges overlapped [41.49, 57.77] and [38.55, 56.26]. That result did not justify charging every retained object for the cache.
+
+### Editing one row no longer rebuilds all 4,096 blocks
+
+On an M1 Pro the checked row edits took **6.51 ms instead of 22.13 ms**. The host waited 50.44 ms instead of 65.41 ms, including building and removing the rows. Both clocks improved in all ten pairs. A separate CPU profile of repeated first-row edits found 820 samples under full box-tree construction before the change and none after it. The engine still places the siblings, but rebuilds only the edited block when it has a single text run and no other box damage.
+
+| Machine | Page ms before → after [min, max] | Host ms before → after [min, max] | Loaded renderer RSS MiB |
+| --- | --- | --- | --- |
+| M1 Pro, quiet | 22.13 [17.02, 24.95] → 6.51 [6.19, 7.44] | 65.41 [63.05, 75.46] → 50.44 [40.05, 51.87] | 95.58 → 94.66 |
+| M5 Pro, concurrent builds | 48.38 [33.58, 66.40] → 16.28 [10.06, 30.48] | 156.61 [108.14, 188.02] → 118.48 [85.51, 156.77] | 95.26 → 94.01 |
+
+These are medians from ten alternating release pairs per machine. Each sample warms a fresh renderer on 64 rows, then edits the first and last rows 15 times each. Every edit forces a height read. The harness also checks node identity and the following sibling's position. Neither clock includes startup, navigation or painting. The separate `--text-reflow` control on the M1 Pro showed no clear improvement: 22.31 [21.39, 32.70] → 22.63 [21.46, 32.63] ms. The row result does not predict general text editing speed.
+
+To isolate this change, build [RV8 5f2020d](https://github.com/softwarecorporation/rv8/commit/5f2020d4cc9df49436ab03266f053679617e0c18) with its recorded Servo pin for `$before`. For `$after`, build the same sources with only the [single-text block change](https://github.com/softwarecorporation/servo/commit/bf1ebe0870def3fbc7d8cdfd0bedb6d0d5c91ef5) applied to that pin. Use the same harness for both:
+
+```sh
+python3 conformance/compare.py "$after" --row-reflow --baseline "$before"
+python3 conformance/compare.py "$after" --text-reflow --baseline "$before"
+```
