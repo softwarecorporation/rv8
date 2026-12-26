@@ -843,6 +843,7 @@ SMOKE_MINIMUMS = {
     'dom/events/webkit-animation-iteration-event.html': 13,
     'dom/events/webkit-animation-start-event.html': 13,
     'dom/events/webkit-transition-end-event.html': 13,
+    'webidl/current-realm.html': 33,
     'webidl/ecmascript-binding/put-forwards.html': 11,
     'css/css-flexbox/abspos/flex-abspos-staticpos-align-content-001.html': 24,
     **{f'css/css-flexbox/abspos/flex-abspos-staticpos-{prop}-{i:03}.html': 24
