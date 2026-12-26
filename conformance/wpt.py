@@ -1322,7 +1322,7 @@ SMOKE_MINIMUMS = {
     'domparsing/xmldomparser.html': 1,
     'domparsing/xml-parse-serialize-roundtrip.html': 2,
     'domparsing/html-fragment-code-units.html': 7,
-    'domparsing/XMLSerializer-native-traversal.html': 16,
+    'domparsing/XMLSerializer-native-traversal.html': 17,
     'domparsing/xml-serialization.xhtml': 17,
     'domparsing/innerhtml-03.xhtml': 8,
     'domparsing/insert_adjacent_html-xhtml.xhtml': 30,
