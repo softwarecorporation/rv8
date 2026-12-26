@@ -898,6 +898,7 @@ SMOKE_MINIMUMS = {
     'dom/nodes/moveBefore/moveBefore-name-map.html': 3,
     'dom/nodes/moveBefore/moveBefore-nodeiterator.html': 1,
     'dom/nodes/moveBefore/mutation-observer.html': 2,
+    'dom/nodes/moveBefore/mutation-observer-moved-subtree.window.html': 1,
     'dom/nodes/moveBefore/throws-exception.html': 1,
     'dom/nodes/moveBefore/moveBefore-scroll-offset-preserve.html': 2,
     'dom/nodes/moveBefore/moveBefore-parent-slot-changed-detach.html': 3,
