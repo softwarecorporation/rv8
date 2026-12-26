@@ -1376,7 +1376,7 @@ SMOKE_MINIMUMS = {
     'dom/nodes/MutationObserver-document.html': 4,
     'dom/nodes/MutationObserver-inner-outer.html': 3,
     'dom/nodes/MutationObserver-sanity.html': 16,
-    'dom/nodes/rv8/observer-snapshots.html': 2,
+    'dom/nodes/rv8/observer-snapshots.html': 3,
     'content-security-policy/nonce-hiding/dangling-html-or-body.html': 2,
     'content-security-policy/nonce-hiding/nonce-hiding-move-document.html': 1,
     'content-security-policy/nonce-hiding/nonces.html': 44,
