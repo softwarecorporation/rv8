@@ -1264,6 +1264,7 @@ SMOKE_MINIMUMS = {
     'shadow-dom/untriaged/shadow-trees/upper-boundary-encapsulation/ownerdocument-001.html': 6,
     'shadow-dom/untriaged/shadow-trees/upper-boundary-encapsulation/ownerdocument-002.html': 18,
     'dom/traversal/NodeFilter-constants.html': 2,
+    'dom/traversal/rv8-filter-receiver.window.html': 2,
     'dom/traversal/NodeIterator-before-removal.window.html': 6,
     'dom/traversal/NodeIterator-removal.html': 23,
     'dom/traversal/NodeIterator.html': 766,
