@@ -258,7 +258,10 @@ fn viewport_thread(
                 width: w,
                 height: h,
             }) => {
-                renderer.resize(w, h);
+                if let Err(error) = renderer.resize_and_wait(w, h) {
+                    report(&errors, error);
+                    changed = true;
+                }
             }
             Ok(ViewportCmd::Scroll { delta_x, delta_y }) => {
                 renderer.scroll_by(delta_x, delta_y);

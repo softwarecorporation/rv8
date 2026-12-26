@@ -90,6 +90,11 @@ RV8_VIEWPORT_WIDTH=1280 RV8_VIEWPORT_HEIGHT=800 ./target/debug/viewportd
 | End as a crashed page does | `CRASH` (exit code 1) |
 | Quit | `QUIT` |
 
+`SIZE` waits up to 250 ms for a visible, loaded page to paint the new layout.
+On timeout, the daemon reports `RV8E` and accepts the next command. It withholds
+pixels from the previous layout. A busy page can combine several pending resize
+events. Repeating the current size does not request another frame.
+
 **Stdout:** `RV8M` metadata (title/url) and `RV8F` frames arrive independently. A frame has a 24-byte header, `RV8F`, a `u64` generation, `u32` width, `u32` height and `u32` byte length, all little-endian, followed by the pixels. Pixel bytes are in BGRA order on macOS: a page colour of `#0b5fff` comes back as `(255, 95, 11, 255)`. A failure, such as a load that did not finish within its limit, is `RV8E`, a `u32` byte length and UTF-8 text. A load has 60 seconds to finish unless `RV8_LOAD_TIMEOUT_SECS` says otherwise. A page read, which answers `READ`, is `RV8J`, a `u32` byte length and UTF-8 JSON: the title, the viewport and a list of the controls and headings drawn in it, each with a `role`, a `name`, a `tag`, a rectangle `x`, `y`, `width` and `height` in CSS pixels, and a `path` from the body to the element.
 
 The daemon can publish the first document frame while images are still loading. Static pages do not send periodic frames. Keep reading stdout, because the daemon blocks when its output is not drained. Page dialogs use the embedder's dialog channel, so `alert()` text never interrupts a binary record. See `src/bin/viewportd.rs` and `servo_embed/viewport.rs`.

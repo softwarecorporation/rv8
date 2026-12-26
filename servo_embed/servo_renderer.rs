@@ -329,11 +329,48 @@ impl RenderingContext for NativeSurfaceRenderingContext {
         if size.width == 0 || size.height == 0 || self.size.get() == size {
             return;
         }
+        // Surfman's macOS resize_bound_surface only resizes widget surfaces.
+        // Build the new generic framebuffer before detaching the current one.
+        let device = self.device.borrow();
+        let mut context = self.context.borrow_mut();
+        let mut replacement = match device.create_surface(
+            &context,
+            SurfaceAccess::GPUOnly,
+            SurfaceType::Generic {
+                size: Size2D::new(size.width as i32, size.height as i32),
+            },
+        ) {
+            Ok(surface) => surface,
+            Err(error) => {
+                log::error!("Cannot allocate {size:?} framebuffer: {error:?}");
+                return;
+            }
+        };
+        let previous = match device.unbind_surface_from_context(&mut context) {
+            Ok(surface) => surface,
+            Err(error) => {
+                let _ = device.destroy_surface(&mut context, &mut replacement);
+                log::error!("Cannot detach framebuffer: {error:?}");
+                return;
+            }
+        };
+        if let Err((error, mut surface)) = device.bind_surface_to_context(&mut context, replacement) {
+            let _ = device.destroy_surface(&mut context, &mut surface);
+            if let Some(old) = previous {
+                if let Err((_, mut old)) = device.bind_surface_to_context(&mut context, old) {
+                    let _ = device.destroy_surface(&mut context, &mut old);
+                    self.size.set(PhysicalSize::new(0, 0));
+                }
+            } else {
+                self.size.set(PhysicalSize::new(0, 0));
+            }
+            log::error!("Cannot bind {size:?} framebuffer: {error:?}");
+            return;
+        }
+        if let Some(mut old) = previous {
+            let _ = device.destroy_surface(&mut context, &mut old);
+        }
         self.size.set(size);
-        let _ = self.device.borrow().resize_bound_surface(
-            &mut self.context.borrow_mut(),
-            Size2D::new(size.width as i32, size.height as i32),
-        );
     }
 
     fn present(&self) {
@@ -769,20 +806,45 @@ impl ServoRenderer {
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
+        if let Err(error) = self.resize_and_wait(width, height) {
+            eprintln!("[rv8] {error}");
+        }
+    }
+
+    pub(super) fn resize_and_wait(&mut self, width: u32, height: u32) -> Result<(), String> {
         let size = PhysicalSize::new(width.max(1), height.max(1));
         let resized = (self.width, self.height) != (size.width, size.height);
         if !resized && self.rendering_context.size() == size {
-            return;
+            return Ok(());
         }
         self.width = size.width;
         self.height = size.height;
-        if let Some(webview) = &self.webview {
-            webview.resize(size);
+        let Some(webview) = &self.webview else {
+            return Ok(());
+        };
+        // A previous resize may still be waiting for paint after a timeout.
+        // Hidden views cannot present until the host shows them again.
+        let wait = self.navigation_started.is_none()
+            && !self.last_load_failed
+            && !self.delegate.hidden.get();
+        self.frame_ready.store(false, Ordering::Relaxed);
+        webview.resize(size);
+        if !self.surface_matches_viewport() {
+            return Err(format!("cannot resize rendering surface to {width}x{height}"));
         }
-        if resized {
-            self.frame_ready.store(false, Ordering::Relaxed);
+        if wait {
+            // Finish this SIZE before accepting another one, even in a burst.
+            self.pump_until(
+                || self.has_pending_frame() && webview.has_document_frame(),
+                Duration::from_millis(250),
+            )
+            .map_err(|_| format!("timed out waiting for {width}x{height} resize frame"))?;
         }
-        self.pump_for(Duration::from_millis(50));
+        Ok(())
+    }
+
+    fn surface_matches_viewport(&self) -> bool {
+        self.rendering_context.size() == PhysicalSize::new(self.width, self.height)
     }
 
     /// Forward wheel/trackpad scroll into Servo (device pixels; positive `delta_y` scrolls down).
@@ -1037,10 +1099,19 @@ impl ServoRenderer {
         if !self.frame_ready.load(Ordering::Relaxed) {
             webview.paint();
         }
+        // Focus and writer retries can also mark a frame pending.
+        if !webview.has_document_frame() {
+            self.frame_ready.store(false, Ordering::Relaxed);
+            return None;
+        }
         self.read_pixels(generation)
     }
 
     fn read_pixels(&mut self, generation: u64) -> Option<RenderFrame> {
+        if !self.surface_matches_viewport() {
+            self.frame_ready.store(false, Ordering::Relaxed);
+            return None;
+        }
         let rect = DeviceIntRect::from_origin_and_size(
             DeviceIntPoint::zero(),
             DeviceIntSize::new(self.width as i32, self.height as i32),

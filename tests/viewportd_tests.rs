@@ -443,13 +443,25 @@ fn page_jobs_wake_an_idle_viewport_in_order() {
 #[test]
 fn idle_viewport_wakes_for_resize_and_publishes_matching_pixels() {
     let mut daemon = Daemon::start(&[("RV8_VIEWPORT_WIDTH", "160"), ("RV8_VIEWPORT_HEIGHT", "97")]);
-    daemon.send(&format!("NAV {GOOD_PAGE}"));
-    wait_for_title(&mut daemon, "RV8 host").unwrap();
-    daemon.send("SIZE 213 109");
+    daemon.send(concat!(
+        "NAV data:text/html,<title>resize</title><style>",
+        "html{background:black}@media(min-height:160px){html{background:rgb(42,42,42)}}</style>"
+    ));
+    daemon
+        .wait_for(Duration::from_secs(10), |r| {
+            (r.title.as_deref() == Some("resize") && r.corner == Some([0, 0, 0, 255])).then_some(())
+        })
+        .expect("initial black frame");
+    // Transposing keeps the byte count unchanged but requires a taller framebuffer.
+    daemon.send("SIZE 97 160");
     let resized = daemon.wait_for(Duration::from_secs(10), |r| {
-        r.last_frame.filter(|&(_, w, h)| (w, h) == (213, 109))
+        r.last_frame.filter(|&(_, w, h)| (w, h) == (97, 160))
     });
     assert!(resized.is_some(), "{}", daemon.stderr_text());
+    assert_eq!(
+        Records::from_output(&daemon.output).corner,
+        Some([42, 42, 42, 255])
+    );
     // Let any resize-related layout and font changes finish before checking idle.
     daemon.wait_for(Duration::from_millis(500), |_| None::<()>);
     let settled = Records::from_output(&daemon.output).frames;
