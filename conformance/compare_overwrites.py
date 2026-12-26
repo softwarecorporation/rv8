@@ -1,9 +1,10 @@
-"""Compare parsed attribute overwrites or text edits in two RV8 builds and Chromium."""
+"""Compare parsed attribute overwrites, text edits or textContent reads in two RV8 builds and Chromium."""
 
 import argparse
 import filecmp
 import itertools
 import json
+import os
 import struct
 import threading
 import time
@@ -14,7 +15,7 @@ from statistics import median
 
 from playwright.sync_api import sync_playwright
 
-from compare import process_snapshot, rv8
+from compare import URL, process_snapshot, rv8
 from compare_attributes import Handler
 
 
@@ -182,17 +183,80 @@ def edit(evaluate, case):
     return ms
 
 
-def compare_offsets(binaries, orders):
+ASCII_PAIR = ['first-0123456789', 'second-ABCDEFGHI']
+READS = {
+    'one': [''.join(ASCII_PAIR)],
+    'ascii2': ASCII_PAIR,
+    'wide': [ASCII_PAIR[0], '中é🚀' * 4],
+    'low': ['\udc00abc' * 4, '日月🚀' * 4],
+    'high': ['日月🚀' * 4, 'abc\ud800' * 4],
+    'deep': ASCII_PAIR,
+    'empty': [],
+    'emptyNodes': ['', '', ''],
+    'many': [f'{i:02d}abcdef' for i in range(32)],
+}
+READ = r'''((pieces, deep, n) => {
+    const root = document.createElement('div'), links = [], expected = pieces.join('');
+    function add(parent, node) {
+        parent.appendChild(node);
+        links.push([parent, node, parent.childNodes.length-1]);
+        return node;
+    }
+    const texts = pieces.map(s => {
+        let p = root;
+        if (deep) for (let i=0; i<8; i++) p = add(p, document.createElement('span'));
+        return add(p, document.createTextNode(s));
+    });
+    if (root.textContent !== expected) throw Error('setup');
+    function read(count) {
+        let sum = 0, last;
+        const start = performance.now();
+        for (let i=0; i<count; i++) {
+            last = root.textContent;
+            sum += last.length + (last.charCodeAt(i & 31) | 0);
+        }
+        const ms = performance.now()-start;
+        if (last !== expected || root.textContent !== expected) throw Error('full string');
+        for (const [parent,node,index] of links) {
+            if (parent.childNodes[index] !== node || node.parentNode !== parent) throw Error('identity');
+        }
+        if (root.childNodes.length !== pieces.length || texts.some((t,i) => t.data !== pieces[i]))
+            throw Error('children');
+        return [ms, sum, Array.from({length:last.length}, (_,i) => last.charCodeAt(i))];
+    }
+    return JSON.stringify([read(4096), read(n)]);
+})'''
+
+
+def read_text(evaluate, case):
+    pieces = READS[case]
+    expected = units(''.join(pieces))
+    deep = json.dumps(case == 'deep')
+    runs = json.loads(evaluate(f'{READ}({json.dumps(pieces)},{deep},98304)'))
+    for n, (ms, checksum, actual) in zip((4096, 98304), runs, strict=True):
+        if actual != expected or checksum != n * len(expected) + n // 32 * sum(expected[:32]):
+            raise RuntimeError(f'{case}: wrong UTF-16 units or checksum after {n} reads')
+        if not 0 <= ms < float('inf') or (n == 98304 and not ms):
+            raise RuntimeError(f'{case}: invalid timer {ms}')
+    return ms
+
+
+def compare_text(binaries, orders, *, reads):
     if filecmp.cmp(binaries['baseline'], binaries['candidate'], shallow=False):
         raise ValueError('choose two different renderer builds')
-    url = 'data:text/html,<!doctype html><title>offset-ready</title>'
+    url = URL if reads else 'data:text/html,<!doctype html><title>offset-ready</title>'
+    fixtures, run = (READS, read_text) if reads else (EDITS, edit)
     results = defaultdict(list)
+    pids = set()
+    loads = []
     with sync_playwright() as driver:
         for i in range(18):
-            cases = list(EDITS)
+            cases = list(fixtures)
             shift = i % len(cases)
             cases = cases[shift:] + cases[:shift]
-            if i % 2:
+            # Reads reverse the second set of nine rotations. Edits alternate each round.
+            reverse = i >= len(READS) if reads else i % 2
+            if reverse:
                 cases.reverse()
             for name in orders[(i % 6 + i // 6) % 6]:
                 chrome = name == 'chromium'
@@ -203,44 +267,68 @@ def compare_offsets(binaries, orders):
                     else:
                         pid, evaluate, _ = session
                         version = binaries[name]
-                    if evaluate('document.title') != 'offset-ready':
+                    if pid in pids:
+                        raise RuntimeError(f'reused renderer PID {pid}')
+                    pids.add(pid)
+                    if not reads and evaluate('document.title') != 'offset-ready':
                         raise RuntimeError('navigation failed')
                     time.sleep(0.25)
                     before = renderer_rss(pid)
-                    sample = {case: edit(evaluate, case) for case in cases}
+                    sample = {case: run(evaluate, case) for case in cases}
                     start = time.monotonic()
                     time.sleep(0.25)
                     after = renderer_rss(pid)
-                    time.sleep(max(0, 1 - (time.monotonic() - start)))
+                    # The read protocol waits another 750 ms after sampling RSS.
+                    time.sleep(0.75 if reads else max(0, 1 - (time.monotonic() - start)))
                     settled = renderer_rss(pid)
-                    if (chrome and get_pid() != pid) or evaluate('document.title') != 'offset-ready':
-                        raise RuntimeError('renderer or page changed')
+                    if chrome and get_pid() != pid:
+                        raise RuntimeError('renderer changed')
+                    if not reads and evaluate('document.title') != 'offset-ready':
+                        raise RuntimeError('page changed')
                 sample['total'] = sum(sample.values())
-                sample['growth_250ms'] = after - before
-                sample['growth_1s'] = settled - before
+                if reads:
+                    loads.append(os.getloadavg()[0])
+                    sample.update(before=before, after=after, settled=settled, growth=settled - before)
+                else:
+                    sample.update(growth_250ms=after - before, growth_1s=settled - before)
                 print(i + 1, name, version, pid, before, json.dumps(sample), flush=True)
                 for key, value in sample.items():
                     results[key, name].append(value)
-    print('Median [min,max]: page ms or renderer RSS growth in MiB.')
-    print('Case, baseline, candidate, Chromium, paired candidate - baseline, lower candidate count')
-    for key in (*EDITS, 'total', 'growth_250ms', 'growth_1s'):
+
+    def stats(values):
+        return f'{median(values):.3f} [{min(values):.3f},{max(values):.3f}]'
+
+    if reads:
+        print('load', stats(loads))
+        print('Median [min,max]: page ms or renderer RSS in MiB. Growth = settled - before.')
+    else:
+        print('Median [min,max]: page ms or renderer RSS growth in MiB.')
+    print('Case, baseline, candidate, Chromium, paired candidate - baseline, lower candidate count' +
+          (', paired % change, candidate/Chromium' if reads else ''))
+    memory = ('before', 'after', 'settled', 'growth') if reads else ('growth_250ms', 'growth_1s')
+    for key in (*fixtures, 'total', *memory):
         a, b, c = (results[key, name] for name in ('baseline', 'candidate', 'chromium'))
         changes = [y - x for x, y in zip(a, b, strict=True)]
-        print(key, *(f'{median(v):.3f} [{min(v):.3f},{max(v):.3f}]' for v in (a, b, c, changes)),
-              f'lower in {sum(d < 0 for d in changes)}/{len(changes)}')
+        extra = ['-', '-'] if reads else []
+        if reads and key != 'growth':
+            extra = [stats([100 * d / x for d, x in zip(changes, a, strict=True)]),
+                     stats([y / z for y, z in zip(b, c, strict=True)])]
+        print(key, *map(stats, (a, b, c, changes)),
+              f'lower in {sum(d < 0 for d in changes)}/{len(changes)}', *extra)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('baseline')
     parser.add_argument('candidate')
-    parser.add_argument('--text-offsets', action='store_true',
-                        help='compare seven UTF-16 edit cases instead of parsed attribute writes')
+    text = parser.add_mutually_exclusive_group()
+    text.add_argument('--text-offsets', action='store_true', help='compare seven UTF-16 edit cases')
+    text.add_argument('--text-reads', action='store_true', help='compare nine textContent read cases')
     args = parser.parse_args()
     binaries = {'baseline': args.baseline, 'candidate': args.candidate}
     orders = list(itertools.permutations(('baseline', 'candidate', 'chromium')))
-    if args.text_offsets:
-        return compare_offsets(binaries, orders)
+    if args.text_offsets or args.text_reads:
+        return compare_text(binaries, orders, reads=args.text_reads)
     results = defaultdict(list)
     with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server, sync_playwright() as driver:
         threading.Thread(target=server.serve_forever, daemon=True).start()

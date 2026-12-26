@@ -545,6 +545,14 @@ The total sums the seven page timers per session. The runner prints the initial
 renderer RSS in MiB before each JSON result. Growth at 250 ms and one second
 after the suite includes warmup and checks. Neither sample measures peak RSS.
 
+To compare [detached text reads](../docs/benchmarks.md#reading-textcontent-from-detached-elements),
+replace `--text-offsets` with `--text-reads`. Each of 18 rounds rotates nine
+trees in the same order on both RV8 builds and Chromium. The second nine rounds
+reverse those rotations. Each case warms up with 4,096 reads, then times 98,304
+reads. The runner checks the full UTF-16 result, checksum, child count, node
+identity and text data after both loops. It samples RSS after 250 ms of idle
+time before the suite, 250 ms after the suite and another 750 ms later.
+
 On macOS with Python Playwright and its Chromium headless shell installed, run
 `python3 conformance/compare.py target/release/rv8-conformance-renderer`.
 Add `--engines chromium webkit firefox` to time all three Playwright browsers

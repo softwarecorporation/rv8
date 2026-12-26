@@ -485,3 +485,16 @@ These are median page times in milliseconds. The last column counts rounds where
 The paired total fell by a median 18.440 ms (range 6.220 to 26.620 ms). Renderer RSS growth after one second was 4.992 vs 5.039 MiB. The paired change ranged from −0.031 to +0.234 MiB, so this run shows no clear memory saving.
 
 To isolate the change, use the release build with `experimental-indexeddb` and the scalar edit patch above as the baseline. Apply only [the offset patch](https://github.com/softwarecorporation/servo/commit/5b5d9a2e162c6452b2902070a2ee33dd7b52feba) to that Servo checkout. Rebuild and run the [text offset comparison](../conformance/readme.md#compare-synchronous-page-work) with Playwright 1.62.0. The timers exclude navigation, setup, validation and paint.
+
+### Reading `textContent` from detached elements
+
+On an M1 Pro running macOS 26.5.1, RV8 read nine trees faster in all 18 paired rounds after [delaying the join until the second nonempty child](https://github.com/softwarecorporation/servo/commit/f3e6050294b49a81429e16fa34611b85985072da). The median paired reduction was 8.98%. The candidate still took 1.87 times as long as Chromium. Renderer RSS growth increased in 17 of 18 pairs.
+
+| Median per session | Before | After | Chromium 151 | Paired change, median [min, max] |
+| --- | ---: | ---: | ---: | ---: |
+| Sum of nine read loops (ms) | 196.655 | 179.535 | 95.600 | −17.740 [−26.900, −10.440] |
+| Renderer RSS growth (MiB) | 15.234 | 15.664 | 13.961 | +0.422 [−0.188, +0.812] |
+
+Use the `experimental-indexeddb` release build at [RV8 681fdfc](https://github.com/softwarecorporation/rv8/commit/681fdfcc0ca1e6c58376f967588bc6acb3847a96) as the baseline. Apply only the text join change to its Servo checkout and rebuild. Run the [text read comparison](../conformance/readme.md#compare-synchronous-page-work) with `--text-reads` and Playwright 1.62.0.
+
+The detached `div` has one child, two ASCII children, two mixed-width children, a lone surrogate in either child, two deep branches, no children, three empty nodes or 32 text nodes. Each timed read consumes the length and a rotating code unit from the first 32 positions. The total excludes setup, validation and navigation. RSS growth includes warmup and validation. These results measure getter loops, not page loads or peak memory.
