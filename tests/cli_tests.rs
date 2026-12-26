@@ -55,6 +55,54 @@ fn renderer_replies_to_the_assigned_tab_and_exits_on_disconnect() {
 
 #[cfg(feature = "servo-render")]
 #[test]
+fn background_navigation_resumes_with_the_new_document() {
+    with_renderer(|renderer, events| {
+        let navigate = |color: &str, script: &str| {
+            let url = format!(
+                "data:text/html,<title>{color}</title><style>html{{background:{color}}}</style><body><script>{script}</script>"
+            );
+            renderer.send(RendererMessage::Navigate { url }).unwrap();
+        };
+        navigate("red", "");
+        let initial = loop {
+            if let BrowserMessage::FrameReady { frame, .. } = events.recv().unwrap() {
+                assert_eq!(frame.pixels[..4], [0, 0, 255, 255]);
+                break frame.id;
+            }
+        };
+        renderer.send(RendererMessage::SetFrameDelivery(false)).unwrap();
+        renderer.send(RendererMessage::FrameConsumed { id: initial }).unwrap();
+        navigate("blue", "setTimeout(() => { document.title = 'ready' }, 100)");
+        let mut paused = false;
+        let mut loaded = false;
+        let mut fired = false;
+        while !loaded || !fired {
+            match events.recv().unwrap() {
+                BrowserMessage::FrameDeliveryPaused { tab_id: 4294967311 } => paused = true,
+                BrowserMessage::FrameReady { frame, .. } => {
+                    assert!(!paused, "background pixels");
+                    renderer.send(RendererMessage::FrameConsumed { id: frame.id }).unwrap();
+                }
+                BrowserMessage::LoadProgress { .. } => assert!(paused),
+                BrowserMessage::LoadComplete { .. } if paused => loaded = true,
+                BrowserMessage::TitleChanged { title, .. } if title == "ready" => fired = true,
+                _ => (),
+            }
+        }
+        renderer.send(RendererMessage::SetFrameDelivery(true)).unwrap();
+        loop {
+            if let BrowserMessage::FrameReady { frame, .. } = events.recv().unwrap() {
+                assert!(frame.id > initial);
+                assert_eq!(frame.pixels[..4], [255, 0, 0, 255]);
+                break;
+            }
+        }
+        renderer.send(RendererMessage::Shutdown).unwrap();
+    });
+}
+
+#[cfg(feature = "servo-render")]
+#[test]
 fn renderer_reports_page_changes_without_another_command() {
     with_renderer(|renderer, events| {
         let page = "data:text/html,<title>initial</title><style>html{background:red}</style>";

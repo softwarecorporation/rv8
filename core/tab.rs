@@ -68,6 +68,9 @@ pub struct Tab {
     /// Latest render frame
     render_frame: Option<CachedFrame>,
 
+    /// Multiple hide/show cycles can precede the first renderer reply.
+    pending_frame_pauses: usize,
+
     /// Loading progress (0-100)
     loading_progress: u8,
 
@@ -99,6 +102,7 @@ impl Tab {
             renderer_client,
             network,
             render_frame: None,
+            pending_frame_pauses: 0,
             loading_progress: 0,
             audible: false,
             muted: false,
@@ -255,13 +259,34 @@ impl Tab {
         };
     }
 
-    pub(crate) fn receive_frame(&mut self, frame: RenderFrame) {
-        let id = frame.id;
-        self.set_render_frame(frame);
+    pub(crate) fn set_frame_delivery(&mut self, enabled: bool) {
+        if !cfg!(feature = "servo-render") {
+            return;
+        }
+        if !enabled {
+            self.render_frame = None;
+            self.pending_frame_pauses += 1;
+        }
         let _ = self
             .renderer_client
             .tx
-            .send(crate::ipc::RendererMessage::FrameConsumed { id });
+            .send(crate::ipc::RendererMessage::SetFrameDelivery(enabled));
+    }
+
+    pub(crate) fn frame_delivery_paused(&mut self) {
+        self.pending_frame_pauses = self.pending_frame_pauses.saturating_sub(1);
+    }
+
+    pub(crate) fn receive_frame(&mut self, frame: RenderFrame) -> bool {
+        let _ = self
+            .renderer_client
+            .tx
+            .send(crate::ipc::RendererMessage::FrameConsumed { id: frame.id });
+        if self.pending_frame_pauses != 0 {
+            return false;
+        }
+        self.set_render_frame(frame);
+        true
     }
 
     /// Update render frame

@@ -111,6 +111,19 @@ impl RendererProcess {
             RendererMessage::InjectContentScripts { scripts } => {
                 self.embedder.inject_content_scripts(scripts).await;
             }
+            RendererMessage::SetFrameDelivery(enabled) => {
+                #[cfg(feature = "servo-render")]
+                {
+                    self.embedder.set_frame_delivery(enabled);
+                    if !enabled {
+                        let _ = self.browser_channel.to_browser.send(
+                            BrowserMessage::FrameDeliveryPaused { tab_id: self.tab_id },
+                        );
+                    }
+                }
+                #[cfg(not(feature = "servo-render"))]
+                let _ = enabled;
+            }
             RendererMessage::FrameConsumed { id } => {
                 #[cfg(feature = "servo-render")]
                 self.embedder.frame_consumed(id);

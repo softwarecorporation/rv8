@@ -249,11 +249,15 @@ impl Browser {
                 let tab_id = TabId(tab_id);
                 let tabs = self.tabs.read().await;
                 if let Some(tab) = tabs.get(&tab_id) {
-                    tab.lock().await.receive_frame(frame);
-                    drop(tabs);
-                    if self.active_tab().await == Some(tab_id) {
+                    let accepted = tab.lock().await.receive_frame(frame);
+                    if accepted && self.active_tab().await == Some(tab_id) {
                         self.compositor.request_frame().await;
                     }
+                }
+            }
+            BrowserMessage::FrameDeliveryPaused { tab_id } => {
+                if let Some(tab) = self.tabs.read().await.get(&TabId(tab_id)) {
+                    tab.lock().await.frame_delivery_paused();
                 }
             }
             BrowserMessage::TitleChanged { tab_id, title } => {
@@ -352,13 +356,17 @@ impl Browser {
         let renderer_channel = self.process_manager.spawn_renderer(tab_id).await?;
 
         // Create tab
-        let tab = Tab::new(
+        let mut tab = Tab::new(
             tab_id,
             url.to_string(),
             renderer_channel,
             self.network.clone(),
         )
         .await?;
+
+        if self.active_tab().await.is_some() {
+            tab.set_frame_delivery(false);
+        }
 
         // Store tab
         {
@@ -430,10 +438,16 @@ impl Browser {
         // Update active tab
         let mut active = self.active_tab.write().await;
         let was_active = *active == Some(tab_id);
-        if *active == Some(tab_id) {
+        if was_active {
             *active = tabs.keys().next().copied();
         }
+        let next = *active;
         drop(active);
+        if was_active {
+            if let Some(tab) = next.and_then(|id| tabs.get(&id)) {
+                tab.lock().await.set_frame_delivery(true);
+            }
+        }
         drop(tabs);
 
         if was_active {
@@ -536,18 +550,21 @@ impl Browser {
 
     /// Set the active tab
     pub async fn set_active_tab(&self, tab_id: TabId) -> Result<(), String> {
-        let tabs = self.tabs.read().await;
-        if !tabs.contains_key(&tab_id) {
-            return Err(format!("Tab {} not found", tab_id.0));
+        // Serialize switches without holding active_tab across a tab lock.
+        let tabs = self.tabs.write().await;
+        let next = tabs
+            .get(&tab_id)
+            .ok_or_else(|| format!("Tab {} not found", tab_id.0))?;
+        let previous = self.active_tab().await;
+        if previous != Some(tab_id) {
+            if let Some(old) = previous.and_then(|id| tabs.get(&id)) {
+                old.lock().await.set_frame_delivery(false);
+            }
+            self.compositor.clear_latest_frame().await;
+            *self.active_tab.write().await = Some(tab_id);
+            next.lock().await.set_frame_delivery(true);
         }
         drop(tabs);
-
-        let mut active = self.active_tab.write().await;
-        if *active != Some(tab_id) {
-            self.compositor.clear_latest_frame().await;
-        }
-        *active = Some(tab_id);
-        drop(active);
 
         self.extension_runtime.set_active_tab(tab_id.0);
 
@@ -648,14 +665,13 @@ impl Browser {
 
     /// Render a frame
     async fn render_frame(&self) {
-        // Get active tab
-        let active_id = match *self.active_tab.read().await {
+        // A switch must not clear the compositor between selection and submission.
+        let tabs = self.tabs.read().await;
+        let active_id = match self.active_tab().await {
             Some(id) => id,
             None => return,
         };
 
-        // Get tab's render frame
-        let tabs = self.tabs.read().await;
         if let Some(tab) = tabs.get(&active_id) {
             let frame = tab.lock().await.frame_for_display().await;
             if let Some(frame) = frame {
@@ -724,6 +740,67 @@ mod tests {
 
         let browser = Browser::new(config).await.unwrap();
         (browser, dir)
+    }
+
+    #[cfg(feature = "servo-render")]
+    #[tokio::test]
+    async fn background_tab_returns_without_presenting_stale_pixels() {
+        use crate::ipc::{self, RendererClient, RendererMessage};
+        use crate::renderer::RenderFrame;
+
+        let (mut browser, _dir) = create_test_browser().await;
+        let (first, second) = (TabId(1), TabId(2));
+        let (tx, commands) = ipc::channel().unwrap();
+        let (other, _peer) = ipc::channel().unwrap();
+        for (id, sender) in [(first, tx), (second, other)] {
+            let client = RendererClient::new(id.0, sender);
+            let tab = Tab::new(id, "about:blank".into(), client, browser.network.clone()).await.unwrap();
+            browser.tabs.write().await.insert(id, Arc::new(Mutex::new(tab)));
+        }
+        *browser.active_tab.write().await = Some(first);
+        let next = || commands.try_recv_timeout(std::time::Duration::from_secs(1)).unwrap();
+        let present = |id| {
+            let mut frame = RenderFrame::new(1, 1);
+            frame.id = id;
+            frame.pixels[0] = id as u8;
+            BrowserMessage::FrameReady { tab_id: first.0, frame }
+        };
+        browser.handle_renderer_message(present(1)).await;
+        assert!(matches!(next(), RendererMessage::FrameConsumed { id: 1 }));
+        browser.render_frame().await;
+        assert_eq!(browser.compositor.latest_frame().await.unwrap().pixels[0], 1);
+        for (id, close_active) in [(2, false), (3, true)] {
+            browser.set_active_tab(second).await.unwrap();
+            assert!(matches!(next(), RendererMessage::SetFrameDelivery(false)));
+            if close_active {
+                browser.set_active_tab(first).await.unwrap();
+                assert!(matches!(next(), RendererMessage::SetFrameDelivery(true)));
+                browser.set_active_tab(second).await.unwrap();
+                assert!(matches!(next(), RendererMessage::SetFrameDelivery(false)));
+                browser.close_tab(second).await.unwrap();
+                browser.handle_renderer_message(BrowserMessage::FrameDeliveryPaused {
+                    tab_id: first.0,
+                }).await;
+            } else {
+                browser.set_active_tab(first).await.unwrap();
+            }
+            assert_eq!(browser.active_tab().await, Some(first));
+            assert!(matches!(next(), RendererMessage::SetFrameDelivery(true)));
+            browser.render_frame().await;
+            assert!(browser.compositor.latest_frame().await.is_none());
+            // A frame sent before the pause can arrive after the tab returns.
+            browser.handle_renderer_message(present(99)).await;
+            assert!(matches!(next(), RendererMessage::FrameConsumed { id: 99 }));
+            browser.render_frame().await;
+            assert!(browser.compositor.latest_frame().await.is_none());
+            browser.handle_renderer_message(BrowserMessage::FrameDeliveryPaused {
+                tab_id: first.0,
+            }).await;
+            browser.handle_renderer_message(present(id)).await;
+            assert!(matches!(next(), RendererMessage::FrameConsumed { id: ack } if ack == id));
+            browser.render_frame().await;
+            assert_eq!(browser.compositor.latest_frame().await.unwrap().pixels[0], id as u8);
+        }
     }
 
     #[cfg(not(feature = "servo-render"))]
