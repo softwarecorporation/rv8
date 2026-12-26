@@ -156,6 +156,12 @@ detect properties at runtime, so compare matching test names across engines,
 not pass percentages. The runner requires at least 1,332 reported subtests
 across the six pages, checks each page separately and exits nonzero on failures.
 
+Variable fonts add 25 checks to those pages in RV8. The smoke suite also runs
+449 checks on ten pages for optical sizing, variation settings, font format
+specifiers and interpolation. These checks do not compare rasterized glyphs.
+Run `python3 conformance/wpt.py css/css-fonts/animations/font-variation-settings-composition.html`
+separately: 43 assertions pass and 17 CSS animation composition assertions fail.
+
 The smoke suite separately checks border-image width, slice and outset on five
 pages (1,162 assertions) and corner radii on two pages (198 assertions). To
 check composition, run the seven mixed pages too:
