@@ -354,6 +354,7 @@ MODULE_METADATA_MINIMUMS = {
     'html/semantics/scripting-1/the-script-element/module/import-meta/import-meta-resolve-importmap.html': 4,
     'html/semantics/scripting-1/the-script-element/module/import-meta/import-meta-resolve-multiple-scripts.html': 3,
     'html/semantics/scripting-1/the-script-element/module/import-meta/rv8-late-import-map.html': 6,
+    'html/semantics/scripting-1/the-script-element/module/top-level-await/rv8-late-element-error.html': 1,
     'html/semantics/scripting-1/the-script-element/module/top-level-await/sibling-imports-not-blocked.any.html': 2,
     'workers/modules/dedicated-worker-import-meta.html': 3,
     'workers/modules/shared-worker-import-meta.html': 3,
