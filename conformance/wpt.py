@@ -440,7 +440,13 @@ HEADER_MINIMUMS = {
     'fetch/api/headers/headers-structure.any.html': 8,
 }
 # A module that never loads can silently skip registering its tests.
-SEARCH_PARAMS_CONSTRUCTOR = 'url/urlsearchparams-constructor.any.html'
+SMOKE_SEARCH_PARAMS = {
+    'url/url-searchparams.any.html': 4,
+    'url/urlsearchparams-constructor.any.html': 27,
+    'url/urlsearchparams-foreach.any.html': 6,
+    'url/urlsearchparams-size.any.html': 4,
+    'url/urlsearchparams-sort.any.html': 17,
+}
 ENCODING_STREAM_MINIMUMS = {
     'encoding/streams/backpressure.any.html': 4,
     'encoding/streams/decode-attributes.any.html': 28,
@@ -721,7 +727,7 @@ SMOKE_MINIMUMS = {
     'orientation-event/motion/create-event.https.html': 1,
     'orientation-event/orientation/create-event.https.html': 1,
     'html/editing/dnd/synthetic/001.html': 16,
-    SEARCH_PARAMS_CONSTRUCTOR: 27,
+    **SMOKE_SEARCH_PARAMS,
     'html/infrastructure/urls/dynamic-changes-to-base-urls/dynamic-urls.sub.html': 19,
     'custom-elements/reactions/customized-builtins/HTMLModElement.html': 8,
     'custom-elements/reactions/customized-builtins/HTMLEmbedElement.html': 8,
@@ -1606,17 +1612,13 @@ SMOKE_MINIMUMS = {
     'webmessaging/Channel_postMessage_ports_readonly_array.any.html': 1,
 }
 SEARCH_PARAMS_MINIMUMS = {
-    'url/url-searchparams.any.html': 4,
+    **SMOKE_SEARCH_PARAMS,
     'url/urlsearchparams-append.any.html': 4,
-    SEARCH_PARAMS_CONSTRUCTOR: SMOKE_MINIMUMS[SEARCH_PARAMS_CONSTRUCTOR],
     'url/urlsearchparams-delete.any.html': 8,
-    'url/urlsearchparams-foreach.any.html': 6,
     'url/urlsearchparams-get.any.html': 2,
     'url/urlsearchparams-getall.any.html': 2,
     'url/urlsearchparams-has.any.html': 4,
     'url/urlsearchparams-set.any.html': 2,
-    'url/urlsearchparams-size.any.html': 4,
-    'url/urlsearchparams-sort.any.html': 17,
     'url/urlsearchparams-stringifier.any.html': 14,
 }
 REFLECTION_MINIMUMS = {
