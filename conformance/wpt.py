@@ -1238,7 +1238,7 @@ SMOKE_MINIMUMS = {
     'dom/nodes/Document-createAttribute.html': 36,
     'dom/nodes/attributes.html': 67,
     'dom/nodes/rv8/detached-attributes.html': 4,
-    'dom/nodes/rv8/class-tokens.html': 15,
+    'dom/nodes/rv8/class-tokens.html': 16,
     'dom/nodes/attributes-namednodemap.html': 8,
     'dom/nodes/attributes-namednodemap-cross-document.window.html': 2,
     'dom/nodes/Element-setAttribute-crbug-1138487.html': 1,
