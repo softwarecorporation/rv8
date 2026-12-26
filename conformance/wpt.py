@@ -2077,6 +2077,11 @@ ANIMATION_TYPE_MINIMUMS = {
 
 PAGE_MINIMUMS = {
     'dom/nodes/Document-createEvent.https.html': 279,
+    # --shadow-dom: each inline script registers a separate group of tests.
+    'shadow-dom/capturing-and-bubbling-event-listeners-across-shadow-trees.html': 5,
+    'shadow-dom/event-composed-path-after-dom-mutation.html': 2,
+    'shadow-dom/event-composed-path-with-related-target.html': 13,
+    'shadow-dom/event-composed-path.html': 11,
     'css/cssom/getComputedStyle-pseudo.html': 28,
     'css/css-animations/display-interpolation.html': 138,
     'css/css-display/animations/display-interpolation-none.html': 25,
