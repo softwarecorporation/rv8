@@ -1220,6 +1220,7 @@ SMOKE_MINIMUMS = {
     'svg/types/SVGElement.ownerSVGElement-02.html': 2,
     'dom/nodes/Document-getElementById.html': 18,
     'dom/nodes/DocumentFragment-getElementById.html': 5,
+    'dom/nodes/rv8-getElementById-utf16.window.html': 12,
     'dom/nodes/Element-closest.html': 29,
     'dom/nodes/ParentNode-querySelector-All.html': 1975,
     'dom/nodes/querySelector-mixed-case.html': 1,
