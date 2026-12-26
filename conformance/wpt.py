@@ -595,6 +595,7 @@ SMOKE_MINIMUMS = {
     'html/browsers/browsing-the-web/unloading-documents/unload/004.html': 1,
     'html/browsers/browsing-the-web/unloading-documents/unload/008.html': 1,
     'html/browsers/browsing-the-web/unloading-documents/unload/009.html': 1,
+    'html/browsers/browsing-the-web/unloading-documents/unload/rv8-lifecycle-events.html': 4,
     'html/browsers/browsing-the-web/unloading-documents/beforeunload-synchronous.html': 1,
     'html/browsers/browsing-the-web/unloading-documents/pagehide-on-history-forward.html': 1,
     'html/browsers/browsing-the-web/navigating-across-documents/navigation-unload-same-origin-fragment.html': 1,
