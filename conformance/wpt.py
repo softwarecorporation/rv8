@@ -1243,7 +1243,7 @@ SMOKE_MINIMUMS = {
     'dom/nodes/Document-createAttribute.html': 36,
     'dom/nodes/attributes.html': 67,
     'dom/nodes/rv8/attribute-attachment.html': 5,
-    'dom/nodes/rv8/attribute-code-units.html': 4,
+    'dom/nodes/rv8/attribute-code-units.html': 7,
     'dom/nodes/rv8/reflection.html': 11,
     'dom/nodes/rv8/detached-attributes.html': 4,
     'dom/nodes/rv8/class-tokens.html': 16,
