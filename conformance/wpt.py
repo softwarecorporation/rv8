@@ -985,6 +985,7 @@ SMOKE_MINIMUMS = {
     'css/cssom-view/scrollIntoView-smooth.html': 4,
     'css/cssom-view/scrollIntoView-horizontal-tb-writing-mode-and-rtl-direction.html': 9,
     'css/css-position/rv8-static-inline-edges.html': 2,
+    'css/css-position/rv8-float-in-relative-inline.html': 4,
     'css/cssom-view/element-scroll-arguments.html': 12,
     'css/cssom-view/window-scroll-arguments.html': 12,
     'dom/events/scrolling/instant-scroll-targets.html': 1,
