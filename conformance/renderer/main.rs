@@ -7,15 +7,18 @@ use std::io::{self, BufRead, Write};
 use std::sync::mpsc;
 use std::time::Duration;
 
-fn press(view: &mut ServoRenderer, key: NamedKey, code: Code) {
+fn press(view: &mut ServoRenderer, key: NamedKey, code: Code) -> Result<(), String> {
+    let mut result = Ok(());
     for state in [KeyState::Down, KeyState::Up] {
-        view.handle_key_event(KeyboardEvent {
+        let ack = view.key_event_and_wait(KeyboardEvent {
             state,
             code,
             key: Key::Named(key),
             ..Default::default()
         });
+        result = result.and(ack);
     }
+    result
 }
 
 fn execute(view: &mut ServoRenderer, request: Request) -> Reply {
@@ -23,15 +26,15 @@ fn execute(view: &mut ServoRenderer, request: Request) -> Reply {
         Request::Navigate(url) => view.navigate(&url)?,
         Request::Evaluate(script) => return view.evaluate_script_sync(&script),
         Request::EvaluateInHostWorld(script) => return view.evaluate_in_host_world(&script),
-        Request::Click(x, y) => view.handle_mouse_click_at(x, y),
+        Request::Click(x, y) => view.click_and_wait(x, y)?,
         Request::Type(text) => {
             for c in text.chars() {
-                view.handle_key_press(&c.to_string());
+                view.key_press_and_wait(&c.to_string())?;
             }
         }
-        Request::Delete { backward: true } => press(view, NamedKey::Backspace, Code::Backspace),
-        Request::Delete { backward: false } => press(view, NamedKey::Delete, Code::Delete),
-        Request::Tab => press(view, NamedKey::Tab, Code::Tab),
+        Request::Delete { backward: true } => press(view, NamedKey::Backspace, Code::Backspace)?,
+        Request::Delete { backward: false } => press(view, NamedKey::Delete, Code::Delete)?,
+        Request::Tab => press(view, NamedKey::Tab, Code::Tab)?,
     }
     Ok(String::new())
 }

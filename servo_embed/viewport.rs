@@ -296,7 +296,10 @@ fn viewport_thread(
                 let _ = reply.send(result);
             }
             Ok(ViewportCmd::Click { x, y }) => {
-                renderer.handle_mouse_click_at(x, y);
+                if let Err(error) = renderer.click_and_wait(x, y) {
+                    report(&errors, error);
+                    changed = true;
+                }
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 if pending.is_none() {

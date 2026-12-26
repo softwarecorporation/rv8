@@ -929,6 +929,13 @@ impl ServoRenderer {
     /// Moves the mouse to a point of the page, then presses and releases the
     /// left button there. The point is in device pixels from the top left.
     pub fn handle_mouse_click_at(&mut self, x: f32, y: f32) {
+        if let Err(error) = self.click_and_wait(x, y) {
+            eprintln!("[rv8] {error}");
+        }
+    }
+
+    /// Reports an uncertain outcome if the page does not acknowledge mouse-up.
+    pub fn click_and_wait(&mut self, x: f32, y: f32) -> Result<(), String> {
         use embedder_traits::{
             InputEvent, MouseButton, MouseButtonAction, MouseButtonEvent, MouseMoveEvent,
             WebViewPoint,
@@ -944,22 +951,24 @@ impl ServoRenderer {
                 )))
             };
             button(MouseButtonAction::Down);
-            self.wait_for_input(webview, button(MouseButtonAction::Up));
+            self.wait_for_input(webview, button(MouseButtonAction::Up), "click")?;
         }
+        Ok(())
     }
 
     /// Waits until the page has handled the input event `id`. The page keeps
     /// an input event until its next frame, so a key or a click that was
     /// passed to it is not answered at once: what the page shows was read
     /// before the key arrived, and a second key was sent for the same purpose.
-    /// A page that does not handle the event in time is left be.
-    fn wait_for_input(&self, webview: &WebView, id: InputEventId) {
+    /// A timeout does not cancel the event. Never resend it automatically.
+    fn wait_for_input(&self, webview: &WebView, id: InputEventId, kind: &str) -> Result<(), String> {
         let pending = &self.delegate.pending_input;
         pending.set(Some(id));
         self.tick();
         webview.paint();
-        let _ = self.pump_until(|| pending.get().is_none(), Duration::from_secs(3));
+        let result = self.pump_until(|| pending.get().is_none(), Duration::from_secs(3));
         pending.set(None);
+        result.map_err(|_| format!("{kind} acknowledgement timed out after 3s; outcome uncertain, do not retry automatically"))
     }
 
     /// Reads what the page draws now: each control and heading with its role,
@@ -985,6 +994,13 @@ impl ServoRenderer {
 
     /// Presses and releases a character key.
     pub fn handle_key_press(&mut self, key: &str) {
+        if let Err(error) = self.key_press_and_wait(key) {
+            eprintln!("[rv8] {error}");
+        }
+    }
+
+    /// Releases the key even if the page did not acknowledge key-down.
+    pub fn key_press_and_wait(&mut self, key: &str) -> Result<(), String> {
         use keyboard_types::{Code, Key, KeyState, KeyboardEvent, Modifiers};
         let code = match key.as_bytes() {
             [letter] if letter.is_ascii_alphabetic() => {
@@ -998,23 +1014,34 @@ impl ServoRenderer {
         };
         let mut modifiers = Modifiers::empty();
         modifiers.set(Modifiers::SHIFT, matches!(key.as_bytes(), [b'A'..=b'Z']));
+        let mut result = Ok(());
         for state in [KeyState::Down, KeyState::Up] {
-            self.handle_key_event(KeyboardEvent {
+            let ack = self.key_event_and_wait(KeyboardEvent {
                 state,
                 key: Key::Character(key.into()),
                 code,
                 modifiers,
                 ..Default::default()
             });
+            result = result.and(ack);
         }
+        result
     }
 
     pub fn handle_key_event(&mut self, event: keyboard_types::KeyboardEvent) {
+        if let Err(error) = self.key_event_and_wait(event) {
+            eprintln!("[rv8] {error}");
+        }
+    }
+
+    /// Reports an uncertain outcome if the page does not acknowledge this event.
+    pub fn key_event_and_wait(&mut self, event: keyboard_types::KeyboardEvent) -> Result<(), String> {
         use embedder_traits::{InputEvent, KeyboardEvent};
         if let Some(webview) = &self.webview {
             let pressed = webview.notify_input_event(InputEvent::Keyboard(KeyboardEvent::new(event)));
-            self.wait_for_input(webview, pressed);
+            self.wait_for_input(webview, pressed, "key")?;
         }
+        Ok(())
     }
 
     #[cfg(all(target_os = "macos", feature = "servo-render"))]

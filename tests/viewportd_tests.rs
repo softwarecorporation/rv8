@@ -146,6 +146,7 @@ struct Records {
     url: Option<String>,
     /// The last page read.
     page_read: Option<serde_json::Value>,
+    error_before_read: Option<String>,
     /// The last failure the engine reported.
     error: Option<String>,
 }
@@ -218,6 +219,7 @@ impl Records {
                             break;
                         };
                         if magic == b"RV8J" {
+                            records.error_before_read = records.error.clone();
                             records.page_read = serde_json::from_slice(text).ok();
                         } else {
                             records.error = Some(String::from_utf8_lossy(text).into_owned());
@@ -542,6 +544,33 @@ fn wait_for_title(daemon: &mut Daemon, title: &str) -> Result<(), String> {
             Records::from_output(&daemon.output)
         )
     })
+}
+
+#[test]
+fn slow_click_reports_uncertainty_before_a_queued_read_and_quit() {
+    let mut daemon = Daemon::start(&[]);
+    daemon.send(concat!(
+        "NAV data:text/html,<title>ready</title><button style='width:100px;height:60px'>click</button>",
+        "<script>document.querySelector('button').onclick=()=>{",
+        "const end=Date.now()+3800;while(Date.now()<end){}document.title='handled'}</script>"
+    ));
+    wait_for_title(&mut daemon, "ready").expect("button drawn");
+    daemon.send("CLICK 30 25\nREAD\nQUIT");
+    let (read, error) = daemon
+        .wait_for(Duration::from_secs(12), |records| {
+            Some((
+                records.page_read.clone()?,
+                records.error_before_read.clone(),
+            ))
+        })
+        .expect("the queued read completed");
+    assert_eq!(daemon.quit(), Some(0));
+    assert_eq!(read["title"], "handled");
+    let error = error.expect("the click timeout must reach the host before the read");
+    assert!(
+        error.contains("click") && error.contains("uncertain"),
+        "{error}"
+    );
 }
 
 /// A load that never finishes is reported to the host within the limit, the

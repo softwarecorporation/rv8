@@ -222,6 +222,12 @@ fn main() {
     let mut last_find_active: u32 = u32::MAX;
     let mut last_link_url = String::new();
 
+    let write_events = || {
+        for event in viewport.take_events() {
+            let _ = write_error(&mut io::stdout().lock(), &event);
+        }
+    };
+
     for cmd in cmd_rx {
         match cmd {
             Cmd::Quit => return,
@@ -233,17 +239,22 @@ fn main() {
             Cmd::FindInPage { query, forward } => viewport.find_in_page(&query, forward),
             Cmd::FindStop => viewport.find_stop(),
             Cmd::Click { x, y } => viewport.click_at(x, y),
-            Cmd::Read => match viewport.read_page().and_then(|read| {
-                serde_json::to_string(&read)
-                    .map_err(|error| format!("cannot encode a page read: {error}"))
-            }) {
-                Ok(json) => {
-                    if let Err(error) = write_page_read(&mut io::stdout().lock(), &json) {
-                        eprintln!("[rv8] viewportd: cannot write a page read: {error}");
+            Cmd::Read => {
+                let result = viewport.read_page();
+                // Earlier commands can report errors while this read blocks the Updated handler.
+                write_events();
+                match result.and_then(|read| {
+                    serde_json::to_string(&read)
+                        .map_err(|error| format!("cannot encode a page read: {error}"))
+                }) {
+                    Ok(json) => {
+                        if let Err(error) = write_page_read(&mut io::stdout().lock(), &json) {
+                            eprintln!("[rv8] viewportd: cannot write a page read: {error}");
+                        }
                     }
+                    Err(error) => eprintln!("[rv8] viewportd: page read failed: {error}"),
                 }
-                Err(error) => eprintln!("[rv8] viewportd: page read failed: {error}"),
-            },
+            }
             Cmd::Updated => {
                 queued.store(false, Ordering::Release);
                 let snap = viewport.take_for_write();
@@ -268,10 +279,7 @@ fn main() {
                     }
                     last_favicon = snap.favicon;
                 }
-                for event in viewport.take_events() {
-                    let mut out = io::stdout().lock();
-                    let _ = write_error(&mut out, &event);
-                }
+                write_events();
                 if snap.find_matches != last_find_matches || snap.find_active != last_find_active {
                     last_find_matches = snap.find_matches;
                     last_find_active = snap.find_active;

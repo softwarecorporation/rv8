@@ -86,9 +86,14 @@ RV8_VIEWPORT_WIDTH=1280 RV8_VIEWPORT_HEIGHT=800 ./target/debug/viewportd
 | Navigate | `NAV https://example.com/` |
 | Resize | `SIZE 1280 800` |
 | Scroll | `SCROLL 0.0 120.0` (device pixels; positive `y` reveals content below) |
+| Click | `CLICK 120 80` (device pixels from the top left) |
 | Read the page | `READ` (waits for a pending load first) |
 | End as a crashed page does | `CRASH` (exit code 1) |
 | Quit | `QUIT` |
+
+`CLICK` waits up to three seconds for the page to acknowledge mouse-up. If the
+wait expires, the daemon sends `RV8E` before answering a queued `READ`. The
+click can still take effect. Check the page before deciding whether to repeat it.
 
 `SIZE` waits up to 250 ms for a visible, loaded page to paint the new layout.
 On timeout, the daemon reports `RV8E` and accepts the next command. It withholds
