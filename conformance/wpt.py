@@ -1250,6 +1250,7 @@ SMOKE_MINIMUMS = {
     'dom/nodes/rv8/attribute-code-units.html': 7,
     'dom/nodes/rv8/reflection.html': 11,
     'dom/nodes/rv8/detached-attributes.html': 4,
+    'dom/nodes/rv8/equal-attributes.html': 2,
     'dom/nodes/rv8/class-tokens.html': 16,
     'dom/nodes/attributes-namednodemap.html': 8,
     'dom/nodes/attributes-namednodemap-cross-document.window.html': 2,
