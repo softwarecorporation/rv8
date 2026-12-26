@@ -1100,6 +1100,7 @@ SMOKE_MINIMUMS = {
     'dom/nodes/insertion-removing-steps/Node-appendChild-script-and-iframe.html': 4,
     'dom/nodes/insertion-removing-steps/insertion-removing-steps-script.window.html': 1,
     'html/semantics/scripting-1/the-script-element/change-src-attr-prepare-a-script.html': 1,
+    'dom/nodes/Document-createElement.html': 147,
     'dom/nodes/Document-createElement-namespace.html': 51,
     'dom/nodes/Document-createElementNS.html': 596,
     'dom/nodes/rv8-element-local-name.html': 2,
