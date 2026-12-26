@@ -292,6 +292,24 @@ for workload in receiver-pairs named-spans receiver-pool; do
 done
 ```
 
+### Single-class `closest()` calls take less time
+
+For a single class selector, RV8 walks the ancestors and checks the class directly. Other selectors still use the general matcher. Across ten alternating release pairs on an M1 Pro, **32,768 checked calls took 23.34 ms before and 12.69 ms after**. Every pair finished sooner. Mixed selectors and loaded renderer memory showed no clear improvement.
+
+| Work in the page | Page ms before → after [min, max] | Host ms before → after | Loaded RSS MiB before → after |
+| --- | --- | --- | --- |
+| Single-class `closest()` | 23.34 [22.73, 33.92] → 12.69 [12.47, 20.01] | 23.57 → 12.88 | 77.74 → 77.77 |
+| 16,000 mixed `querySelector()`, `matches()` and `closest()` calls | 5.50 [5.28, 9.70] → 5.47 [5.38, 9.06] | 5.73 → 5.71 | 77.65 → 77.70 |
+
+Each sample warms a fresh renderer. The single-class test checks every result on shallow and deep nodes, then swaps which ancestor matches halfway through. Both clocks exclude construction of the detached tree. The host time includes changing the classes and returning the result. Neither test measures page load or paint.
+
+Build [RV8 cabe2df](https://github.com/softwarecorporation/rv8/commit/cabe2dfd308787205e82edc89f08ab4007dbeee8) with its recorded Servo pin for `$before`. For `$after`, apply only the [single-class matcher](https://github.com/softwarecorporation/servo/commit/fae01664ff2bcdd7e867fd31612046a3ea430978) to that pin and rebuild. Run both with the same harness:
+
+```sh
+python3 conformance/compare.py "$after" --closest-class --baseline "$before"
+python3 conformance/compare.py "$after" --selectors --baseline "$before"
+```
+
 ### Editing one row no longer rebuilds all 4,096 blocks
 
 On an M1 Pro the checked row edits took **6.51 ms instead of 22.13 ms**. The host waited 50.44 ms instead of 65.41 ms, including building and removing the rows. Both clocks improved in all ten pairs. A separate CPU profile of repeated first-row edits found 820 samples under full box-tree construction before the change and none after it. The engine still places the siblings, but rebuilds only the edited block when it has a single text run and no other box damage.
