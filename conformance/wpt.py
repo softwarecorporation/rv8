@@ -1514,6 +1514,13 @@ REFLECTION_MINIMUMS = {
 URL_MINIMUMS = {
     'url/a-element.html': 889,
     'url/a-element-origin.html': 402,
+    'url/a-element-origin-xhtml.xhtml': 402,
+    'url/historical.any.html': 8,
+    'url/idlharness.any.html': 77,
+    'url/IdnaTestV2-removed.any.html': 21,
+    'url/javascript-urls.window.html': 6,
+    'url/toascii.window.html': 784,
+    'url/urlencoded-parser.any.html': 105,
     'html/semantics/links/links-created-by-a-and-area-elements/non-parsable-url-getter-setter.window.html': 38,
     'url/url-constructor.any.html?include=file': 137,
     'url/url-constructor.any.html?include=javascript': 13,

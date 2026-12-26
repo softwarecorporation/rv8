@@ -287,8 +287,11 @@ The runner rejects incomplete reports, including a missing second port test.
 `--offscreen` runs 32 checks on five OffscreenCanvas pages, including 2D and
 WebGL contexts, resize, bitmap transfer and a round trip through a blob worker.
 The constructor and structured clone transfer-error pages also run in smoke.
-`--urls` runs 3,747 checks across 20 pages for construction, origin, static
+`--urls` runs 5,150 checks across 27 pages for construction, origin, static
 parsing, JSON serialization and setters on URL objects, anchors and areas.
+It also covers XHTML anchor origins, IDNA, JavaScript URLs, historical and
+IDL checks, and form decoding through URLSearchParams, Request and Response.
+The `.any.js` pages run in a window only.
 Smoke also checks live base URL changes using `www.localhost` as the distinct
 loopback host for `{{domains[www]}}`.
 The runner checks the variant list and each subset's minimum count so loading
