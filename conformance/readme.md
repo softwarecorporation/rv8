@@ -330,14 +330,12 @@ The suite excludes whole pages rather than filtering individual subtests:
 
 ### DOM collections
 
-`--collections` runs 111 checks across 19 static window pages.
-`COLLECTION_MINIMUMS` lists each page's minimum report size. The suite includes
-all nine testharness HTML pages in `dom/collections`, its
-`HTMLCollection-live-mutations.window.js` wrapper, and
-`dom/nodes/NodeList-live-mutations.window.html` and `NodeList-Iterable.html`.
-It also covers seven `dataset` pages under `html/dom/elements/global-attributes`.
-The three `.window.js` sources have no `META` directives or custom headers.
-They use the runner's standard window wrapper without extra dependencies.
+`--collections` runs 461 checks across 73 pages. `COLLECTION_MINIMUMS` lists
+each page's minimum report size. The suite includes all testharness pages in
+`dom/collections` and `dom/lists`. It checks `classList` argument conversion,
+`blocking` tokens on link, script and style elements, live `getElementsByClassName`
+results after class and tree mutations, and `childNodes` after removal and
+replacement. The `dom/nodes` pages also run under `--dom-nodes`.
 
 The checks cover live mutations, iteration, indexed and named property
 descriptors, assignment, deletion, expandos, `DOMStringMap`, and `NamedNodeMap`.
@@ -345,12 +343,9 @@ descriptors, assignment, deletion, expandos, `DOMStringMap`, and `NamedNodeMap`.
 testharness scripts or completion report. Running that crash-only page here
 would test a missing reporter, not whether the browser crashes.
 
-Firefox 153.0 and WebKit 26.5 pass all 111 checks. Chromium 151.0.7922.34
-reports 110 passes and one failure in `HTMLCollection-as-prototype.html`,
-`HTMLCollection as a prototype and setting own properties`. Assignment through
-an object whose prototype is an HTMLCollection returns the named element
-instead of the expected own property value `"foo"`. The suite retains that
-failure rather than excluding the page.
+Chromium 151.0.7922.34 reports 456 passes and five failures: assignment through
+an `HTMLCollection` prototype, namespace collection invalidation, `document.all`
+collection identity, and deferred and module scripts in SVG documents.
 
 `--storage-properties` runs 64 checks on seven Web Storage pages. It exercises
 the same WebIDL property hooks through `localStorage` and `sessionStorage`,
