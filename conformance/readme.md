@@ -529,6 +529,12 @@ Loaded RSS retains all six measured elements, including the removed subtree.
 For example, run `python3 conformance/compare.py target/release/rv8-conformance-renderer --selectors --engines chromium webkit firefox`.
 Short page times can fall within one browser clock tick and report zero.
 
+Run `python3 conformance/compare.py target/release/rv8-conformance-renderer --closest-class --baseline /path/to/older-renderer`
+for 512 warmup calls and two timed batches of 16,384 `closest()` calls each.
+Each batch checks shallow and deep hits by identity and misses against `null`.
+Class replacement swaps hits and misses between batches. Only host time includes
+the writes. Both timers exclude detached tree construction.
+
 Use `--events` for 50 warmup and 20,000 timed real `new Event()` constructions.
 Each iteration checks unique identity, the Event prototype, a distinct type,
 alternating initialization flags, initial dispatch state, and cancellation.
