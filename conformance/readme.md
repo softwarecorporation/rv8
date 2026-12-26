@@ -410,7 +410,7 @@ The suite excludes whole pages rather than filtering individual subtests:
 
 ### DOM collections
 
-`--collections` runs 532 checks across 85 pages. `COLLECTION_MINIMUMS` lists
+`--collections` runs 546 checks across 88 pages. `COLLECTION_MINIMUMS` lists
 each page's minimum report size. The suite includes all testharness pages in
 `dom/collections` and `dom/lists`. It checks `classList` argument conversion,
 `blocking` tokens on link, script and style elements, live `getElementsByClassName`
@@ -422,14 +422,19 @@ replacement. It also checks collection identity and whether a retained
 The checks cover live mutations, iteration, indexed and named property
 descriptors, assignment, deletion, expandos, `DOMStringMap`, and `NamedNodeMap`.
 They include selection changes in `<select>`, named options and the WebIDL
-legacy platform object tests for `GetOwnProperty` and `Set`.
+legacy platform object tests for `DefineOwnProperty`, `GetOwnProperty` and `Set`.
+Four local regressions cover prototype-hidden option names, expando precedence,
+indexed descriptors on `select.options` and numeric names on `dataset`.
+Six more check named properties and getter receivers when script replaces,
+removes or restores the prototype of `HTMLCollection` and `HTMLOptionsCollection`.
 `childnodes-messagechannel-crash.html` is excluded because it has no
 testharness scripts or completion report. Running that crash-only page here
 would test a missing reporter, not whether the browser crashes.
 
-Chromium 151.0.7922.34 reports 456 passes and five failures: assignment through
+Chromium 151.0.7922.34 reports 540 passes and six failures: assignment through
 an `HTMLCollection` prototype, namespace collection invalidation, `document.all`
-collection identity, and deferred and module scripts in SVG documents.
+collection identity, redefining a hidden option name, and deferred and module
+scripts in SVG documents.
 
 `--storage-properties` runs 64 checks on seven Web Storage pages. It exercises
 the same WebIDL property hooks through `localStorage` and `sessionStorage`,
