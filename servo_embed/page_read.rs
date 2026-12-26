@@ -26,7 +26,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
 
   function roleOf(element, tag) {
     var role = element.getAttribute('role');
-    if (role) return String(role).trim().toLowerCase();
+    if (role) return String(role).trim().toLowerCase().toWellFormed();
     if (tag === 'a') return element.hasAttribute('href') ? 'link' : '';
     if (tag === 'button') return 'button';
     if (tag === 'textarea') return 'textbox';
@@ -51,7 +51,9 @@ pub const SCRIPT: &str = r#"function (width, height) {
       if (BUTTON_TYPES[inputType(element)]) return clean(element.value);
       return clean(element.getAttribute('placeholder'));
     }
-    return clean(element.textContent).slice(0, 200);
+    // Keep the 200-unit limit without cutting a surrogate pair in half.
+    var text = clean(element.textContent);
+    return text.slice(0, text.codePointAt(199) > 0xffff ? 199 : 200);
   }
 
   var items = [];
@@ -96,7 +98,8 @@ pub const SCRIPT: &str = r#"function (width, height) {
     if (!(x < width && x + w > 0)) return;
     items.push({
       role: role,
-      name: nameOf(element, tag),
+      // The host decodes JSON strings into UTF-8, including page-supplied labels.
+      name: nameOf(element, tag).toWellFormed(),
       tag: tag,
       x: x,
       y: y,
@@ -126,7 +129,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
   }
 
   visit(document.body);
-  return JSON.stringify({ title: document.title, elements: items });
+  return JSON.stringify({ title: document.title.toWellFormed(), elements: items });
 }"#;
 
 /// One control or piece of text that a page draws.

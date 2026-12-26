@@ -583,6 +583,34 @@ fn wait_for_title(daemon: &mut Daemon, title: &str) -> Result<(), String> {
 }
 
 #[test]
+fn page_read_keeps_complete_characters_at_the_label_limit() {
+    let mut daemon = Daemon::start(&[]);
+    daemon.send(concat!(
+        "NAV data:text/html,<title>labels</title><h1></h1><h1></h1><h1></h1><script>",
+        "const h=document.querySelectorAll('h1'),rocket=String.fromCodePoint(0x1f680);",
+        "h[0].textContent='a'.repeat(198)+rocket+'x';",
+        "h[1].textContent='b'.repeat(199)+rocket+'x';",
+        "h[2].textContent='c'+String.fromCharCode(0xd800)+'d'</script>"
+    ));
+    wait_for_title(&mut daemon, "labels").expect("headings drawn");
+    daemon.send("READ");
+    let result = daemon.wait_for(Duration::from_secs(10), |records| {
+        records
+            .page_read
+            .clone()
+            .map(Ok)
+            .or_else(|| records.error.clone().map(Err))
+    });
+    assert_eq!(daemon.quit(), Some(0));
+    let read = result
+        .expect("page read completed")
+        .expect("valid page read");
+    assert_eq!(read["items"][0]["name"], format!("{}🚀", "a".repeat(198)));
+    assert_eq!(read["items"][1]["name"], "b".repeat(199));
+    assert_eq!(read["items"][2]["name"], "c\u{fffd}d");
+}
+
+#[test]
 fn slow_click_reports_uncertainty_before_a_queued_read_and_quit() {
     let mut daemon = Daemon::start(&[]);
     daemon.send(concat!(
