@@ -546,9 +546,11 @@ STREAM_MINIMUMS = {
 }
 
 SMOKE_REFLECTION = {
+    'html/dom/reflection-embedded.html': 8922,
     'html/dom/reflection-forms-weekmonth.html': 1579,
     'html/dom/reflection-forms.html': 8271,
     'html/dom/reflection-grouping.html': 5358,
+    'html/dom/reflection-obsolete.html': 2621,
     'html/dom/reflection-tabular.html': 6116,
 }
 
@@ -1370,6 +1372,8 @@ SMOKE_MINIMUMS = {
     'html/semantics/embedded-content/the-img-element/update-src-complete.html': 1,
     'html/semantics/embedded-content/the-img-element/not-rendered-dimension-getter.html': 1,
     'html/semantics/embedded-content/the-audio-element/audio_constructor.html': 11,
+    'html/obsolete/requirements-for-implementations/the-marquee-element-0/marquee-scrollamount.html': 3,
+    'html/obsolete/requirements-for-implementations/the-marquee-element-0/marquee-scrolldelay.html': 4,
     'html/obsolete/requirements-for-implementations/other-elements-attributes-and-apis/document-color-01.html': 6,
     'html/obsolete/requirements-for-implementations/other-elements-attributes-and-apis/document-color-02.html': 7,
     'html/obsolete/requirements-for-implementations/other-elements-attributes-and-apis/document-color-03.html': 7,
@@ -1733,10 +1737,8 @@ SEARCH_PARAMS_MINIMUMS = {
 }
 REFLECTION_MINIMUMS = {
     **SMOKE_REFLECTION,
-    'html/dom/reflection-embedded.html': 8922,
     'html/dom/reflection-metadata.html': 3110,
     'html/dom/reflection-misc.html': 4877,
-    'html/dom/reflection-obsolete.html': 2621,
     'html/dom/reflection-sections.html': 5604,
     'html/dom/reflection-text.html': 10202,
 }
