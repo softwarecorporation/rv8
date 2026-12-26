@@ -513,6 +513,20 @@ For 65,536 fresh returns, median renderer RSS growth fell from 13,240 KiB [12,17
 
 To isolate the change, build the same release renderer twice, applying only the linked callback code generation change to the second build. The measured binaries had SHA-256 prefixes `88f95dc29649` and `3e3544ae9f6c`. They were experimental builds, not a comparison between two RV8 releases.
 
+### Signed integer getters avoid a conversion
+
+[Returning the tagged integer directly to V8](https://github.com/softwarecorporation/servo/commit/20f13dcdfc0af1217eee4360253818b20cddc612) saved about four nanoseconds per read. All three integer cases improved in 12 of 12 pairs. Neither boolean control showed a consistent difference.
+
+| Median ns per read | Before | After | Paired time change, median [min, max] |
+| --- | ---: | ---: | ---: |
+| `nodeType` | 78.37 | 73.94 | −5.57% [−7.66, −4.43] |
+| `childElementCount`, 128 children | 77.31 | 72.85 | −5.98% [−7.08, −1.93] |
+| `Text.length` | 76.60 | 72.49 | −5.42% [−7.47, −4.15] |
+| `isConnected`, attached | 74.09 | 73.76 | −0.44% [−2.38, +1.20] |
+| `isConnected`, detached | 72.71 | 72.19 | −0.77% [−2.65, +1.25] |
+
+The [getter comparison](../conformance/readme.md#compare-synchronous-page-work) used the same M1 Pro and baseline as the listener test. Only the signed return patch differed (candidate SHA-256 prefix `7200a7537378`). Each sample takes the median of three batches of 524,288 checked reads. The timers exclude navigation and the checks for other numeric types, invalid receivers and isolated script worlds. This run did not measure memory or full-page latency.
+
 ### Two cached receivers help when getters switch between nodes
 
 V8 getters used to look up the native receiver again whenever the node changed. Keeping [two receivers](https://github.com/softwarecorporation/servo/commit/6f5f63fc411d5c529fe72847ed8a6ed7883f05ac) cut the page time for random `firstChild` reads across two parents in all 12 M1 Pro pairs. The median paired saving was **5.72%** (range 2.77–8.22%). Renderer CPU time fell in all 12 pairs too, by 5.14% at the median.
@@ -641,3 +655,18 @@ On an M1 Pro running macOS 26.5.1, RV8 read nine trees faster in all 18 paired r
 Use the `experimental-indexeddb` release build at [RV8 681fdfc](https://github.com/softwarecorporation/rv8/commit/681fdfcc0ca1e6c58376f967588bc6acb3847a96) as the baseline. Apply only the text join change to its Servo checkout and rebuild. Run the [text read comparison](../conformance/readme.md#compare-synchronous-page-work) with `--text-reads` and Playwright 1.62.0.
 
 The detached `div` has one child, two ASCII children, two mixed-width children, a lone surrogate in either child, two deep branches, no children, three empty nodes or 32 text nodes. Each timed read consumes the length and a rotating code unit from the first 32 positions. The total excludes setup, validation and navigation. RSS growth includes warmup and validation. These results measure getter loops, not page loads or peak memory.
+
+### Reading rendered text no longer allocates a list per subtree
+
+On a 400-row page, [collecting rendered text in tree order](https://github.com/softwarecorporation/servo/commit/04979c6609c4d686e0f616d37e844c9ba06508d3) reduced `innerText` time in every pair. The saving grew from **15% to 31%** when each row had eight nested spans instead of one. The `textContent` control did not show the same pattern.
+
+| Median µs per iteration | Before | After | Paired time change, median [min, max] |
+| --- | ---: | ---: | ---: |
+| Read, one span | 121.48 | 103.15 | −15.04% [−18.79, −13.46] |
+| Read, eight spans | 214.65 | 148.28 | −30.58% [−33.68, −29.59] |
+| Change one letter and read, one span | 222.50 | 205.13 | −8.56% [−12.16, −4.98] |
+| `textContent`, one span | 11.83 | 11.83 | −0.28% [−3.62, +2.31] |
+
+The [rendered text comparison](../conformance/readme.md#compare-synchronous-page-work) used eight release pairs on the M1 Pro, macOS 26.5.1. Start with [RV8 0c8c6bb](https://github.com/softwarecorporation/rv8/commit/0c8c6bbaefa37e01337217b324dbe2b37b9d5aea) and apply only the linked change to its Servo pin. The edit case includes layout. A separate `offsetWidth` control after edits also improved, so the entire edit saving cannot be attributed to text collection.
+
+All 192 timed batches matched the expected strings or widths. Both experimental builds incorrectly included a newline for two hidden `<br>` controls outside the timed workload. The separate line-break fix is covered by `rv8-rendered-br.window.html`. These timings exclude that fix and do not measure RSS or navigation.

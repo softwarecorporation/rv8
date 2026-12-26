@@ -631,6 +631,39 @@ Separate `void` and `fresh` probes alternate order and measure RSS growth over
 8,192 dispatches (65,536 callbacks). RSS changes are B minus A in KiB. They
 measure process residency, not peak memory or live JS objects.
 
+To [compare numeric getter returns](../docs/benchmarks.md#signed-integer-getters-avoid-a-conversion),
+use Python 3.11 or newer. Keep the 24 JSON lines for a checked replay:
+
+```sh
+python3 conformance/compare_numbers.py "$before" "$after" >numbers.jsonl 2>numbers.txt
+python3 conformance/compare_numbers.py numbers.jsonl 2>numbers-replay.txt
+python3 conformance/compare_numbers.py "$after" chromium >numbers-chromium.jsonl
+```
+
+The runner alternates launch order across 12 pairs. It checks numeric boundaries,
+receiver errors and live mutations in the page and host worlds before and after
+navigation. The Playwright references (`chromium`, `webkit`, `firefox`) run the
+page controls only. Each case warms up with 16,384 reads, then records four
+batches of 524,288 reads. The report uses the last three. The boolean getters
+serve as controls. The page timers do not include the world checks or startup.
+
+To [compare rendered text reads](../docs/benchmarks.md#reading-rendered-text-no-longer-allocates-a-list-per-subtree),
+run the same 800 × 600 page with two release renderers or use `chromium` in
+place of the second renderer:
+
+```sh
+python3 conformance/compare_inner_text.py "$before" "$after" --output text.json
+python3 conformance/compare_inner_text.py --replay text.json
+python3 conformance/compare_inner_text.py "$after" chromium --smoke --output text-smoke.json
+```
+
+Each of eight pairs uses fresh processes. The runner checks the complete text
+or box width on every iteration. The one-span fixture also tests edits, repeated
+writes and unrelated attribute changes. `--smoke` checks two pairs without a
+timing summary. Replay reports hidden line breaks separately and rejects a
+regression from an already corrected baseline. A zero-duration Chromium box
+control gets no timing comparison.
+
 To [compare native receiver lookups](../docs/benchmarks.md#two-cached-receivers-help-when-getters-switch-between-nodes),
 use two matched release renderers and Playwright Chromium on macOS. Run the
 untimed checks first:
