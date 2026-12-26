@@ -2133,9 +2133,14 @@ class Handler(BaseHTTPRequestHandler):
         elif name == SCRIPT_ELEMENT + 'json-module/module.json' and url.query.startswith('pipe='):
             # WPT treats unescaped commas as pipe argument separators. Only
             # support a single Content-Type replacement, never arbitrary pipes.
-            pipe = parse_qs(url.query, keep_blank_values=True, encoding='latin-1')['pipe'][0]
+            pipes = parse_qs(url.query, keep_blank_values=True, encoding='latin-1')['pipe']
+            if len(pipes) != 1 or not pipes[0].endswith(')'):
+                self.send_error(400)
+                return
+            pipe = pipes[0]
             tokens = list(self.server.pipe_tokenizer().tokenize(pipe))
-            if (len(tokens) != 4 or tokens[:2] != [('function', 'header'), ('argument', 'Content-Type')]
+            # The pinned tokenizer emits None for the empty final function and EOF.
+            if (tokens[3:] != [None, None] or tokens[:2] != [('function', 'header'), ('argument', 'Content-Type')]
                     or not tokens[2] or tokens[2][0] != 'argument'):
                 self.send_error(400)
                 return
