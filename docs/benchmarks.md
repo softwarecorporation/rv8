@@ -430,3 +430,20 @@ These are medians from eight rounds on an eight-core M1 Pro with 16 GiB of RAM a
 In ten separate rounds, grouping the calls by operation put the largest gap in `createAttribute`: **10.97 ms [10.04, 14.48] in RV8 versus 2.95 ms [1.90, 4.80] in Chromium**. Assigning the values took 2.17 versus 1.25 ms and attaching the nodes took 4.25 versus 1.50 ms. The full grouped run took 34.17 versus 10.15 ms. This clock runs inside the page and excludes navigation. It cannot explain the whole navigation gap.
 
 To repeat, build the linked release with [its Servo pin](https://github.com/softwarecorporation/servo/commit/0465d3dbd10e183942d079c459e880384dec071f) and `experimental-indexeddb`. Run the [current attribute harness](../conformance/readme.md#compare-synchronous-page-work) against that binary with Playwright 1.62.0.
+
+### Overwriting parsed attributes defers work until the page requests nodes
+
+The first 10,000 `setAttribute` calls took **9.95 ms before and 5.27 ms after** RV8 stopped constructing `Attr` nodes just to change a value. Every pair finished sooner. After two writes, renderer RSS growth was 5.62 MiB lower at the median of the paired differences. A page that then requested all the nodes paid much of that cost at lookup.
+
+| After parsing 3,000 rows | RV8 before | RV8 after | Chromium 151 |
+| --- | ---: | ---: | ---: |
+| First overwrite, ms | 9.95 | 5.27 | 3.45 |
+| Second overwrite, ms | 5.07 | 4.92 | 3.05 |
+| RSS growth after two writes, MiB | 9.41 | 3.81 | 8.55 |
+| Get and keep all `Attr` nodes, ms | 3.50 | 6.90 | 1.65 |
+| Third overwrite, ms | 5.13 | 5.12 | 2.85 |
+| RSS growth after the third write, MiB | 10.41 | 10.00 | 15.65 |
+
+These are medians from 12 rounds on the M1 Pro. The final paired RSS change ranged from −0.77 to +0.03 MiB. In a separate control that obtained all nodes before any writes, the first overwrite took 5.71 vs 5.33 ms and the paired differences crossed zero. These measurements cover synchronous loops and checked single-renderer snapshots, excluding navigation and paint from the timers. They do not establish a peak memory or whole-page speed improvement.
+
+To reproduce the isolated change, build [RV8 4257789](https://github.com/softwarecorporation/rv8/commit/4257789d2d2be5f0490217383a4b60f91e2715ea) with its recorded Servo pin and `experimental-indexeddb`. Apply only [the attribute overwrite patch](https://github.com/softwarecorporation/servo/commit/b426ec06a15ca707f0b9e03f87126b7cbe9b36cc) to that pin, rebuild and run the [overwrite comparison](../conformance/readme.md#compare-synchronous-page-work) with Playwright 1.62.0.

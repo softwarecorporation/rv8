@@ -491,6 +491,22 @@ operation for ten rounds after a 300-row warmup. It checks node identity after
 measuring RSS. Use `--baseline /path/to/older-renderer` instead of `--engines`
 to alternate two RV8 builds without Playwright.
 
+To isolate [when RV8 creates attribute nodes](../docs/benchmarks.md#overwriting-parsed-attributes-defers-work-until-the-page-requests-nodes),
+save both release renderers and run them alongside Playwright Chromium:
+
+```sh
+python3 conformance/compare_overwrites.py "$before" "$after"
+```
+
+Each of 12 rounds uses fresh processes for both builds and Chromium, once
+with `getAttributeNode` before the writes and once after two writes. All six
+engine orders occur twice per case. Each session warms up on 300 rows, then
+loads 3,000 fresh rows and overwrites 10,000 attributes three times. The page
+checks order, names and values after each step. Once it holds the nodes it also
+checks identity and ownership. Only the write and lookup loops are timed.
+The runner samples a single renderer's RSS 250 ms after each check, relative
+to the checked, parsed page. It rejects a changed or ambiguous renderer PID.
+
 On macOS with Python Playwright and its Chromium headless shell installed, run
 `python3 conformance/compare.py target/release/rv8-conformance-renderer`.
 Add `--engines chromium webkit firefox` to time all three Playwright browsers

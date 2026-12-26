@@ -77,6 +77,11 @@ class Handler(BaseHTTPRequestHandler):
             body = '<!doctype html><title>READY</title><main></main>'
         elif self.path == '/check':
             body = '<!doctype html><body>' + CONTROL
+        elif self.path in ('/warm', '/measured'):
+            count = 300 if self.path == '/warm' else 3000
+            markup = ''.join('<span' + ''.join(f' data-k{j}="p{i}:{j}"' for j in range(COUNTS[i % 6]))
+                             + '>row</span>' for i in range(count))
+            body = '<!doctype html><title>parsed</title><main>' + markup + '</main>'
         elif self.path in ('/parsed', '/script', '/dom'):
             markup = ''
             if self.path == '/parsed':
