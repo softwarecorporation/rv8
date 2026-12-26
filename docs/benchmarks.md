@@ -361,3 +361,32 @@ for workload in row-reflow direct-deep direct-wide; do
     python3 conformance/compare.py "$renderer" --"$workload" --engines chromium firefox webkit
 done
 ```
+
+### Cheaper font lookup helps the first layout
+
+On the M1 Pro, the [font lookup change](https://github.com/softwarecorporation/servo/commit/73f3f88e5d255891b63efaadf71b10c922c68a89) cut the time for the first layout of 4,096 monospace rows in **all ten alternating release pairs**. Servo now borrows font templates during selection, normalizes small caps before the glyph cache lookup and uses integer hashing for glyphs. The shaped-text cache still uses its original string hasher.
+
+| `--row-reflow` phase | Before ms [min, max] | After ms [min, max] |
+| --- | ---: | ---: |
+| Construct the rows | 11.87 [11.20, 19.88] | 11.74 [11.32, 17.48] |
+| First layout | 29.03 [25.68, 31.64] | 25.54 [20.47, 26.96] |
+| 30 edits and height checks | 6.51 [6.32, 7.62] | 6.95 [6.44, 7.68] |
+| Host round trip | 50.43 [47.24, 61.04] | 47.37 [42.19, 53.55] |
+
+The host finished sooner in eight pairs, but edits alone took longer in eight. Median RSS growth was 19.83 MiB on both builds. A separate mixed-script test showed no clear layout gain. These results apply to this workload, not browsing speed in general.
+
+Five rotating rounds with the same candidate show where the gap remains. RV8 finished the edits sooner than Chromium, but took longer to construct and lay out the rows. The host clock includes validation, removal and the return trip. It excludes launch, navigation and paint. The [process-count caveat](#creating-the-rows-costs-more-than-editing-them) applies to these medians too.
+
+| Engine | Construction ms | First layout ms | Edits ms | Host ms [min, max] | RSS increase MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| RV8 with font change | 12.00 | 24.49 | 6.78 | 45.97 [41.98, 55.78] | 19.84 |
+| Chromium 151 | 1.50 | 12.30 | 18.20 | 35.44 [34.98, 41.86] | 20.56 |
+| Firefox 153 | 3 | 15 | 6 | 27.30 [26.71, 28.92] | 8.70 |
+| WebKit 26.5 | 2 | 21 | 50 | 81.36 [80.71, 123.40] | unavailable |
+
+For `$before`, use the [single-text block build](#editing-one-row-no-longer-rebuilds-all-4096-blocks) described above. For `$after`, apply only the linked font change to that build. Run the same current harness on both:
+
+```sh
+python3 conformance/compare.py "$after" --row-reflow --baseline "$before"
+python3 conformance/compare.py "$after" --row-reflow --engines chromium firefox webkit
+```

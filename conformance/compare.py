@@ -3624,6 +3624,7 @@ def row_reflow(evaluate, warmup=False):
     count = 64 if warmup else 4096
     start = time.perf_counter()
     result = evaluate(r'''(count => {
+        const begin = performance.now();
         const host = document.body.appendChild(document.createElement('div'));
         const marker = document.body.appendChild(document.createElement('div'));
         try {
@@ -3633,7 +3634,9 @@ def row_reflow(evaluate, warmup=False):
                 const row = host.appendChild(document.createElement('div'));
                 row.textContent = i === 0 || i === count - 1 ? values[0] : `job ${i}: queued`;
             }
+            const built = performance.now();
             const top = host.getBoundingClientRect().top, last = host.lastElementChild;
+            const laidOut = performance.now();
             let elapsed = 0;
             for (const row of [host.firstElementChild, last]) {
                 if (host.offsetHeight !== 20 * count || marker.getBoundingClientRect().top !== top + 20 * count)
@@ -3651,10 +3654,14 @@ def row_reflow(evaluate, warmup=False):
                     throw Error('incorrect placement after row edits');
                 text.data = values[0];
             }
-            return String(elapsed);
+            return JSON.stringify([elapsed, built - begin, laidOut - built]);
         } finally { host.remove(); marker.remove(); }
     })(''' + str(count) + ')')
-    return float(result), (time.perf_counter() - start) * 1000
+    trip = (time.perf_counter() - start) * 1000
+    edits, construction, layout = json.loads(result)
+    if min(edits, construction, layout) < 0 or (not warmup and not edits > 0):
+        raise RuntimeError(f'invalid row reflow timings: {result}')
+    return edits, trip, construction, layout
 
 
 def offset_sizes(evaluate, warmup=False):
@@ -7370,6 +7377,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
     page_label, host_label = 'page', 'round trip'
     if workload == 'evaluations':
         page_label, host_label = 'page clock including automation', 'host round trips'
+    elif workload == 'row-reflow':
+        page_label, host_label = 'page edits and height checks', 'host including construction, layout and cleanup'
     elif workload == 'receiver-pool':
         page_label, host_label = 'page identity reads and checks', 'host including setup and reparenting'
     elif workload == 'token-noops':
@@ -7754,11 +7763,12 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
 
     print('Median [min, max]; all batches validated. No launch, top-level navigation or paint timing.')
     print('Summed RSS can double-count shared pages: standalone renderer vs whole headless browser.')
+    phases = {'row-phases': ROW_PHASES, 'row-reflow': ('construction', 'first layout')}.get(workload, ())
+    labels = [label + ' ms' for label in (page_label, host_label, *phases)]
+    labels.extend(('warm RSS MiB', 'loaded RSS MiB', 'RSS change MiB'))
     for name, runs in samples.items():
         print(name)
-        phase_labels = [phase + ' ms' for phase in ROW_PHASES] if workload == 'row-phases' else []
-        for label, values in zip((page_label + ' ms', host_label + ' ms', *phase_labels, 'warm RSS MiB',
-                                  'loaded RSS MiB', 'RSS change MiB'), zip(*runs)):
+        for label, values in zip(labels, zip(*runs)):
             print(f'  {label}: {median(values):.2f} [{min(values):.2f}, {max(values):.2f}]')
 
 
@@ -8087,7 +8097,7 @@ if __name__ == '__main__':
     workloads.add_argument('--text-reflow', dest='workload', action='store_const', const='text-reflow',
                            help='alternate equal-length final lines and check every layout width')
     workloads.add_argument('--row-reflow', dest='workload', action='store_const', const='row-reflow',
-                           help='change the first and last blocks and verify following sibling positions')
+                           help='time construction, first layout and checked edits of the first and last rows separately')
     workloads.add_argument('--offset-sizes', dest='workload', action='store_const', const='offset-sizes',
                            help='read a nested border box size across ancestor width changes')
     workloads.add_argument('--layout-reads', dest='workload', action='store_const', const='layout-reads',

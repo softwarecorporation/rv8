@@ -424,6 +424,11 @@ selection and checked reads separately. It groups operations into six loops
 and checks node identity as well as values. Keep the default interleaved run
 as the end-to-end comparison. A phase can fall below the browser clock's resolution.
 
+Use `--row-reflow` to separate building 4,096 connected rows, the first forced
+layout and 30 edits. Each edit alternates between one and two lines and checks
+the resulting height. The host clock includes all three phases, sibling and
+identity checks, removal and the round trip. It excludes navigation and paint.
+
 On macOS with Python Playwright and its Chromium headless shell installed, run
 `python3 conformance/compare.py target/release/rv8-conformance-renderer`.
 Add `--engines chromium webkit firefox` to time all three Playwright browsers
