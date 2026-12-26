@@ -496,6 +496,21 @@ The machine ran macOS 26.5.1 with Playwright 1.62.0. Page timers exclude navigat
 
 The same paired run on an M5 Pro compiling several engine builds showed no consistent difference. The candidate won 9 of 18 pairs, with timing differences from −538 to +499 ms. Keep build jobs off the benchmark host when checking a small change like this one.
 
+### Short mixed strings return faster on the M1 Pro
+
+The [single-pass return path](https://github.com/softwarecorporation/servo/commit/aa222c50323694c2aa986fef5079ffc8da93e709) reduced the sum of 16 getter loops in all eight M1 Pro pairs. Session medians fell from 421.425 to 382.840 ms. The median paired saving was **9.18%** (38.185 ms, range 29.630 to 47.750 ms). In eight separate pairs the candidate took 378.770 ms versus 57.100 ms for Chromium 151.
+
+| Mixed text, 131,072 reads | Before (ms) | After (ms) | Median paired saving |
+| --- | ---: | ---: | ---: |
+| `div.textContent`, 56 UTF-8 bytes | 33.135 | 26.610 | 19.86% |
+| `Text.data`, same string | 30.320 | 23.645 | 22.32% |
+
+On little-endian builds this path handles 16 through 64 UTF-8 bytes. It passes ASCII directly and decodes other UTF-8 once into stack storage. The 16-pair sweep found consistent `textContent` savings for mixed text at 16 and 64 bytes, but not at 15 or 65, or for ASCII. These boundaries belong to this implementation. Compare the same input across builds: byte lengths and UTF-16 lengths differ.
+
+The wider sweep reduced the total for 32 loops in all 16 pairs (median 7.02%). The archived run also sampled renderer RSS. The paired difference in RSS growth ranged from −1.250 to +0.094 MiB, showing no clear memory saving.
+
+Start with the **after** build from the [detached text comparison](#reading-textcontent-from-detached-elements). Apply only the single-pass return change to its Servo checkout and rebuild. Run the [short-return commands](../conformance/readme.md#compare-synchronous-page-work) with Playwright 1.62.0. The M1 Pro ran macOS 26.5.1. The runner measures page time only, excluding process startup, navigation and validation.
+
 ### Midpoint edits reuse the nearer text boundary
 
 On the M1 Pro, the median time for 2,999 one-letter edits fell from **16.985 to 9.080 ms**. The text on each side repeated `é中🚀` 512 times. RV8 finds the nearer boundary first, then searches the remaining slice for the other boundary. The mixed text and both lone-surrogate cases improved in all 18 paired rounds. Splitting and rejoining a surrogate pair still took about 36 ms.

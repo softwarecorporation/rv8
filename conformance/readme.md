@@ -581,6 +581,27 @@ identifies the active content process with a separate CPU probe after the last
 sample. Missing or ambiguous PIDs leave the corresponding memory column blank.
 The JSON lines retain each session's order, checks, raw timings and samples.
 
+For [short DOM string returns](../docs/benchmarks.md#short-mixed-strings-return-faster-on-the-m1-pro),
+use the same Python and Playwright setup. Pass two release renderers, then
+compare the candidate separately with Chromium:
+
+```sh
+python3 conformance/compare_returns.py "$before" "$after" >returns.jsonl 2>returns.tsv
+python3 conformance/compare_returns.py "$after" chromium >reference.jsonl 2>reference.tsv
+python3 conformance/compare_returns.py "$before" "$after" --sweep >sweep.jsonl 2>sweep.tsv
+```
+
+The arguments are A and B. Eight pairs repeat `AB BA BA AB` twice, starting
+a fresh process per side. Both sides rotate the same eight strings and alternate
+which getter runs first. `--sweep` adds ASCII and Latin-1 at the same 15, 16,
+64 and 65 UTF-8 byte boundaries as mixed text, rotating by five over 16 pairs.
+Each case warms up with 8,192 reads, then times 131,072 reads of a detached
+`div`'s `textContent` or its only child's `Text.data`. Each read consumes the
+length and a rotating UTF-16 code unit. The harness checks both checksums,
+all code units, node identity and retained strings across edits. The TSV shows
+median [min,max] page milliseconds and paired B minus A changes. Totals sum
+the timed loops only. Negative changes favor B.
+
 For the [midpoint text comparison](../docs/benchmarks.md#midpoint-edits-reuse-the-nearer-text-boundary),
 run the same two-build harness with Playwright Chromium:
 
