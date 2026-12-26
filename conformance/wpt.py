@@ -1317,6 +1317,7 @@ SMOKE_MINIMUMS = {
     'shadow-dom/Document-caretPositionFromPoint.tentative.html': 14,
     'shadow-dom/DocumentOrShadowRoot-prototype-elementFromPoint.html': 41,
     'input-events/rv8-composed.window.html': 4,
+    'uievents/rv8-modifiers.window.html': 40,
     'shadow-dom/event-composed.html': 9,
     'shadow-dom/rv8-event-subclasses-composed.html': 84,
     'shadow-dom/event-dispatch-order.tentative.html': 1,
