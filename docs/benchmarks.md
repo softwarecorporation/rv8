@@ -496,6 +496,22 @@ The machine ran macOS 26.5.1 with Playwright 1.62.0. Page timers exclude navigat
 
 The same paired run on an M5 Pro compiling several engine builds showed no consistent difference. The candidate won 9 of 18 pairs, with timing differences from −538 to +499 ms. Keep build jobs off the benchmark host when checking a small change like this one.
 
+### Two cached receivers help when getters switch between nodes
+
+V8 getters used to look up the native receiver again whenever the node changed. Keeping [two receivers](https://github.com/softwarecorporation/servo/commit/6f5f63fc411d5c529fe72847ed8a6ed7883f05ac) cut the page time for random `firstChild` reads across two parents in all 12 M1 Pro pairs. The median paired saving was **5.72%** (range 2.77–8.22%). Renderer CPU time fell in all 12 pairs too, by 5.14% at the median.
+
+| 393,216 checked reads, median ns per read | Before | After | Chromium 151 | Pairs faster |
+| --- | ---: | ---: | ---: | ---: |
+| `firstChild`, two random parents | 97.80 | 92.00 | 8.77 | 12/12 |
+| `firstChild`, two alternating parents | 96.44 | 92.93 | 8.39 | 11/12 |
+| `id`, two alternating parents | 156.52 | 145.00 | 19.58 | 11/12 |
+| `firstChild`, one parent | 86.47 | 87.70 | 8.65 | 4/12 |
+| `firstChild`, 8,192 parents in sequence | 173.84 | 170.16 | 9.66 | 6/12 |
+
+The random case ranged from 94.58 to 101.88 ns before and 90.51 to 95.29 ns after. Neither the single-parent nor the large walk showed a clear gain. The benchmark excludes navigation and paint and does not sample memory.
+
+To [repeat the comparison](../conformance/readme.md#compare-synchronous-page-work), build [RV8 0c8c6bb](https://github.com/softwarecorporation/rv8/commit/0c8c6bbaefa37e01337217b324dbe2b37b9d5aea) twice. Apply only the linked receiver change to its Servo pin for the second release build. The test ran on macOS 26.5.1 with Chromium 151.0.7922.34.
+
 ### Short mixed strings return faster on the M1 Pro
 
 The [single-pass return path](https://github.com/softwarecorporation/servo/commit/aa222c50323694c2aa986fef5079ffc8da93e709) reduced the sum of 16 getter loops in all eight M1 Pro pairs. Session medians fell from 421.425 to 382.840 ms. The median paired saving was **9.18%** (38.185 ms, range 29.630 to 47.750 ms). In eight separate pairs the candidate took 378.770 ms versus 57.100 ms for Chromium 151.

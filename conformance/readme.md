@@ -594,6 +594,20 @@ identifies the active content process with a separate CPU probe after the last
 sample. Missing or ambiguous PIDs leave the corresponding memory column blank.
 The JSON lines retain each session's order, checks, raw timings and samples.
 
+To [compare native receiver lookups](../docs/benchmarks.md#two-cached-receivers-help-when-getters-switch-between-nodes),
+use two matched release renderers and Playwright Chromium on macOS. Run the
+untimed checks first:
+
+```sh
+python3 conformance/compare_slots.py --check "$before" "$after"
+python3 conformance/compare_slots.py "$before" "$after" >slots.jsonl 2>slots.tsv
+```
+
+Each of 12 rounds runs all three engines with the same seed and case order.
+Each getter loop checks 393,216 results. Other cases check creation, nested
+conversions and temporary arrays. The page timer covers the loop. The renderer
+CPU sample also includes the evaluation call. Both exclude setup and navigation.
+
 For [live child list reads during tail edits](../docs/benchmarks.md#tail-edits-can-preserve-earlier-child-nodes),
 use two release renderers and Playwright Chromium:
 
