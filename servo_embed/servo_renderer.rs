@@ -2004,6 +2004,21 @@ mod tests {
                 return Err(format!("expected the fill at y={y} to end at x={boundary}"));
             }
         }
+        renderer.navigate(concat!(
+            "data:text/html,<!doctype html><style>img{width:18px;height:18px}</style>",
+            "<button> <img alt='Archive'> </button><button><img alt='Delete'></button>",
+            "<button aria-label='Save'><img alt='Disk'></button>",
+            "<button><img aria-hidden='true' alt='Hidden'></button>",
+            "<button><img style='display:none' alt='Invisible'></button>"
+        ))?;
+        let read = renderer.read_page()?;
+        let names: Vec<_> = read
+            .items
+            .iter()
+            .filter(|item| item.role == "button")
+            .map(|item| item.name.as_str())
+            .collect();
+        assert_eq!(names, ["Archive", "Delete", "Save", "", ""]);
         Ok(())
     }
 
@@ -2080,6 +2095,44 @@ mod tests {
             ("Group", "form:1"),
             ("Once", "form:1/fieldset:1/button:1"),
         ]);
+
+        // An editor's value is not a name, even through a wrapper or a label.
+        renderer.evaluate_script_sync(r#"(() => {
+            document.body.innerHTML = `<div role="group">Prefix<span contenteditable="PLAINTEXT-ONLY">PRIVATE_A</span></div>
+                <div contenteditable role="textbox"><h2>PRIVATE_B</h2>
+                    <div contenteditable="false"><span id="ref">PRIVATE_C</span>
+                    <label for="field">PRIVATE_D</label><button>PRIVATE_E</button></div></div>
+                <button aria-labelledby="ref">Send</button><input id="field" placeholder="City">
+                <div contenteditable role="textbox" aria-label="Message">PRIVATE_F</div>
+                <section role="group">PRIVATE_SLOT<button>PRIVATE_G</button></section>
+                <article contenteditable></article>
+                <div contenteditable="false"><button>Public</button></div>
+                <div role="group"><textarea id="note" placeholder="Notes">PRIVATE_INITIAL</textarea></div>
+                <button aria-labelledby="note">Save</button>`;
+            document.getElementById('note').value = 'PRIVATE_LIVE';
+            document.querySelector('section').attachShadow({mode:'open'}).innerHTML =
+                '<div contenteditable><slot></slot></div>';
+            document.querySelector('article').attachShadow({mode:'open'}).innerHTML =
+                '<button>PRIVATE_H</button>';
+        })()"#)?;
+        let read = renderer.read_page()?;
+        let names: Vec<_> = read.items.iter().map(|item| item.name.as_str()).collect();
+        assert_eq!(names, [
+            "", "", "", "", "Send", "City", "Message", "", "", "", "Public", "", "Notes", "Save",
+        ]);
+
+        renderer.evaluate_script_sync(r#"(() => {
+            document.body.innerHTML = '<section role="group">Published</section>';
+            document.querySelector('section').attachShadow({mode:'open'}).innerHTML =
+                '<slot></slot><textarea placeholder="Memo">PRIVATE_DEFAULT</textarea>';
+        })()"#)?;
+        let read = renderer.read_page()?;
+        let names: Vec<_> = read.items.iter().map(|item| item.name.as_str()).collect();
+        assert_eq!(names, ["Published", "Memo"]);
+        renderer.evaluate_script_sync("document.designMode = 'on'")?;
+        let read = renderer.read_page()?;
+        let names: Vec<_> = read.items.iter().map(|item| item.name.as_str()).collect();
+        assert_eq!(names, ["", "Memo"]);
         Ok(())
     }
 

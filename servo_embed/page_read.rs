@@ -43,6 +43,22 @@ pub const SCRIPT: &str = r#"function (width, height) {
     return '';
   }
 
+  // A noneditable island can still hold part of the editor's value.
+  function editor(node) {
+    return /^(?:true|plaintext-only)?$/i.test(node.getAttribute('contenteditable'));
+  }
+
+  function insideEditor(node) {
+    if (document.designMode === 'on') return true;
+    var remaining = 128;
+    while (node && node.nodeType === 1) {
+      if (!remaining-- || node.tagName === 'TEXTAREA' || editor(node)) return true;
+      node = node.assignedSlot || node.parentNode;
+      if (node && node.nodeType === 11) node = node.host;
+    }
+    return false;
+  }
+
   function nameOf(element, tag) {
     var name = clean(element.getAttribute('aria-label'));
     if (name) return name;
@@ -51,11 +67,25 @@ pub const SCRIPT: &str = r#"function (width, height) {
       if (BUTTON_TYPES[inputType(element)]) return clean(element.value);
       return clean(element.getAttribute('placeholder'));
     }
+    // textContent on a textarea is its initial value, not a label.
+    if (tag === 'textarea') return clean(element.getAttribute('placeholder'));
+    return null;
+  }
+
+  function textName(element, tag) {
     // Skip normalizing the tail only if the prefix also settles whether
     // the 200th UTF-16 unit starts a surrogate pair.
     var raw = element.textContent;
     var text = raw && raw.length > 256 ? clean(raw.slice(0, 256)) : '';
     if (text.length <= 200) text = clean(raw);
+    if (!text && tag === 'button') {
+      var image = element.firstElementChild;
+      if (image && image.tagName === 'IMG' && !image.nextElementSibling &&
+          clean(image.getAttribute('aria-hidden')).toLowerCase() !== 'true' &&
+          Element.prototype.checkVisibility.call(image, {visibilityProperty: true})) {
+        text = nameOf(image, 'img');
+      }
+    }
     return text.slice(0, text.codePointAt(199) > 0xffff ? 199 : 200);
   }
 
@@ -108,7 +138,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
     items.push({
       role: role,
       // The host decodes JSON strings into UTF-8, including page-supplied labels.
-      name: nameOf(element, tag).toWellFormed(),
+      name: nameOf(element, tag)?.toWellFormed(),
       tag: tag,
       x: x,
       y: y,
@@ -116,24 +146,42 @@ pub const SCRIPT: &str = r#"function (width, height) {
       height: h,
       path: pathOf()
     });
+    return items[items.length - 1];
   }
 
-  function visit(element, shadow) {
+  function visit(element, shadow, naming) {
     branch.push(element);
+    var sensitive = false;
     if (!shadow) {
       var tag = element.tagName.toLowerCase();
+      sensitive = naming && (tag === 'textarea' || editor(element));
       var role = roleOf(element, tag);
-      if (role) addItem(element, tag, role);
+      var item = role && addItem(element, tag, role);
+      if (item && item.name === undefined) naming = true;
     }
     for (var child = element.firstElementChild; child && items.length < MAX;
          child = child.nextElementSibling) {
-      visit(child);
+      if (visit(child, false, naming && !sensitive)) sensitive = true;
     }
-    // Assigned nodes were visited in light DOM. Layout excludes inactive fallback.
-    if (!shadow && items.length < MAX) {
-      var root = element.shadowRoot;
-      if (root && root.nodeType === 11) visit(root, true);
+    // textContent excludes the shadow tree, but a slot can place light DOM
+    // text (including a bare Text node) inside an editor in that tree.
+    var root = !shadow && element.shadowRoot;
+    if (root && root.nodeType === 11) {
+      if (naming && !sensitive) {
+        for (var node = element.firstChild; node; node = node.nextSibling) {
+          var slot = node.assignedSlot;
+          if (slot && insideEditor(slot)) {
+            sensitive = true;
+            break;
+          }
+        }
+      }
+      if (items.length < MAX) visit(root, true, false);
     }
+    // Only use fallback text once the walk rules out embedded editors.
+    if (child) sensitive = true;
+    if (item && item.name === undefined)
+      item.name = sensitive || insideEditor(element) ? '' : textName(element, tag).toWellFormed();
     if (positions.length === branch.length) {
       // Page getters can reparent a group after we've reused its path.
       if (!shadow && branch.length > 1 && element.parentNode !== branch[branch.length - 2])
@@ -142,6 +190,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
     }
     if (paths.length === branch.length) paths.pop();
     branch.pop();
+    return sensitive;
   }
 
   visit(document.body);
@@ -156,7 +205,8 @@ pub struct PageItem {
     pub role: String,
     /// What a person can read as the element's name: its `aria-label`, else
     /// the text of an input button or the placeholder of another input, else
-    /// the `alt` text of an image, else the element's text.
+    /// a textarea's placeholder, the `alt` text of an image, else text outside editors.
+    /// An unnamed button with a single visible image uses the image's name.
     pub name: String,
     /// The tag name, in lower case.
     pub tag: String,
