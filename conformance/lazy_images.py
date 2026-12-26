@@ -80,7 +80,7 @@ def main():
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             base = f'http://127.0.0.1:{server.server_port}'
-            with rv8(args.renderer, base + '/test.html') as (_, evaluate):
+            with rv8(args.renderer, base + '/test.html') as (_, evaluate, _):
                 check(server, evaluate, ['control'], [1, 0, 0, 0])
                 evaluate("document.getElementById('promote').loading = 'eager'")
                 check(server, evaluate, ['control', 'promote'], [1, 1, 0, 0])
@@ -90,7 +90,7 @@ def main():
                 check(server, evaluate, ['control', 'promote', 'scroll', 'new'], [1, 1, 1, 2], True)
             with server.lock:
                 server.requests.clear()
-            with rv8(args.renderer, base + '/picture.html') as (_, evaluate):
+            with rv8(args.renderer, base + '/picture.html') as (_, evaluate, _):
                 check(server, evaluate, ['selected'], [2], True)
                 if not server.prefetched:
                     raise AssertionError('picture source was not fetched before the script finished')

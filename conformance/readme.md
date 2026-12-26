@@ -457,6 +457,24 @@ layout and 30 edits. Each edit alternates between one and two lines and checks
 the resulting height. The host clock includes all three phases, sibling and
 identity checks, removal and the round trip. It excludes navigation and paint.
 
+For the [attribute comparison](../docs/benchmarks.md#creating-attribute-nodes-adds-to-the-navigation-gap),
+run these on macOS with a release renderer and Playwright browsers installed:
+
+```sh
+renderer=target/release/rv8-conformance-renderer
+python3 conformance/compare_attributes.py "$renderer" --engines chromium firefox webkit
+python3 conformance/compare_attributes.py "$renderer" --phases --engines chromium
+```
+
+The first command runs eight rounds of local navigations from a blank page.
+Each engine parses 3,000 spans or constructs them with `setAttribute` or
+`setAttributeNode`. The page verifies all 10,000 names and values before
+setting its title. A separate control checks custom element reactions,
+identity, removal, order and namespaces. The second command groups calls by
+operation for ten rounds after a 300-row warmup. It checks node identity after
+measuring RSS. Use `--baseline /path/to/older-renderer` instead of `--engines`
+to alternate two RV8 builds without Playwright.
+
 On macOS with Python Playwright and its Chromium headless shell installed, run
 `python3 conformance/compare.py target/release/rv8-conformance-renderer`.
 Add `--engines chromium webkit firefox` to time all three Playwright browsers

@@ -413,3 +413,20 @@ On an M1 Pro, ten alternating release pairs per workload used 80 fresh renderer 
 | 32,768 retained named spans | 102.922 → 102.703 | −0.219 [−0.469, +0.313] | 7/10 |
 
 For the repeatable span case, build [RV8 f37ddb1](https://github.com/softwarecorporation/rv8/commit/f37ddb14003c9535596b5f60170fb8b511086147) with its recorded pin, then apply only the [optional `is` change](https://github.com/softwarecorporation/servo/commit/65aafd02bd5ca99e440b73bbe5851c045834be58) to that pin and rebuild. Run `python3 conformance/compare.py "$after" --named-spans --baseline "$before"`. The paired change in RSS growth after 128 warmup spans was −0.195 MiB. Page time changed direction with run order. These snapshots do not measure peak or private memory.
+
+### Creating attribute nodes adds to the navigation gap
+
+[RV8 f71fc60](https://github.com/softwarecorporation/rv8/commit/f71fc602288801059a148274bf03c740ec972d5a) took longer than all three reference engines to navigate to each local page. Each page builds 3,000 spans with the same 10,000 attributes and checks the names, order and values. The first page uses markup. The second calls `setAttribute`. The third creates an `Attr`, sets its value and calls `setAttributeNode` for each write.
+
+| Engine | Markup ms | `setAttribute` ms | `Attr` ms | RSS growth in the same order, MiB |
+| --- | ---: | ---: | ---: | --- |
+| RV8 | 42.98 | 40.77 | 54.74 | 33.32 / 32.10 / 38.91 |
+| Chromium 151 | 17.18 | 19.70 | 20.82 | 23.96 / 24.20 / 24.81 |
+| Firefox 153 | 28.34 | 24.89 | 29.31 | 33.47 / 32.15 / 35.74 |
+| WebKit 26.5 | 38.95 | 19.59 | 21.76 | Unavailable |
+
+These are medians from eight rounds on an eight-core M1 Pro with 16 GiB of RAM and macOS 26.5.1. Each session starts on a blank page. The host clock stops when the navigation command returns. RV8 waits for a frame; Playwright waits for `load`. Reading the title adds a separate round trip, with medians of 0.14–0.15 ms for RV8 and 18.84–22.52 ms for WebKit. Neither measurement isolates paint. RSS growth compares snapshots after 500 ms on each page. RV8 counts one renderer, Chromium and Firefox include their child processes, and WebKit's XPC processes are outside the tree.
+
+In ten separate rounds, grouping the calls by operation put the largest gap in `createAttribute`: **10.97 ms [10.04, 14.48] in RV8 versus 2.95 ms [1.90, 4.80] in Chromium**. Assigning the values took 2.17 versus 1.25 ms and attaching the nodes took 4.25 versus 1.50 ms. The full grouped run took 34.17 versus 10.15 ms. This clock runs inside the page and excludes navigation. It cannot explain the whole navigation gap.
+
+To repeat, build the linked release with [its Servo pin](https://github.com/softwarecorporation/servo/commit/0465d3dbd10e183942d079c459e880384dec071f) and `experimental-indexeddb`. Run the [current attribute harness](../conformance/readme.md#compare-synchronous-page-work) against that binary with Playwright 1.62.0.

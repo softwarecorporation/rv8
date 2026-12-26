@@ -77,8 +77,9 @@ def rv8(binary, url=URL):
             raise RuntimeError('RV8 closed stdout without a reply')
 
         try:
-            request('Navigate', url)
-            yield proc.pid, lambda script: request('Evaluate', script)
+            navigate = partial(request, 'Navigate')
+            navigate(url)
+            yield proc.pid, partial(request, 'Evaluate'), navigate
         finally:
             proc.stdin.close()
             try:
@@ -111,7 +112,7 @@ def reference(engine, url=URL, *, blood=None):
         # WebKit's macOS XPC processes are outside this tree, so omit its RSS.
         if not blood:
             print(engine.name, browser.version)
-        yield pid, page.evaluate
+        yield pid, page.evaluate, page.goto
 
 
 def batch(evaluate, count):
@@ -7535,7 +7536,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         names = list(samples)
         offset = i % len(names)
         for name in names[offset:] + names[:offset]:
-            with runners[name]() as (pid, evaluate):
+            with runners[name]() as (pid, evaluate, _):
                 if workload == 'row-phases':
                     row_phases(evaluate, 500)
                 elif workload == 'evaluations':
