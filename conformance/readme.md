@@ -394,6 +394,10 @@ stable sorting, serialization and updates between a URL and its parameter list.
 Smoke also checks all 128 ASCII values in one XHR URLSearchParams upload.
 Two upstream Request pages add 26 smoke checks across body types, including
 URLSearchParams serialization, default Content-Type and an explicit override.
+Four `responseXML` pages check parsed document properties, repeated reads and
+response types. The local server serves the XML fixture's last modification
+date and the two relative redirects used by the document-properties page.
+
 `--messaging` runs HTTP window `.any.js` pages in `webmessaging` and its
 `message-channels` directory. Four also run in `--structured-clone`, so don't
 add the totals. Some tests need server features the runner lacks.

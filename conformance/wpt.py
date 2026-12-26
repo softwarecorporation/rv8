@@ -13,6 +13,7 @@ import threading
 import time
 from collections import Counter
 from contextlib import ExitStack
+from email.utils import formatdate
 from html import escape
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -1751,6 +1752,10 @@ SMOKE_MINIMUMS = {
     'xhr/getresponseheader-unsent-opened-state.htm': 1,
     'xhr/response-body-errors.any.html': 2,
     'xhr/responseText-status.html': 1,
+    'xhr/responsexml-document-properties.htm': 24,
+    'xhr/responsexml-get-twice.htm': 4,
+    'xhr/responsexml-invalid-type.html': 1,
+    'xhr/responsexml-non-document-types.htm': 5,
     'xhr/setrequestheader-before-open.htm': 1,
     'xhr/setrequestheader-bogus-name.htm': 71,
     'xhr/setrequestheader-bogus-value.htm': 5,
@@ -2453,11 +2458,11 @@ class Handler(BaseHTTPRequestHandler):
         fixture = runpy.run_path(str(WPT / 'fetch/api/resources/inspect-headers.py'))
         self.send_fixture(*fixture['main'](request, None))
 
-    def send_fixture(self, headers, body, status=200):
+    def send_fixture(self, headers, body, status=200, reason=None):
         if any(b'\r' in field or b'\n' in field for pair in headers for field in pair):
             self.send_error(400)
             return
-        self.send_response(status)
+        self.send_response(status, reason)
         for key, value in headers:
             self.send_header(key.decode('latin-1'), value.decode('latin-1'))
         self.send_header('Content-Length', str(len(body)))
@@ -2519,6 +2524,19 @@ class Handler(BaseHTTPRequestHandler):
         self.subgraph_log = self.server.subgraph_log
         if self.path == '/xhr/resources/content.py':
             self.xhr_content()
+            return
+        if self.path == '/xhr/resources/last-modified.py':
+            # The pinned fixture returns well-formed.xml with its own file timestamp.
+            source = WPT / 'xhr/resources/well-formed.xml'
+            modified = formatdate(source.stat().st_mtime, usegmt=True).encode('ascii')
+            self.send_fixture([(b'Last-Modified', modified), (b'Content-Type', b'application/xml')],
+                              source.read_bytes())
+            return
+        if self.path in ('/xhr/resources/redirect.py?location=well-formed.xml',
+                         '/xhr/resources/redirect.py?location=base.xml'):
+            # Only the two relative redirects used by responsexml-document-properties.htm.
+            location = self.path.partition('=')[2].encode('ascii')
+            self.send_fixture([(b'Location', location)], b'TEST', 302, 'WEBSRT MARKETING')
             return
         if self.path == '/xhr/resources/headers.py':
             # The pinned fixture sets each name once, then appends a duplicate.
