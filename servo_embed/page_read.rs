@@ -80,25 +80,34 @@ pub const SCRIPT: &str = r#"function (width, height) {
     return parts.reverse().join('/');
   }
 
+  function addItem(element, tag, role) {
+    var rect = element.getBoundingClientRect();
+    // DOMRect fields cross into the engine. Read each at most once and
+    // reject empty or below-viewport boxes before fetching the rest.
+    var w = rect.width;
+    if (!(w >= 1)) return;
+    var y = rect.top;
+    if (!(y < height)) return;
+    var h = rect.height;
+    if (!(h >= 1 && y + h > 0)) return;
+    var x = rect.left;
+    if (!(x < width && x + w > 0)) return;
+    items.push({
+      role: role,
+      name: nameOf(element, tag),
+      tag: tag,
+      x: x,
+      y: y,
+      width: w,
+      height: h,
+      path: pathOf(element)
+    });
+  }
+
   function visit(element) {
     var tag = element.tagName.toLowerCase();
     var role = roleOf(element, tag);
-    if (role) {
-      var rect = element.getBoundingClientRect();
-      if (rect.width >= 1 && rect.height >= 1 && rect.right > 0 && rect.bottom > 0 &&
-          rect.left < width && rect.top < height) {
-        items.push({
-          role: role,
-          name: nameOf(element, tag),
-          tag: tag,
-          x: rect.left,
-          y: rect.top,
-          width: rect.width,
-          height: rect.height,
-          path: pathOf(element)
-        });
-      }
-    }
+    if (role) addItem(element, tag, role);
     for (var child = element.firstElementChild; child && items.length < MAX;
          child = child.nextElementSibling) {
       visit(child);

@@ -1849,6 +1849,22 @@ mod tests {
         }
         let steps = renderer.evaluate_script_sync("window.steps")?;
         assert!(steps.parse::<usize>().unwrap() <= 3 * read.items.len(), "{steps} sibling reads");
+
+        // A control must overlap the viewport, even when its parent does not.
+        renderer.evaluate_script_sync(r#"(() => {
+            document.body.innerHTML = `<style>div {position:fixed;width:10px;height:10px}</style>
+                <div role="group" style="top:600px">
+                    <div role="button" style="left:-9px;top:-9px">Corner</div>
+                </div>
+                <div role="button" style="left:-10px;top:0">Left</div>
+                <div role="button" style="left:0;top:-10px">Above</div>
+                <div role="button" style="left:800px;top:0">Right</div>
+                <div role="button" style="left:799px;top:599px">Edge</div>`;
+        })()"#)?;
+        let read = renderer.read_page()?;
+        assert_eq!(read.items.len(), 2);
+        assert_eq!(read.items[0].path, "div:1/div:1");
+        assert_eq!(read.items[1].path, "div:5");
         Ok(())
     }
 
