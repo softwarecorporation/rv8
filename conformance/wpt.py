@@ -353,6 +353,7 @@ MODULE_METADATA_MINIMUMS = {
     'html/semantics/scripting-1/the-script-element/module/import-meta/import-meta-url.html': 6,
     'html/semantics/scripting-1/the-script-element/module/import-meta/import-meta-resolve-importmap.html': 4,
     'html/semantics/scripting-1/the-script-element/module/import-meta/import-meta-resolve-multiple-scripts.html': 3,
+    'html/semantics/scripting-1/the-script-element/module/import-meta/rv8-late-import-map.html': 6,
     'html/semantics/scripting-1/the-script-element/module/top-level-await/sibling-imports-not-blocked.any.html': 2,
     'workers/modules/dedicated-worker-import-meta.html': 3,
     'workers/modules/shared-worker-import-meta.html': 3,
@@ -577,6 +578,7 @@ DIALOG_REQUEST_CLOSE_MINIMUMS = {
 SMOKE_MINIMUMS = {
     **SMOKE_REFLECTION,
     **DIALOG_REQUEST_CLOSE_MINIMUMS,
+    **MODULE_METADATA_MINIMUMS,
     **TIMER_MINIMUMS,
     'WebCryptoAPI/getRandomValues.any.html': 39,
     'WebCryptoAPI/getRandomValues.any.worker.html': 39,

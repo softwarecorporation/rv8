@@ -106,6 +106,10 @@ python3 conformance/wpt.py --encoding-streams
 python3 conformance/wpt.py --structured-clone
 python3 conformance/wpt.py --workers
 python3 conformance/wpt.py --worker-microtasks
+python3 conformance/wpt.py --module-metadata
+python3 conformance/wpt.py --imports
+python3 conformance/wpt.py --import-maps
+python3 conformance/wpt.py --module-graphs
 python3 conformance/wpt.py --timers
 python3 conformance/wpt.py --offscreen --timeout 30
 python3 conformance/wpt.py --messaging
@@ -150,6 +154,15 @@ adoption and serialization. The four document-brand assertions in
 `template-contents-owner-document-type.html` expect `[object Document]`.
 RV8 and Chromium 151 return `[object HTMLDocument]`. The suite reports these
 failures separately from the smoke checks for direct fragment adoption.
+
+`--module-metadata` runs the smoke checks for `import.meta`, late import maps
+and top-level await in documents and workers. A later map can define `foo`
+after `foo/bar` has resolved, but it cannot redirect that resolution through
+`foo/`. Run `--imports`, `--import-maps` and `--module-graphs` separately for
+broader coverage. The graph suite keeps two disputed error-ordering tests
+visible: `choice-of-error-1.html` and `error-type-1.html`. RV8 and Firefox 153
+reported the first failing dependency to finish in controlled runs. Chromium
+151 passed both tests. See [WPT issue 53447](https://github.com/web-platform-tests/wpt/issues/53447).
 
 `--animation-types` runs six upstream pages outside the smoke suite. They test
 how each supported CSS property interpolates, adds and accumulates. The pages
