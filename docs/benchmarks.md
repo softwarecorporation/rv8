@@ -330,21 +330,34 @@ python3 conformance/compare.py "$after" --text-reflow --baseline "$before"
 
 ### Creating the rows costs more than editing them
 
-On the M1 Pro, RV8 finished the 30 edits sooner than Chromium in all five rounds, but took longer on the full request every time. Each round rotated the same checked JavaScript through fresh, warmed engines. These are medians [min, max]. The host clock includes constructing 4,096 rows, initial layout, the edits, validation, removal and the return trip. It excludes process startup, navigation and paint.
+On the M1 Pro, [RV8 46aa5ef](https://github.com/softwarecorporation/rv8/commit/46aa5ef2687ac14e61300232325f5243bcf2fe44) with [Servo ae4e154](https://github.com/softwarecorporation/servo/commit/ae4e154989b7e653cabe44e19fe91485010ca424) finished 30 edits sooner than Chromium in all five rounds. Chromium finished the full request sooner every time. Each round rotated identical JavaScript through four fresh, warmed engines. These are medians [min, max]. The host clock includes constructing 4,096 rows, initial layout, the edits, validation, removal and the return trip. It excludes process startup, navigation and paint.
 
 | Engine | Edit loop ms | Host ms | Loaded RSS MiB | RSS increase MiB |
 | --- | ---: | ---: | ---: | ---: |
-| RV8, single-text candidate | 6.48 [6.26, 6.78] | 51.30 [45.76, 65.28] | 94.39 [94.23, 94.58] | 19.86 [19.67, 20.09] |
-| Chromium 151.0.7922.34 | 18.30 [17.80, 18.90] | 35.71 [35.10, 39.00] | 268.12 [267.69, 268.55] | 20.59 [20.27, 49.03] |
-| WebKit 26.5 | 50 [49, 59] | 82.75 [81.09, 121.70] | unavailable | unavailable |
-| Firefox 153.0 | 6 [5, 6] | 28.51 [27.69, 38.66] | 982.14 [981.25, 982.70] | 8.33 [7.66, 8.80] |
+| RV8 | 6.56 [6.35, 7.95] | 50.44 [48.40, 58.89] | 94.38 [94.02, 94.59] | 19.88 [19.73, 20.09] |
+| Chromium 151.0.7922.34 | 18.50 [17.70, 18.80] | 36.39 [35.01, 39.52] | 268.23 [267.75, 268.39] | 20.58 [20.55, 20.61] |
+| Firefox 153.0 | 5 [3, 6] | 27.21 [26.53, 28.47] | 980.08 [979.45, 985.77] | 8.77 [8.25, 10.77] |
+| WebKit 26.5 | 50 [49, 54] | 81.39 [80.95, 96.45] | unavailable | unavailable |
 
-Firefox reported whole milliseconds. The memory columns cannot rank browser footprints: RV8 counts one renderer, Chromium four processes and Firefox six. Summing RSS can count shared pages twice. WebKit's XPC processes fall outside the tree. Each increase is the difference from that run's warm snapshot, not a peak or private allocation count.
+Firefox and WebKit reported whole milliseconds in the page. The memory columns cannot rank browser footprints: RV8 counts one renderer, Chromium four processes and Firefox six. Summing RSS can count shared pages twice. WebKit's XPC processes fall outside the tree. Each increase is the difference from that run's warm snapshot, not a peak or private allocation count.
 
-In a separate diagnostic run of five alternating pairs, constructing the connected rows took 12.05 ms [11.41, 18.06] in RV8 and 1.40 ms [1.30, 2.10] in Chromium. First layout took 28.96 ms [23.47, 30.91] and 12.40 ms [11.60, 15.00], respectively. Both phases cost more in RV8 in every pair. Only 0.48 ms of the median RV8 round trip fell outside the instrumented page work. A separate CPU sample put 549 of the 808 reflow samples under box-tree construction, including 196 in character-to-font matching.
+In five separate diagnostic rounds we split the request at the first layout read and the first edit. Building the connected rows took 12.25 ms [11.75, 12.32] in RV8 and 1.50 ms [1.50, 1.60] in Chromium. First layout took 28.45 ms [26.43, 30.11] and 11.90 ms [11.70, 14.70], respectively. Together those steps took 40.70 ms in RV8, 13.40 ms in Chromium, 18 ms in Firefox and 23 ms in WebKit.
 
-Reproduce with the `$after` build above and Python Playwright 1.62.0:
+### Direct-child queries still spend time on deep trees
+
+On the same builds, each round ran 256 pairs of `:scope > .hit` and `:scope > button` queries. Each tree has 4,098 descendants, but only 34 are direct children in the deep tree. Both timers exclude construction and the final reparenting and snapshot checks. The page clock includes checking the two matches by identity. Loaded RSS follows the checks and tree release, without forced garbage collection.
+
+| Engine | Deep page / host ms | Wide page / host ms | Deep / wide loaded RSS MiB |
+| --- | ---: | ---: | ---: |
+| RV8 | 18.76 / 18.92 | 16.10 / 16.28 | 78.77 / 78.67 |
+| Chromium | 4.30 / 5.17 | 6.00 / 7.29 | 246.70 / 246.72 |
+| Firefox | 7 / 8.09 | 5 / 5.91 | 970.92 / 971.59 |
+| WebKit | 32 / 32.65 | 29 / 29.99 | unavailable |
+
+These are five-run medians. RV8 took longer than Chromium and Firefox on both shapes, and less time than WebKit. The deep WebKit host samples ranged from 32.48 to 53.03 ms. Run the current [comparison harness](../conformance/compare.py) with the saved release renderer from the revision above and Python Playwright 1.62.0:
 
 ```sh
-python3 conformance/compare.py "$after" --row-reflow --engines chromium webkit firefox
+for workload in row-reflow direct-deep direct-wide; do
+    python3 conformance/compare.py "$renderer" --"$workload" --engines chromium firefox webkit
+done
 ```
