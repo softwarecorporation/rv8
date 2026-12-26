@@ -1621,6 +1621,17 @@ SMOKE_MINIMUMS = {
     'webidl/ecmascript-binding/allow-resizable.html': 2,
     'webidl/ecmascript-binding/legacy-callback-interface-object.html': 8,
     'webmessaging/Channel_postMessage_ports_readonly_array.any.html': 1,
+    'xhr/getallresponseheaders-cookies.htm': 1,
+    'xhr/getallresponseheaders-status.htm': 1,
+    'xhr/getresponseheader-case-insensitive.htm': 1,
+    'xhr/getresponseheader-cookies-and-more.htm': 1,
+    'xhr/getresponseheader-server-date.htm': 1,
+    'xhr/getresponseheader-special-characters.htm': 1,
+    'xhr/getresponseheader-unsent-opened-state.htm': 1,
+    'xhr/responseText-status.html': 1,
+    'xhr/setrequestheader-before-open.htm': 1,
+    'xhr/setrequestheader-bogus-name.htm': 71,
+    'xhr/setrequestheader-bogus-value.htm': 5,
     'xhr/send-entity-body-get-head.htm': 2,
     'xhr/send-entity-body-get-head-async.htm': 2,
     'xhr/send-response-event-order.htm': 1,
@@ -2378,6 +2389,18 @@ class Handler(BaseHTTPRequestHandler):
         self.subgraph_log = self.server.subgraph_log
         if self.path == '/xhr/resources/content.py':
             self.xhr_content()
+            return
+        if self.path == '/xhr/resources/headers.py':
+            # The pinned fixture sets each name once, then appends a duplicate.
+            headers = []
+
+            def add(name, value):
+                headers.append((name, value))
+
+            response = SimpleNamespace(headers=SimpleNamespace(set=add, append=add))
+            fixture = runpy.run_path(str(WPT / 'xhr/resources/headers.py'))
+            body = fixture['main'](None, response)
+            self.send_fixture(headers, body)
             return
         url = urlsplit(self.path)
         if url.path == '/xhr/resources/infinite-redirects.py':
