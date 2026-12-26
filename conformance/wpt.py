@@ -2476,6 +2476,7 @@ def main():
                         help='run :user-valid and :user-invalid tests with real clicks and keys')
     parser.add_argument('--timeout', type=int, help='override page budget (default 20s, 120s for long WPT pages)')
     parser.add_argument('--max-rss-mib', type=int, help='sampled RV8 renderer RSS budget (default 768 MiB)')
+    parser.add_argument('--report', type=Path, help='write JSON for compare_wpt.py, including passing subtests')
     args = parser.parse_args()
     if args.timeout is not None and args.timeout <= 0:
         parser.error('timeout must be positive')
@@ -2565,6 +2566,7 @@ done();'''.encode()
         parser.error('URL variants differ from the pinned WPT suite')
     totals = Counter()
     subtests = Counter()
+    records = []
     with ExitStack() as stack, WPTServer(('127.0.0.1', 0), Handler) as server:
         if args.reference:
             from playwright.sync_api import sync_playwright
@@ -2589,16 +2591,20 @@ done();'''.encode()
                     result = run(url, timeout, args.renderer, args.max_rss_mib or 768)
                 outcome = report(page, result)
                 subtests.update(status for status, _, _ in result['tests'])
-            except TimeoutError as error:
-                outcome = 'TIMEOUT'
-                print(outcome, page, error)
             except (OSError, RuntimeError, ValueError, KeyError, TypeError) as error:
-                outcome = 'ERROR'
+                outcome = 'TIMEOUT' if isinstance(error, TimeoutError) else 'ERROR'
+                result = {'status': None, 'message': str(error), 'tests': []}
                 print(outcome, page, error)
+            if args.report:
+                records.append(dict(page=page, outcome=outcome, harness=result['status'],
+                                    message=result.get('message'),
+                                    tests=[[title, status] for status, title, _ in result['tests']]))
             totals[outcome] += 1
         server.shutdown()
     print('Reported subtests:', dict(subtests))
     print('Pages:', dict(totals))
+    if args.report:
+        args.report.write_text(json.dumps(records) + '\n', encoding='utf-8')
     return int(totals['PASS'] != len(pages))
 
 

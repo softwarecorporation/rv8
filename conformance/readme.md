@@ -130,6 +130,20 @@ detect properties at runtime, so compare matching test names across engines,
 not pass percentages. The runner requires at least 1,332 reported subtests
 across the six pages, checks each page separately and exits nonzero on failures.
 
+Use `--report` to compare two runs of the same suite by page and subtest name.
+Each run writes its JSON even if the suite fails. Run the three commands
+separately so an existing failure doesn't skip the comparison:
+
+```sh
+python3 conformance/wpt.py --renderer "$BASELINE" --animation-types --report before.json
+python3 conformance/wpt.py --renderer "$CANDIDATE" --animation-types --report after.json
+python3 conformance/compare_wpt.py before.json after.json
+```
+
+The comparison exits 0 for unchanged results or recoveries, 1 for regressions
+or changes to the set of tests, and 2 for unusable reports such as timeouts or
+duplicate names. An unchanged failure still fails the original suite.
+
 `--image-decode` runs 558 checks on 35 pages. They cover `img.decode()`
 promises, attachment, cached and lazy loads, `<picture>` mutations, `srcset`
 parsing, adoption, load errors, source selection and density-corrected dimensions. They do not
