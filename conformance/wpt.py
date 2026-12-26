@@ -890,6 +890,7 @@ SMOKE_MINIMUMS = {
     'css/css-masking/animations/clip-interpolation.html': 324,
     'css/css-sizing/animation/height-interpolation.html': 438,
     'css/css-sizing/animation/width-interpolation.html': 456,
+    'css/css-sizing/stretch/stretch-with-huge-padding-avoiding-float.html': 1,
     'css/css-transforms/animation/rotate-interpolation.html': 360,
     'css/css-transforms/animation/scale-interpolation.html': 360,
     'css/css-transforms/animation/transform-interpolation-006.html': 96,
