@@ -87,6 +87,8 @@ python3 conformance/wpt.py
 python3 conformance/wpt.py --dom-nodes --timeout 120
 python3 conformance/wpt.py --cssom
 python3 conformance/wpt.py --cssom --reference chromium
+python3 conformance/wpt.py --animation-types --timeout 120
+python3 conformance/wpt.py --animation-types --timeout 120 --reference firefox
 python3 conformance/wpt.py --events
 python3 conformance/wpt.py --handlers
 python3 conformance/wpt.py --webidl
@@ -121,6 +123,12 @@ for engine in chromium firefox webkit; do
 done
 python3 conformance/wpt.py --reference chromium encoding/encodeInto.any.html
 ```
+
+`--animation-types` runs six upstream pages outside the smoke suite. They test
+how each supported CSS property interpolates, adds and accumulates. The pages
+detect properties at runtime, so compare matching test names across engines,
+not pass percentages. The runner requires at least 1,332 reported subtests
+across the six pages, checks each page separately and exits nonzero on failures.
 
 `--image-decode` runs 558 checks on 35 pages. They cover `img.decode()`
 promises, attachment, cached and lazy loads, `<picture>` mutations, `srcset`

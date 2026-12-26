@@ -1758,9 +1758,17 @@ RANGE_MINIMUMS = {
     'dom/ranges/Range-in-shadow-after-the-shadow-removed.html?mode=open': 2,
 }
 
+ANIMATION_TYPE_MINIMUMS = {
+    f'web-animations/animation-model/animation-types/{operation}-per-property-{part:03}.html': count
+    for operation, counts in [('interpolation', (275, 233)), ('addition', (221, 189)),
+                              ('accumulation', (221, 193))]
+    for part, count in enumerate(counts, 1)
+}
+
 PAGE_MINIMUMS = {
     'dom/nodes/Document-createEvent.https.html': 279,
     'css/cssom/getComputedStyle-pseudo.html': 28,
+    **ANIMATION_TYPE_MINIMUMS,
     **RANGE_MINIMUMS,
     **WINDOW_NAME_MINIMUMS,
     **SMOKE_MINIMUMS,
@@ -2382,6 +2390,9 @@ def main():
                         help='run top-level static HTTP css/cssom testharness pages and window scripts')
     suites.add_argument('--cssom-view', action='store_const', dest='static_directory', const='css/cssom-view',
                         help='run top-level static HTTP CSSOM View testharness pages and window scripts')
+    suites.add_argument('--animation-types', action='store_const', dest='selection',
+                        const=ANIMATION_TYPE_MINIMUMS,
+                        help='run per-property interpolation, addition and accumulation tests')
     suites.add_argument('--scroll-timelines', action='store_const', dest='static_directory',
                         const='scroll-animations/scroll-timelines',
                         help='run static HTTP scroll timeline testharness pages and window scripts')
