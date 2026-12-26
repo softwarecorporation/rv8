@@ -55,6 +55,23 @@ fn renderer_replies_to_the_assigned_tab_and_exits_on_disconnect() {
 
 #[cfg(feature = "servo-render")]
 #[test]
+fn renderer_exits_when_the_browser_cannot_receive_frames() {
+    with_renderer(|renderer, events| {
+        drop(events);
+        renderer
+            .send(RendererMessage::Navigate {
+                url: "data:text/html,<title>frame</title>".into(),
+            })
+            .unwrap();
+        // Keep the command channel open until the renderer itself disconnects.
+        while renderer.send(RendererMessage::Stop).is_ok() {
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    });
+}
+
+#[cfg(feature = "servo-render")]
+#[test]
 fn background_navigation_resumes_with_the_new_document() {
     with_renderer(|renderer, events| {
         let navigate = |color: &str, script: &str| {

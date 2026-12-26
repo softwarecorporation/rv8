@@ -65,7 +65,10 @@ impl RendererProcess {
                     let _ = self.browser_channel.send_title_changed(self.embedder.title());
                 }
                 if let Some(frame) = self.embedder.pending_frame() {
-                    let _ = self.browser_channel.send_frame_ready(frame);
+                    if let Err(error) = self.browser_channel.send_frame_ready(frame) {
+                        error!("Failed to send frame for tab {}: {error}", self.tab_id);
+                        break;
+                    }
                 }
             }
 
@@ -167,7 +170,11 @@ impl RendererProcess {
         let _ = self.browser_channel.send_title_changed(self.embedder.title());
 
         if let Some(frame) = self.embedder.get_render_frame() {
-            let _ = self.browser_channel.send_frame_ready(frame);
+            if let Err(error) = self.browser_channel.send_frame_ready(frame) {
+                error!("Failed to send frame for tab {}: {error}", self.tab_id);
+                self.shutting_down = true;
+                return;
+            }
         }
 
         let _ = self.browser_channel.send_load_complete();
