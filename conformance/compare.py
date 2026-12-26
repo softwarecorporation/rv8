@@ -3584,6 +3584,42 @@ def inline_wrap(evaluate, warmup=False):
     return float(result), (time.perf_counter() - start) * 1000
 
 
+def text_layout(evaluate, warmup=False, *, change=False):
+    lines = 32 if warmup else 1024
+    start = time.perf_counter()
+    result = evaluate(r'''((lines, change) => {
+        const host = document.body.appendChild(document.createElement('div'));
+        try {
+            host.style.cssText = 'width:500px;position:relative;white-space:pre;font:16px/20px Arial,sans-serif';
+            const node = host.appendChild(document.createTextNode(''));
+            // A trailing marker measures the last line without keeping a live Range on the text.
+            const marker = host.appendChild(document.createElement('span'));
+            marker.style.cssText = 'display:inline-block;width:1px;height:1px';
+            const endings = ['job 00000 : iiiiii', 'job 00000 : WWWWWW'];
+            const widths = endings.map(text => {
+                node.data = text;
+                return marker.offsetLeft;
+            });
+            if (!(widths[1] > widths[0] && widths[0] > 0)) throw Error('indistinguishable line widths');
+            const prefix = 'job 00000 : ok\n'.repeat(lines - 1);
+            const values = endings.map(text => prefix + text);
+            node.data = values[0];
+            if (host.offsetHeight !== lines * 20 || marker.offsetLeft !== widths[0]) throw Error('initial layout');
+            const start = performance.now();
+            for (let i = 1; i <= 15; ++i) {
+                const which = change ? i % 2 : 0;
+                node.data = values[which];
+                if (host.offsetHeight !== lines * 20 || marker.offsetLeft !== widths[which])
+                    throw Error('stale layout at write ' + i);
+            }
+            const elapsed = performance.now() - start;
+            if (host.firstChild !== node || node.data !== values[change ? 1 : 0]) throw Error('lost text');
+            return String(elapsed);
+        } finally { host.remove(); }
+    })(''' + str(lines) + ', ' + json.dumps(change) + ')')
+    return float(result), (time.perf_counter() - start) * 1000
+
+
 def offset_sizes(evaluate, warmup=False):
     count = 64 if warmup else 4096
     start = time.perf_counter()
@@ -6824,6 +6860,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'rect-lists': ('four alternating Element and Range geometry lists of 4,096 lines, verifying snapshot and hidden states outside timing', rect_lists),
         'rect-all': ('four alternating Element and Range geometry lists, reading all 4,096 rectangles per list', partial(rect_lists, full=True)),
         'inline-wrap': ('four forced layouts of 4,096 sibling spans inside one inline, alternating one and eight words per line', inline_wrap),
+        'text-repeat': ('15 identical writes to 1,024 lines of connected text, checking width and height after each', text_layout),
+        'text-reflow': ('15 equal-length last-line changes in 1,024 lines, checking alternating widths and constant height', partial(text_layout, change=True)),
         'scroll-reads': ('8,192 checked reads of the last of 2,048 scroll boxes, then verify movement and insertion', scroll_reads),
         'scroll-writes': ('1,024 checked moves of the last of 2,048 scroll boxes', lambda evaluate, warmup=False: scroll_reads(evaluate, warmup, move=True)),
         'scroll-pairs': ('1,024 checked pairs of alternating scroll writes', scroll_pairs),
@@ -6989,6 +7027,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'rect-lists': 'four lists of 64 lines in a separate subtree',
               'rect-all': 'four fully checked lists of 64 lines in a separate subtree',
               'inline-wrap': 'four layouts of 64 words in a separate subtree',
+              'text-repeat': '15 identical writes on a separate 32-line text node',
+              'text-reflow': '15 last-line changes on a separate 32-line text node',
               'scroll-reads': '64 reads in a separate tree',
               'scroll-writes': '64 moves in a separate tree',
               'scroll-pairs': '64 pairs in a separate tree',
@@ -7186,6 +7226,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                 elif workload == 'slot-removal':
                     slot_removal(evaluate, warmup=True)
                 elif workload in ('slot-append', 'slot-late', 'slot-pop', 'layout-reads', 'offset-sizes', 'inline-offsets', 'rect-lists', 'rect-all', 'inline-wrap',
+                                  'text-repeat', 'text-reflow',
                                   'dirty-deep', 'dirty-shallow', 'id-queries', 'scoped-ids', 'duplicate-ids', 'sibling-order', 'connect-subtree', 'connect-replace', 'connect-policy',
                                   'scroll-offsets', 'scroll-reads', 'scroll-writes', 'scroll-pairs',
                                   'animation-seeks', 'animation-cancels', 'animation-samples', 'animation-replacement',
@@ -7717,6 +7758,10 @@ if __name__ == '__main__':
                            help='read every Element and Range client rectangle on 4,096 lines')
     workloads.add_argument('--inline-wrap', dest='workload', action='store_const', const='inline-wrap',
                            help='wrap 4,096 inline siblings at two widths and verify word positions')
+    workloads.add_argument('--text-repeat', dest='workload', action='store_const', const='text-repeat',
+                           help='repeat identical connected text writes with checked layout reads')
+    workloads.add_argument('--text-reflow', dest='workload', action='store_const', const='text-reflow',
+                           help='alternate equal-length final lines and check every layout width')
     workloads.add_argument('--offset-sizes', dest='workload', action='store_const', const='offset-sizes',
                            help='read a nested border box size across ancestor width changes')
     workloads.add_argument('--layout-reads', dest='workload', action='store_const', const='layout-reads',
