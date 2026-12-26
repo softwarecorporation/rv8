@@ -533,6 +533,42 @@ fn idle_viewport_wakes_for_resize_and_publishes_matching_pixels() {
     assert!(extra.is_none(), "static content produced more frames");
 }
 
+#[test]
+fn resize_during_animation_restyles_a_sibling() {
+    let mut daemon = Daemon::start(&[
+        ("RV8_VIEWPORT_WIDTH", "161"),
+        ("RV8_VIEWPORT_HEIGHT", "101"),
+    ]);
+    daemon.send(concat!(
+        "NAV data:text/html,<style>body{margin:0}div{width:13px;height:11px}",
+        "div:first-child{background:black}@media(min-width:170px){div:first-child{background:gray}}",
+        "div+div{position:fixed;right:0;top:0}</style><body><div></div><div></div><script>",
+        "let i=0;function tick(){document.querySelector('div+div').style.background=",
+        "(++i&1)?'red':'blue';requestAnimationFrame(tick)}tick()</script>"
+    ));
+    let timeout = Duration::from_secs(10);
+    daemon
+        .wait_for(timeout, |r| {
+            (r.frames >= 5 && r.corner == Some([0, 0, 0, 255])).then_some(())
+        })
+        .expect("animation did not start");
+    daemon.send("SIZE 177 113");
+    let mut frames = 0;
+    for _ in 0..2 {
+        let (count, corner, error) = daemon
+            .wait_for(timeout, |r| {
+                (r.error.is_some()
+                    || (r.frames >= frames && matches!(r.last_frame, Some((_, 177, 113)))))
+                .then_some((r.frames, r.corner, r.error.clone()))
+            })
+            .expect("no resize frame");
+        assert_eq!(error, None);
+        assert_eq!(corner, Some([128, 128, 128, 255]));
+        frames = count + 5;
+    }
+    assert_eq!(daemon.quit(), Some(0));
+}
+
 /// Waits until the daemon has drawn `title`, and returns when it has not.
 fn wait_for_title(daemon: &mut Daemon, title: &str) -> Result<(), String> {
     let found = daemon.wait_for(Duration::from_secs(20), |records| {
