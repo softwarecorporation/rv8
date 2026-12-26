@@ -263,3 +263,9 @@ done
 | Build and check 5,000 rows | 21.59 [20.42, 31.37] | 19.96 [18.37, 27.62] | 111.63 → 110.72 | 40.38 → 39.87 |
 
 The retained spans finished faster in every pair and used **6.35 MiB less loaded RSS** at the median. The other timing ranges overlap. On the M5 Pro the span test also used less loaded memory (109.21 → 102.43 MiB), but concurrent builds made the timing inconclusive. Neither test measures how much memory a page releases after dropping its nodes.
+
+### A class pointer per object cost more memory
+
+We kept the identity index and rejected a follow-up that cached the wrapper class on every rooted object. On the M1 Pro, the extra field raised loaded RSS in 39 of 40 alternating release pairs. The four workloads were `--receiver-pool`, `--receiver-pairs`, `--named-spans` and `--rect-all`, with ten pairs each.
+
+Retaining 32,768 named spans used 102.55 → 103.40 MiB at the median and ran slower in nine pairs. Page time went from 67.57 ms [65.75, 70.18] to 70.53 ms [65.71, 81.67]. The receiver pool had a lower median with the field, 51.25 → 47.89 ms, but the ranges overlapped [41.49, 57.77] and [38.55, 56.26]. That result did not justify charging every retained object for the cache.
