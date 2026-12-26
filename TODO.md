@@ -6,23 +6,20 @@
 
 This list tracks what is verified to work, what exists but is not exercised end to end, and what is missing. "Verified" means it was run on macOS in December 2026.
 
-## Top priority: DOM bindings for page scripts
+## Native V8 bindings and web compatibility
 
-Page scripts run in V8 but cannot see the DOM. In a page's script context, `document`, `window`, `location`, `navigator`, `fetch`, `setTimeout` and every DOM interface are `undefined`. Servo's 539 WebIDL interfaces do not reach V8.
+Page scripts use the live DOM. `third_party/servo/support/js_stub/src/bindings_bridge.rs` installs V8 functions and dispatches them to generated WebIDL bindings. Those bindings still use the fork's JSAPI calling convention. Track web compatibility with [Web Platform Tests](conformance/readme.md#run-static-web-platform-tests), separately from Rover's automation checks.
 
-The bindings stop in the V8 shim, `third_party/servo/support/js_stub`:
-
-- [x] Define attributes on the page's objects. They are installed as script-level accessors, because V8 does not resolve bare identifiers through accessors installed with its embedding API. The window's attribute list, which includes `document`, reaches `define_guarded_properties` in `third_party/servo/components/script_bindings/interface.rs`, which calls `define_properties` in `support/js_stub/src/lib.rs`. That function returns success without defining anything.
-- [x] Define methods as functions. `js_new_function` in `support/js_stub/src/v8_glue.rs` creates a plain object and stores it in a side table that page scripts cannot see.
-- [x] Dispatch native getters, methods and setters. `call_jit_getter_op`, `call_jit_method_op` and `call_jit_setter_op` in `v8_glue.rs` return false without calling the generated code.
-- [ ] Expose interface names such as `HTMLElement` on the page's global object, so that `instanceof` works in page script. The shim never calls the global object's resolve hook, and the pinned `rusty_v8` (0.32.1) has no named-property interceptor, so the names need another route, such as defining them eagerly.
+- [x] Expose DOM interfaces and dispatch getters, methods and setters. A button created by page script is both an `HTMLButtonElement` and an `HTMLElement`.
 - [x] Add a gate in which a page script creates an element and the element appears in the rendered frame. It is `page_script_created_element_renders`.
 - [x] Convert numbers, booleans and strings between script and Rust. Before this, every number, boolean or string a DOM getter returned was `undefined`, and every number or boolean argument arrived as zero or false.
 - [x] Let the host read live layout from a page. `embedder_reads_live_dom` reads an element's size, changes its style from the host, and reads it again.
 - [x] Call a function that a page's script defined. A listener added with `addEventListener` is now invoked with its event. Three defects kept that from working: `IsCallable` always said that an object is not a function, `Call` only knew the functions the shim makes for native methods, and a DOM object handed to a page's function arrived as `undefined`. `real_input_reaches_the_page` checks mouse and key listeners on one page.
 - [x] Read a page as data. `ServoRenderer::read_page` and the `READ` command of `viewportd` list each control and heading with its role, its name and its rectangle. `page_read_matches_the_frame` checks the rectangles against the frame. The read comes from a script that runs in the page and uses the DOM features known to work there. A getter with nothing to return now gives `null` where it gave an empty object, and a sequence comes back as an array.
-- [ ] Use more of the DOM from page scripts and from the host, and check each step with a test: events other than the mouse and key listeners of one page, timers, `fetch`, storage and style changes made through `style`.
-- [ ] Expose interface constructors to page scripts. `new MouseEvent('click')` fails with `MouseEvent is not a constructor`, for the same reason that interface names such as `HTMLElement` are missing.
+- [x] Construct and dispatch `MouseEvent` from page script. `servo_v8_linking_smoke` checks mouse offsets during and after dispatch.
+- [x] Exercise changes to `style`, timers, same-origin `fetch` and `localStorage` in a page loaded over HTTP.
+- [ ] Preserve unpaired UTF-16 code units in attribute values. `setAttribute` currently replaces them with U+FFFD even when `Text.data` preserves them.
+- [ ] Close the gaps in the broader `--scroll-timelines` and `--view-timelines` suites. The smoke selection covers only passing pages in those directories.
 - [x] Give each DOM object that is a proxy its own class. All of them shared the class of the one made last, so the `length` of a `querySelectorAll` result, `style` and `classList` failed.
 - [x] Tell page script why a native refused a value. The error now names the interface it expected.
 - [x] Read `location` from the page. A DOM proxy now keeps its expando, which holds the members a page cannot override, so `location.href` and the rest are read from the page. No script is answered from a snapshot any more.
@@ -30,17 +27,14 @@ The bindings stop in the V8 shim, `third_party/servo/support/js_stub`:
 - [x] Define a property instead of assigning it. The shim gave a new interface object its `name` and `length` with an assignment, which called the setter of the same name on a prototype of the page. The first use of an interface then failed, such as the options of a select.
 - [x] Give a native `undefined` for an argument the caller did not pass. A method called with fewer arguments than it has optional parameters read past its arguments, so `getComputedStyle(element)` failed once other scripts had run.
 
-A page script can create and attach an element today. Most scripts on real pages still cannot run, because they need the DOM features listed above.
-
 ## Servo rendering (`servo-render` feature)
 
 - [x] Parse, lay out and paint static pages. Verified with `cargo test --features servo-render servo_v8_linking_smoke` and with local pages through `viewportd`.
 - [x] Run page scripts in V8.
-- [x] Give the host a script world of its own on a page. `ServoRenderer::evaluate_in_host_world` runs a script in the context of the page, with a `window` of the world and inside a scope that holds what it stores. The page cannot see those values. The `window` of the world hides what the page stored on its own window, and the scope finds every other name on the page, except `eval` and names that start with `__rv8_`. A second V8 context did not work: the `rusty_v8` the Servo fork pins, 0.32.1, has no call that lets two contexts trust each other, so a script of the host could not touch the window of the page. `host_script_world_is_its_own` checks the world.
+- [x] Give the host a script world of its own on a page. `ServoRenderer::evaluate_in_host_world` uses the page's DOM and keeps the host's window properties separate from page properties. `host_script_world_is_its_own` checks both directions.
 - [x] Read a page that holds an iframe as itself. The thread kept one V8 context, that of the last global made, so a script sent to the top page ran in its frame. Each realm now has its context, prototypes and principals in a table, and entering a realm switches to them.
 - [x] Report the reason a script failed. A script that threw left the embedder an error with no reason, and its exception stayed pending, where the next native found it. A failed script now leaves its exception pending, and reporting it takes it and gives the host its message.
 - [x] Run every script the host evaluates in the page. The embedder used to answer a script that named none of `document`, `window.` and a few others in an isolate of its own, and `document.title` and `location.href` from a saved snapshot, so `typeof window` answered `undefined`. The dispatcher and the snapshot bridge are gone from the Servo fork.
-- [ ] DOM access from page scripts. See the section above.
 - [ ] Run every test in one `cargo test --features servo-render`. Servo starts once per process, so a second test that starts Servo panics with `Already initialized`. Each such test needs its own process.
 - [x] Fix `test_servo_host_navigate`. It now checks that its child ran.
 - [x] Report a load that never finishes. `navigate` returns an error after `RV8_LOAD_TIMEOUT_SECS` seconds, 60 by default, or when no frame arrives within 45 seconds. It used to wait a fixed 3.5 seconds and then return `Ok` with whatever had rendered. `navigation_reports_failure_and_frames_arrive_quickly` checks that a server which never answers produces the error within one second.
@@ -51,7 +45,7 @@ A page script can create and attach an element today. Most scripts on real pages
 
 ## Rover's acceptance tests (`conformance/`)
 
-- [x] Run Rover's browser-automation tests on RV8. `conformance/runner` drives `rv8-conformance-renderer`, a binary of RV8, and prints one line per test. All 29 tests pass today, and the page reading runs in the world of the host.
+- [x] Run Rover's browser-automation tests on RV8. `conformance/runner` drives `rv8-conformance-renderer` and prints one line per test. The [gate results](docs/rover-gates.md) identify the Rover checkout used.
 - [x] Let page script read an item of a collection by its number, as in `nodes[0]` from `querySelectorAll`. Rover's page-reading script walks a page this way and now finishes.
 - [ ] Share state between tabs of the suite's engine. The harness gives each tab its own process, while tabs of one `ServoRenderer` share cookies. Moving the harness to one process per engine is the next step once the page read works.
 - [x] Trace the tests that failed. Each of four defects is fixed in the fork of Servo: a slot of the DOM that the style threads read from several threads at once failed on one load in eight, a choice had no keyboard, an event handler written in a page was never compiled, and a page read of 260 controls timed out. The renderer also answers a key or a click only after the page has handled it, where it answered before and the page was read before the key arrived.
@@ -69,7 +63,7 @@ A page script can create and attach an element today. Most scripts on real pages
 - [ ] Find out why a navigation does not complete in the same process after a page is stuck in script. Today the host quits that daemon and starts another.
 - [x] Decide how long a load may take before it is reported. The owner set 60 seconds, because a person waiting at the bar should not wait three minutes to learn that a page will not come. `RV8_LOAD_TIMEOUT_SECS` changes it for a task that reads slow pages.
 - [ ] Check the effect of the resize, scroll and find in page commands. `viewportd` accepts them, but their output was not verified.
-- [ ] Return frames in RGBA, or document BGRA. Frame bytes are in BGRA order on macOS, although the README used to say RGBA.
+- [x] Document the macOS BGRA frame order in the [host protocol](readme.md#viewportd-host-embed-protocol).
 - [ ] Send uncaught page-script errors to stderr. Today they are printed to stdout, which also carries frames.
 - [x] Remove the fixed 3.5 second settle before the first frame. The first frame of a first page now arrives in under a second in a test on this Mac. `navigation_reports_failure_and_frames_arrive_quickly` checks that it takes under three.
 
@@ -100,11 +94,11 @@ A page script can create and attach an element today. Most scripts on real pages
 
 - [ ] `roverite` desktop shell (`chrome` feature). CI does not build it.
 - [ ] DevTools protocol and inspector panels beyond the unit-tested message handling.
-- [ ] One cross-platform boot benchmark, once page scripts can touch the DOM.
+- [ ] Measure startup through the first frame across platforms. The [renderer benchmarks](docs/benchmarks.md) exclude startup and paint.
 
 ## Build commands
 
-The Servo submodule and a crepuscularity checkout must be present. See [AGENTS.md](AGENTS.md).
+Initialize the pinned Servo submodule as described in [AGENTS.md](AGENTS.md).
 
 ```bash
 # Build RV8
@@ -152,10 +146,10 @@ cargo run -- https://example.com
 
 ## Dependencies on other work
 
-1. **Servo fork**: `softwarecorporation/servo`. The `rv8` branch replaces SpiderMonkey with the V8-backed `js_stub`. RV8's `rover-gates` branch pins the fork's `rover-gates` branch, which adds the binding bridge in `support/js_stub/src/bindings_bridge.rs`. The fork is 54 commits ahead of upstream and 3,935 behind.
-2. **`rusty_v8` 0.32.1**: it has no named-property interceptor, which affects how interface names can be resolved, and accessors installed with its embedding API do not serve bare identifiers in page script.
+1. RV8 pins a commit on `softwarecorporation/servo` main. [Review upstream changes](conformance/readme.md#review-upstream-servo-changes) before porting them to the fork.
+2. Both workspaces pin the `v8` crate as `rusty_v8`. Check `Cargo.toml` in each workspace before changing the version.
 
 ## Notes
 
-- CI runs on Ubuntu 24.04 and covers the default build, the `servo-render` build and one Servo smoke test.
+- [CI](.github/workflows/ci.yml) runs on Ubuntu 24.04. It builds both configurations and runs default tests, selected renderer tests and the WPT smoke suite.
 - macOS was checked in December 2026. Servo rendering and the smoke test pass there, and the multi-process browser cannot open a tab.

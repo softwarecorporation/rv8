@@ -42,9 +42,9 @@ RV8 uses a Chrome-like multi-process architecture:
 
 What works today, checked on macOS:
 
-The eight completion gates for Rover's use of RV8, with which ones pass and what each still needs, are in [docs/rover-gates.md](docs/rover-gates.md).
+RV8 passes the [eight Rover integration gates](docs/rover-gates.md). These checks cover browser automation. The [Web Platform Tests runner](conformance/readme.md#run-static-web-platform-tests) checks web APIs independently.
 
-See [renderer benchmarks](docs/benchmarks.md) for measurements against Chromium, WebKit and Firefox, including page time, memory growth and the cost of running the whole fixture.
+See [renderer benchmarks](docs/benchmarks.md) for measurements against Blood, Chromium, WebKit and Firefox. The comparisons separate page time from the host round trip and report memory growth where the process tree is visible.
 
 - Servo parses, lays out and paints static pages through the `servo-render` feature. `viewportd` returns frames and page metadata for local and remote pages.
 - V8 compiles classic scripts and links static JavaScript modules in the page realm. Servo fetches dependencies. Dynamic imports, import attributes and `import.meta` remain incomplete. Generated DOM bindings still use the fork's JSAPI calling convention. Run `cargo test --features servo-render servo_v8_linking_smoke` to check page execution, an inline module and native event dispatch. See [conformance](conformance/readme.md) for Web Platform Tests and DOM benchmarks.
@@ -57,7 +57,7 @@ See [renderer benchmarks](docs/benchmarks.md) for measurements against Chromium,
 - Every script the host evaluates runs in the page. `typeof window`, `location.href` and a page read through Rover's own page-reading script come from the page itself.
 - The host has a script world of its own on a page. `ServoRenderer::evaluate_in_host_world` runs a script that uses the page and stores values the page cannot see.
 - A script that fails tells the host its reason, and a page that holds an iframe is read as itself.
-- All 29 acceptance tests of Rover's browser automation pass on RV8, and so does a test of RV8's own that text meant for a field whose click moves the focus does not reach the other field. `conformance/readme.md` says how to run the suite and what the engine lacks.
+- The [automation runner](conformance/readme.md#run) runs the tests in the adjacent Rover checkout plus RV8's own focus check. If clicking a field moves focus elsewhere, the other field receives no text.
 - A new navigation takes the place of one that is still pending, in the same webview. `a_new_navigation_replaces_a_pending_one` checks that a page loads while a navigation to a server that never answers is pending.
 - A key or a click is answered after the page has handled it, so the page can be read right after a key and shows its effect. A choice takes a letter typed into it, and an event handler written in a page, such as the `onclick` of a button, runs.
 - A crashed or hung page does not take the host down. `viewportd` runs the engine in a process of its own. It reports a load that does not finish, keeps answering other commands while a load is pending, and a crashed engine ends only that process. `tests/viewportd_tests.rs` checks a server that never answers, a page stuck in script, and a crash.

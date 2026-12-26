@@ -2,15 +2,15 @@
 
 ## Decision
 
-Keep RV8 as a Servo-based browser engine with a narrow RV8 embedder API. Do not restart as greenfield, do not import product sync, and do not grow gateway/mesh concerns in this repo.
+RV8 owns the V8 integration, page execution and host API. It uses a pinned fork of Servo for the DOM, layout and rendering. Review upstream changes individually against the fork and the tests that exercise them. Rover owns the agent, site preferences and product policy.
 
 ## Comparison
 
 | Engine | Useful lesson | RV8 action |
 | --- | --- | --- |
-| Servo upstream | Rust engine pieces, WebRender, Stylo, embeddable WebView path. | Keep submodule pinned, test in-process boot, upstream-compatible patches where possible. |
-| Ladybird | Clean subsystem boundaries and independent engine implementation. | Copy boundary discipline, not C++ stack or greenfield scope. |
-| luna-softworks/browser | No reliable public repo found by search. | Ignore until exact URL exists. Do not base architecture on unknown code. |
+| Servo upstream | WebRender, Stylo and the embeddable WebView. | [Compare the two histories](../conformance/readme.md#review-upstream-servo-changes), test each port and publish the fork commit before the RV8 pin. |
+| Ladybird | Independent implementations give us another way to check how much work an operation requires. | Profile repeated layout and input work. Check pixels and delivered events before skipping it. |
+| [Blood](https://github.com/context-dot-dev/blood-browser) | A browser built for agent workloads is a useful reference for DOM work and automation overhead. | [Time the same page](benchmarks.md#blood-shows-less-rss-growth-on-rows) and report the host round trip separately. A fast script call says little about rendering. |
 | Chromium | Browser process owns policy; renderer processes stay sandboxable and disposable. | Keep RV8 browser/process manager as policy owner. Add tests around renderer lifecycle before expanding IPC. |
 | WebKit | Stable embedder layer around WebCore/JSC/WebKit2. | Expose RV8's small `BrowserEngine` facade and keep Servo details behind it. |
 | Gecko | Separate style/layout/rendering and modern GPU display list pipeline. | Preserve Servo's style/layout/render split; avoid coupling RV8 storage/network/product code into layout. |
@@ -19,17 +19,16 @@ Keep RV8 as a Servo-based browser engine with a narrow RV8 embedder API. Do not 
 
 1. Keep `servo-render` as the production rendering path and keep the software DOM path only as lightweight fallback/test scaffolding.
 2. Treat `BrowserEngine` as the host API boundary: navigate, evaluate script, capture frame, resize, state getters. Add only methods real embedders need.
-3. Keep Servo changes isolated in `support/js_stub` unless a failing test proves a higher layer needs changes.
-4. Keep the smoke gates honest. One Servo smoke test exists today, `servo_v8_linking_smoke`, and CI runs only that one.
-   - It proves that Servo loads, lays out and paints a `data:` page and that V8 evaluates scripts. Every script the embedder evaluates runs in the page, so its `document.readyState`, `document.title` and `location.href` come from the page's script context. The embedder's dispatcher, which answered some of them from an isolate of its own or from a snapshot, was removed.
-   - `data_page_renders_with_layout` does not exist, and `engine_uses_configured_viewport` compiles only without `servo-render`.
+3. Keep V8 conversions and callback dispatch in `support/js_stub`, WebIDL generation in `components/script_bindings` and browser semantics in the relevant DOM or layout module. Generated bindings still use the fork's JSAPI calling convention.
+4. [CI](../.github/workflows/ci.yml) runs the default tests, selected renderer tests and the pinned [WPT smoke suite](../conformance/readme.md#run-static-web-platform-tests). Run the affected wider suite when changing a web API. The following checks cover distinct parts of the engine:
+   - `servo_v8_linking_smoke` checks rendering, page execution, module linking and native event dispatch. The host reads the page's live `document`, `location` and layout. `embedder_reads_live_dom` checks that a style change alters the measured size.
    - Servo starts once per process, so each test that starts Servo needs its own process.
    - `navigation_reports_failure_and_frames_arrive_quickly` proves that a load which never finishes is reported as an error, that the first frame follows the load without a fixed wait, and that a page loads after a failed navigation. It starts Servo in two children, one per check.
    - `real_input_reaches_the_page` proves that a real click and real key presses reach a page: its own listeners run with the event, a click focuses an input, and keys type into it.
    - `page_read_matches_the_frame` proves that the host can read a page as data that matches the frame: a link, a button and a text field come back with their role, their name and their rectangle, and pixels inside each rectangle have the page's colours.
    - `tabs_keep_sign_in_in_each_tab` proves that tabs are open at once and keep a sign-in: a page sets a cookie in one tab, and two tabs opened afterwards receive it.
    - `a_new_navigation_replaces_a_pending_one` proves that a new navigation takes the place of one that is still pending, in the same webview: a page loads while a navigation to a server that never answers is pending, and it finds what the page before it kept in the session storage of the view.
-   - The eighth gate, Rover's 29 acceptance tests, is met: all 29 pass against Rover's private main at `cfcbf35`, and the runner has a test of its own about giving new text to a field, `rv8_replacement_stays_in_the_clicked_field`. `conformance/runner` runs them against `rv8-conformance-renderer`. Rover's page-reading script finishes on RV8 since a DOM proxy answers page script, and it runs in the world of the host, which `ServoRenderer::evaluate_in_host_world` gives a page. `docs/rover-gates.md` lists what each remaining failure stops at.
+   - The [Rover integration gates](rover-gates.md) use the adjacent Rover checkout. `conformance/runner` reads pages in the host world and tests that a focus change cannot redirect text into another field. This suite runs separately from WPT.
    - Three tests in `tests/viewportd_tests.rs` prove that a crashed or hung page cannot take the host down. A load that never answers is reported within its limit while the daemon keeps answering, and the next load works. A page stuck in script is reported, and the daemon still quits when asked. A crash ends only the daemon, and a new one draws a page.
    - `page_script_created_element_renders` proves that a page script can create an element and the element appears in the frame.
 5. Keep process boundaries boring: browser owns tabs, storage, policy, and renderer lifecycle; renderer owns page execution and pixels.
@@ -37,13 +36,8 @@ Keep RV8 as a Servo-based browser engine with a narrow RV8 embedder API. Do not 
 
 ## Next work
 
-- Make more DOM bindings reach page scripts. Since the binding bridge (`support/js_stub/src/bindings_bridge.rs` in the Servo fork) and the primitive conversions in the shim, a page script can create an element and append it, and the host can read attributes and measured layout from the page. `embedder_reads_live_dom` checks that host reads follow the page's layout.
-  - Interface names such as `HTMLElement` are still not resolved on the page's global object. The shim never calls the global object's resolve hook, and the pinned `rusty_v8` has no named-property interceptor, so the names need another route, such as defining them eagerly. Interface constructors such as `MouseEvent` are missing for the same reason.
-  - Mouse and key listeners run on one page since `IsCallable`, `Call` and the conversion of a DOM object to a script value were implemented in the shim. Other events, timers, `fetch`, storage and style changes made through `style` have not been exercised from page script or from the host.
-  - `location` is read from the page, and so is a style by its name. `page_script_reads_a_collection_by_number` checks them with a collection read by number.
-  - Each step needs a test like `page_script_created_element_renders`.
+- Replace compatibility conversions where profiles show avoidable work. Preserve JavaScript identity, exceptions and string contents across the native boundary. The [DOM checks](rover-gates.md#2-read-live-layout-done) already cover interface names, constructors, style, timers, storage and same-origin fetch.
 - Run each Servo test in its own process. `test_servo_host_navigate` now checks that its child ran.
 - Find out why a navigation does not complete in the same process after a page is stuck in script. Until then the host replaces the `viewportd` process.
 - Fix the multi-process renderer spawn on macOS, and wire up or remove the `single-process` feature.
-- Decide whether to move the Servo fork closer to upstream before investing in the shim. The `rv8` branch of `softwarecorporation/servo` is 3,935 commits behind upstream.
-- Add one cross-platform boot benchmark once page scripts can touch the DOM.
+- Measure startup through the first painted frame across platforms. The current [benchmarks](benchmarks.md) start after navigation and do not measure paint.

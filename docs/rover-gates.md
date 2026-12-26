@@ -1,4 +1,4 @@
-RV8 has passed 8 of 8 gates on this Mac: all 29 of Rover’s acceptance tests pass on RV8.
+RV8 passed all eight Rover integration gates on macOS. These checks cover the work Rover asks the browser to do. Run the [Web Platform Tests](../conformance/readme.md#run-static-web-platform-tests) separately to check browser compatibility.
 
 ## 1. Build and render with Servo: done
 
@@ -12,7 +12,7 @@ Servo sets its options once per process. Each test that starts Servo needs its o
 
 A script that fails now tells the host its reason, such as `nosuchFunction is not defined`. Before, a failed evaluation gave no reason.
 
-Many page scripts still fail. The page cannot resolve `HTMLElement` or construct a `MouseEvent`. Page script reads an item of a collection by its number, the length of a `querySelectorAll` result, `location` and a style by its name, and it sets a style by its name. `page_script_reads_a_collection_by_number` checks them. Timers, `fetch` and storage remain untested from page scripts. RV8 logs an error if it cannot inject the embedder’s polyfills.
+On [RV8 f779683](https://github.com/softwarecorporation/rv8/commit/f7796830df9af74c7782999700219488b2376740), a script in a local HTTP page created a button and checked `instanceof HTMLElement` and `instanceof HTMLButtonElement`. It set and read the button's width, dispatched a `MouseEvent`, read back a `localStorage` value and fetched a same-origin response from a timer. `servo_v8_linking_smoke` checks event construction and dispatch. `page_script_reads_a_collection_by_number` checks indexed DOM access.
 
 ## 3. Report stalled loads and show the first frame: done
 
@@ -24,7 +24,7 @@ The fork of Servo used to drop a new navigation while the same webview had a loa
 
 ## 4. Deliver real clicks and keystrokes: done
 
-`real_input_reaches_the_page` checks that the page’s own mouse listeners receive a click at the expected coordinates. A second click focuses a field. The page receives both key events and the field reads `hi`. Rover still needs to verify that the page treats the click as trusted.
+`real_input_reaches_the_page` checks that the page’s own mouse listeners receive a click at the expected coordinates. A second click focuses a field. The page receives both key events and the field reads `hi`. Rover's `a_real_click_is_a_trusted_event` checks that the page receives a trusted click.
 
 ## 5. Match a structured snapshot to the frame: done
 
@@ -54,9 +54,9 @@ A load has 60 seconds to finish by default. The host can set `RV8_LOAD_TIMEOUT_S
 
 ## 8. Pass Rover’s WebKit acceptance suite: done
 
-All 29 shared tests pass on RV8, in two runs in a row against Rover’s private main at `cfcbf35`. The page reading of the suite runs in the world of the host. The runner also has a test of its own, `rv8_replacement_stays_in_the_clicked_field`, so it prints 30 lines that end in `pass`.
+The count depends on the adjacent Rover checkout. The original run against Rover's private main at `cfcbf35` passed 29 shared tests plus RV8's `rv8_replacement_stays_in_the_clicked_field` check. The local Rover checkout used for RV8 `f779683` passed 31 shared tests plus that same RV8 check. It included two unpublished checks for compact observations and approval after a form changes.
 
-The suite runs on RV8 with `conformance/runner`, a crate of its own in the RV8 repository that drives `rv8-conformance-renderer`, a binary of RV8. `conformance/readme.md` says how to run it.
+The [runner](../conformance/readme.md#run) drives `rv8-conformance-renderer`. Rover reads each page in the host's script world. The runner starts a separate renderer per tab, so these tests do not verify the shared cookies in gate 6.
 
 Rover’s page-reading script runs on RV8 since page script can read an item of a collection by its number. Five defects kept pages from being read, and each has a check in the tests above or in the page: a DOM proxy did not answer page script, the members of `location` were lost, a method called with fewer arguments than it has optional parameters read past its arguments, the embedder answered some scripts away from the page, and the shim gave a new interface object its `name` and `length` with an assignment, which called a setter on a prototype of the page, so the first use of an interface such as the options of a select failed.
 
