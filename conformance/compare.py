@@ -4600,6 +4600,64 @@ def observer_disconnect(evaluate, count=8192):
     return float(result), (time.perf_counter() - start) * 1000
 
 
+def observer_filter(evaluate, iterations=2000):
+    result = evaluate('''(() => {
+        const root = document.createElement('div');
+        let parent = root;
+        for (let i = 1; i < 128; ++i)
+            parent = parent.appendChild(document.createElement('div'));
+        const text = parent.appendChild(document.createTextNode('start'));
+        let delivered = 0, valid = true;
+        const observer = new MutationObserver(records => {
+            for (const record of records) {
+                valid &&= record.type === 'characterData' && record.target === text &&
+                    record.oldValue === (delivered === 0 ? 'start' : delivered % 2 ? 'a' : 'b');
+                ++delivered;
+            }
+        });
+        observer.observe(root, {attributes: true, subtree: true});
+        parent.setAttribute('data-probe', 'yes');
+        const probe = observer.takeRecords();
+        if (probe.length !== 1 || probe[0].target !== parent || probe[0].type !== 'attributes')
+            throw Error('inactive attributes subtree');
+        window.compareFilter = n => {
+            const start = performance.now();
+            for (let i = 0; i < n; ++i) text.data = i % 2 ? 'b' : 'a';
+            return String(performance.now() - start);
+        };
+        window.checkFilter = subtree => {
+            const result = [delivered, valid, text.data, observer.takeRecords().length];
+            observer.disconnect();
+            if (subtree === undefined) {
+                delete window.compareFilter;
+                delete window.checkFilter;
+            } else {
+                text.data = 'start';
+                delivered = 0;
+                valid = true;
+                observer.observe(root, {characterDataOldValue: true, subtree});
+            }
+            return JSON.stringify(result);
+        };
+        return 'ready';
+    })()''')
+    if result != 'ready':
+        raise RuntimeError(f'observer filter setup failed: {result}')
+    start = time.perf_counter()
+    page_ms = float(evaluate(f'window.compareFilter({iterations})'))
+    elapsed = (time.perf_counter() - start) * 1000
+    # Cross an evaluation boundary for actual callback delivery before each check.
+    filtered = json.loads(evaluate('window.checkFilter(true)'))
+    evaluate('window.compareFilter(31)')
+    matching = json.loads(evaluate('window.checkFilter(false)'))
+    evaluate('window.compareFilter(31)')
+    local = json.loads(evaluate('window.checkFilter()'))
+    if (filtered != [0, True, 'a' if iterations % 2 else 'b', 0] or
+            matching != [31, True, 'a', 0] or local != [0, True, 'a', 0] or not page_ms >= 0):
+        raise RuntimeError(f'invalid observer filter: {filtered}, {matching}, {local}')
+    return page_ms, elapsed
+
+
 def observer(evaluate, iterations=10000):
     # Build both detached trees, strings and observer outside both timers.
     result = evaluate('''(() => {
@@ -6912,6 +6970,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'selectors': ('16,000 querySelector/matches/closest calls alternating four complex selectors on six detached elements', selectors),
         'live-tags': ('20,000 alternating getElementsByTagName calls on one detached root with live mutation checks', live_tags),
         'observer': ('10,000 unrelated text data changes at depth 100 with a live detached MutationObserver', observer),
+        'observer-filter': ('2,000 text writes at depth 128 under an attributes-only subtree observer; characterData controls outside both timers', observer_filter),
         'observer-disconnect': ('disconnect one observer from 8,192 nodes; host includes setup, mutation checks and re-registration', observer_disconnect),
         'text-lengths': ('60,000 checked UTF-16 lengths across 600 replacements and 600 appends', text_lengths),
         'text-tail': ('200 insertion and deletion pairs before the last character of 65,538 UTF-16 units with a live Range', text_tail),
@@ -7083,6 +7142,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'selectors': '200 selector calls, then release warmup detached DOM closure',
               'live-tags': '80 tag calls, then release warmup detached DOM closure',
               'observer': '100 changes, then disconnect and release warmup observer and trees',
+              'observer-filter': '100 filtered writes and both delivery controls on a separate detached tree',
               'observer-disconnect': 'disconnect from 64 separate nodes',
               'text-lengths': '300 checked length reads on the same detached text node',
               'text-siblings': '1,024 checked textContent reads on the same detached elements',
@@ -7454,6 +7514,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                 elif workload == 'observer':
                     observer(evaluate, 100)
                     evaluate('window.compareObserverCleanup(); "cleared"')
+                elif workload == 'observer-filter':
+                    observer_filter(evaluate, 100)
                 elif workload == 'observer-disconnect':
                     observer_disconnect(evaluate, 64)
                 elif workload == 'text-writes':
@@ -7765,6 +7827,8 @@ if __name__ == '__main__':
                            help='repeat detached getElementsByTagName calls and validate indexed identities and prior live results after mutations')
     workloads.add_argument('--observer', dest='workload', action='store_const', const='observer',
                            help='change unrelated detached text data 10,000 times at depth 100 with a live MutationObserver and validate records')
+    workloads.add_argument('--observer-filter', dest='workload', action='store_const', const='observer-filter',
+                           help='time deep text writes under an attributes-only subtree observer and check characterData delivery with and without subtree')
     workloads.add_argument('--observer-disconnect', dest='workload', action='store_const', const='observer-disconnect',
                            help='disconnect a MutationObserver from 8,192 nodes and check pending and future records')
     workloads.add_argument('--text-lengths', dest='workload', action='store_const', const='text-lengths',

@@ -506,6 +506,15 @@ collection. Loaded RSS retains both measured trees and their live observer.
 Short page times may report zero.
 For example, run `python3 conformance/compare.py target/release/rv8-conformance-renderer --observer --engines chromium webkit firefox`.
 
+Use `--observer-filter` to time 2,000 alternating text writes under 128 detached
+elements. An attributes-only observer watches the entire subtree. Before timing,
+an attribute change must reach the observer. After timing, the runner checks
+the final text and verifies that no text records arrived. It then switches to
+character data and checks all 31 old values with subtree observation enabled
+and zero records with it disabled. Both timers exclude setup and controls.
+Warmup uses 100 writes on a separate tree. Both runs disconnect the observer
+and release the tree before sampling memory, without forcing collection.
+
 Use `--text-writes` for 100 warmup and 15,000 timed `.data` writes on distinct,
 preallocated detached text nodes with no ranges. Each node receives one write,
 alternating the Latin1 strings `text even` and `café odd` (the latter includes
