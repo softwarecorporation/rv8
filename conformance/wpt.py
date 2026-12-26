@@ -1602,7 +1602,7 @@ IMAGE_DECODE_MINIMUMS = {
         ('decode/image-decode-picture', 8),
         ('decode/image-decode-with-quick-attach', 9),
         ('decode/image-decode-image-document', 1),
-        ('decode/rv8-request-replacement', 2),
+        ('decode/rv8-request-replacement', 5),
         ('historical-progress-event.window', 2),
         ('already-loaded-image-sync-width', 1),
         ('available-images-onload', 1),
