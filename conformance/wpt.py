@@ -106,6 +106,16 @@ WORKER_MICROTASK_MINIMUMS = {
     'html/webappapis/microtask-queuing/queue-microtask.any.worker.html': 5,
     'html/webappapis/microtask-queuing/queue-microtask-exceptions.any.worker.html': 1,
 }
+TIMER_MINIMUMS = {
+    f'html/webappapis/timers/{name}.any{realm}.html': count
+    for name, count in (
+        ('cleartimeout-clearinterval', 2),
+        ('clearinterval-from-callback', 1),
+        ('clear-due-timeout', 2),
+        ('clear-due-mixed', 1),
+    )
+    for realm in ('', '.worker')
+}
 INDEXEDDB_MINIMUMS = {
     'IndexedDB/blob-contenttype.any.html': 1,
     'IndexedDB/blob-composite-blob-reads.any.html': 2,
@@ -567,6 +577,7 @@ DIALOG_REQUEST_CLOSE_MINIMUMS = {
 SMOKE_MINIMUMS = {
     **SMOKE_REFLECTION,
     **DIALOG_REQUEST_CLOSE_MINIMUMS,
+    **TIMER_MINIMUMS,
     'html/dom/elements/the-innertext-and-outertext-properties/multiple-text-nodes.window.html': 1,
     'html/dom/elements/the-innertext-and-outertext-properties/rv8-adjacent-whitespace.window.html': 7,
     'page-visibility/test_default_view.html': 7,
@@ -3084,6 +3095,8 @@ def main():
     suites.add_argument('--worker-microtasks', action='store_const', dest='selection',
                         const=WORKER_MICROTASK_MINIMUMS,
                         help='run queueMicrotask ordering and exception tests in dedicated workers')
+    suites.add_argument('--timers', action='store_const', dest='selection', const=TIMER_MINIMUMS,
+                        help='run timeout and interval cancellation tests in windows and dedicated workers')
     suites.add_argument('--indexeddb', action='store_const', dest='selection', const=INDEXEDDB_MINIMUMS,
                         help='run key conversion, transaction timing and cloning with --features experimental-indexeddb')
     suites.add_argument('--imports', action='store_const', dest='selection', const=IMPORT_MINIMUMS,
@@ -3175,8 +3188,8 @@ def main():
     generated_headers = {}
     pages = []
     for page in args.pages:
-        if page in WORKER_MICROTASK_MINIMUMS:
-            # WPT's classic worker wrappers for these two scripts (no META dependencies).
+        if page.endswith('.any.worker.html') and page in PAGE_MINIMUMS:
+            # Only pinned classic worker scripts with no META dependencies.
             worker = page.removesuffix('.html') + '.js'
             script = page.removesuffix('.worker.html') + '.js'
             if not local_file(script):

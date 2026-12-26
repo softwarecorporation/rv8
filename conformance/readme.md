@@ -106,6 +106,7 @@ python3 conformance/wpt.py --encoding-streams
 python3 conformance/wpt.py --structured-clone
 python3 conformance/wpt.py --workers
 python3 conformance/wpt.py --worker-microtasks
+python3 conformance/wpt.py --timers
 python3 conformance/wpt.py --offscreen --timeout 30
 python3 conformance/wpt.py --messaging
 python3 conformance/wpt.py --urls
@@ -241,6 +242,9 @@ scheme filters such as `?include=file` and `?exclude=(file|javascript|mailto)`
 run at separate URLs. Other variant formats are rejected.
 
 `--worker-microtasks` runs the two pinned microtask scripts in dedicated workers.
+`--timers` checks cancellation in both windows and dedicated workers, including
+an earlier callback clearing a timeout and an interval that are already due.
+These eight timer pages also run in the smoke suite.
 The parent harness collects results with `fetch_tests_from_worker`. This wrapper
 does not support arbitrary worker scripts or additional script dependencies.
 
