@@ -586,6 +586,31 @@ fn idle_viewport_wakes_for_resize_and_publishes_matching_pixels() {
 }
 
 #[test]
+fn a_scroll_during_parsing_reaches_the_first_frame() {
+    let mut daemon = Daemon::start(&[
+        ("RV8_VIEWPORT_WIDTH", "320"),
+        ("RV8_VIEWPORT_HEIGHT", "240"),
+    ]);
+    daemon.send(concat!(
+        "NAV data:text/html,<!doctype html><style>body{margin:0}</style>",
+        "<div id=s style='overflow:auto;height:100px'>",
+        "<div style='height:200px;background:red'></div>",
+        "<div style='height:100px;background:lime'></div></div>",
+        "<script>const el=document.getElementById('s');el.scrollTo(0,200);",
+        "addEventListener('click',()=>el.scrollTo(0,0))</script>"
+    ));
+    let timeout = Duration::from_secs(10);
+    let first = daemon.wait_for(timeout, |r| r.corner);
+    daemon.send("CLICK 30 30");
+    let next = daemon.wait_for(timeout, |r| {
+        r.corner.filter(|&pixel| pixel != [0, 255, 0, 255])
+    });
+    assert_eq!(daemon.quit(), Some(0));
+    assert_eq!(first, Some([0, 255, 0, 255]), "expected the scrolled panel");
+    assert_eq!(next, Some([0, 0, 255, 255]), "expected the top panel");
+}
+
+#[test]
 fn resize_during_animation_restyles_a_sibling() {
     let mut daemon = Daemon::start(&[
         ("RV8_VIEWPORT_WIDTH", "161"),
