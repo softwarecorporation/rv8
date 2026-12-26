@@ -160,3 +160,34 @@ python3 conformance/compare.py "$after" --baseline "$before" --text-arguments
 | Set `Text.data` directly | 32.60 [30.80, 46.38] | 32.00 [25.42, 39.51] | 33.20 → 32.59 | 5.19 → 5.21 |
 
 The first timer covers `disconnect()` alone. The host also creates and observes the nodes, checks queued records and a second observer, and reconnects the first observer. Full `replaceData` calls now use the same assignment path as the direct setter. The setter control showed no clear change. These figures come from concurrent builds on the M5 Pro.
+
+## Unchanged text can keep its layout
+
+Use [a86383d](https://github.com/softwarecorporation/rv8/commit/a86383d9615e7f46eb21a7d2165ef2b6afd8a8c4) as `$before` and [f779683](https://github.com/softwarecorporation/rv8/commit/f7796830df9af74c7782999700219488b2376740) as `$after`. Run the later harness on both release binaries with their own Servo pins. The paired rows below use ten alternating runs per side on the M5 Pro during concurrent builds.
+
+```sh
+for workload in text-repeat text-reflow connect-replace connect-subtree; do
+    python3 conformance/compare.py "$after" --baseline "$before" --"$workload"
+done
+python3 conformance/compare.py "$after" --text-reflow --engines chromium webkit firefox
+```
+
+| Page work | Before ms [min, max] | After ms [min, max] | Host median ms | RSS growth median MiB |
+| --- | ---: | ---: | ---: | ---: |
+| Repeat the same text | 51.71 [48.67, 62.00] | 0.07 [0.06, 0.13] | 56.99 → 4.83 | 2.34 → 1.26 |
+| Change the last line | 56.29 [50.17, 65.85] | 39.10 [35.96, 50.02] | 63.86 → 44.27 | 2.37 → 2.36 |
+| Replace children with a prepared subtree | 85.50 [76.46, 286.13] | 2.64 [2.11, 3.45] | 86.05 → 3.20 | 37.93 → 37.93 |
+| Append the same subtree | 3.24 [1.87, 6.61] | 2.74 [2.17, 5.52] | 5.37 → 4.16 | 37.99 → 37.90 |
+
+The text workloads each write 1,024 lines 15 times, checking the height and the last line's width after every write. Equal text still notifies observers and the parent. A live range keeps the normal update path. Changing the last line alternates equal-length strings of different widths, so stale layout fails the check. The changed-text path still does layout, with fewer Unicode table lookups for ASCII. The host timer includes setup and cleanup.
+
+The subtree workloads connect 16,384 leaves and check the count and both ends. Replacement now keeps the documents rooted until the delayed connection callbacks finish. This prevents repeated searches when releasing temporary roots. Append timings overlapped. The page timer excludes preparing the detached subtree; RSS growth includes it.
+
+In five rotating rounds of the changed-text workload, RV8 still trailed all three references. The memory columns compare the standalone RV8 renderer with summed process trees. WebKit's XPC processes are outside that tree.
+
+| Engine | Page ms [min, max] | Host ms [min, max] | RSS growth MiB [min, max] |
+| --- | ---: | ---: | ---: |
+| RV8 | 38.83 [35.09, 40.19] | 42.55 [38.72, 44.34] | 2.34 [2.34, 2.39] |
+| Chromium 151.0.7922.34 | 24.40 [20.70, 25.20] | 30.08 [25.52, 32.27] | 14.06 [13.98, 14.08] |
+| WebKit 26.5 | 24.00 [22.00, 25.00] | 31.58 [30.68, 35.60] | Unavailable |
+| Firefox 153.0 | 34.00 [31.00, 36.00] | 53.38 [41.87, 61.30] | 4.23 [1.84, 11.89] |
