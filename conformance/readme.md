@@ -139,9 +139,10 @@ outside the active document. The suite skips `collapse-45.html` because
 `collapse-30.html` already runs those cases.
 
 `--dialogs` runs 18 checks on ten pages, including queued close events and
-state changes inside a `toggle` listener. `--dialog-request-close` runs 78
-checks on four pages for cancellation, return values, disconnected dialogs
-and recursive calls. Neither suite simulates a trusted Escape key.
+state changes inside a `toggle` listener. The smoke suite also checks
+programmatic `requestClose()` cancellation, return values, disconnected
+dialogs and recursive calls. Use `--dialog-request-close` to run just those
+78 checks on four pages. Neither suite simulates a trusted Escape key.
 
 `--templates` runs 287 checks on 18 pages covering template contents, cloning,
 adoption and serialization. The four document-brand assertions in

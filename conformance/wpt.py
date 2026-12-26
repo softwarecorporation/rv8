@@ -544,8 +544,18 @@ SMOKE_REFLECTION = {
     'html/dom/reflection-tabular.html': 6116,
 }
 
+DIALOG = 'html/semantics/interactive-elements/the-dialog-element/'
+# Programmatic cancellation needs no testdriver input or trusted Escape key.
+DIALOG_REQUEST_CLOSE_MINIMUMS = {
+    DIALOG + 'dialog-requestclose.html': 75,
+    DIALOG + 'dialog-requestclose-2.html': 1,
+    DIALOG + 'dialog-requestclose-3.html': 1,
+    DIALOG + 'dialog-requestclose-recurse.html': 1,
+}
+
 SMOKE_MINIMUMS = {
     **SMOKE_REFLECTION,
+    **DIALOG_REQUEST_CLOSE_MINIMUMS,
     'page-visibility/test_default_view.html': 7,
     'page-visibility/test_attributes_exist.html': 4,
     'page-visibility/test_child_document.html': 14,
@@ -1861,7 +1871,6 @@ SELECTION_MINIMUMS = {
     'selection/toString-ff-bug-001.html': 1,
 }
 
-DIALOG = 'html/semantics/interactive-elements/the-dialog-element/'
 DIALOG_MINIMUMS = {
     DIALOG + 'dialog-close-event.html': 1,
     DIALOG + 'dialog-close-event-async.html': 1,
@@ -1873,14 +1882,6 @@ DIALOG_MINIMUMS = {
     DIALOG + 'dialog-showModal-remove.html': 1,
     DIALOG + 'dialog-synthetic-keydown.html': 1,
     DIALOG + 'toggle-event-reentrancy.html': 3,
-}
-
-# Programmatic cancellation needs no testdriver input or trusted Escape key.
-DIALOG_REQUEST_CLOSE_MINIMUMS = {
-    DIALOG + 'dialog-requestclose.html': 75,
-    DIALOG + 'dialog-requestclose-2.html': 1,
-    DIALOG + 'dialog-requestclose-3.html': 1,
-    DIALOG + 'dialog-requestclose-recurse.html': 1,
 }
 
 TEMPLATE_MINIMUMS = {
@@ -1923,7 +1924,6 @@ PAGE_MINIMUMS = {
     **RANGE_MINIMUMS,
     **SELECTION_MINIMUMS,
     **DIALOG_MINIMUMS,
-    **DIALOG_REQUEST_CLOSE_MINIMUMS,
     **TEMPLATE_MINIMUMS,
     **WINDOW_NAME_MINIMUMS,
     **SMOKE_MINIMUMS,
