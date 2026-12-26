@@ -1943,6 +1943,20 @@ mod tests {
         let steps = renderer.evaluate_script_sync("window.steps")?;
         assert!(steps.parse::<usize>().unwrap() <= 3 * read.items.len(), "{steps} sibling reads");
 
+        // A getter can move a whole branch while its path is being reused.
+        renderer.evaluate_script_sync(r#"(() => {
+            document.body.innerHTML = '<aside></aside><section><button>A</button><button>B</button></section>';
+            const group = document.querySelector('section');
+            group.lastElementChild.getBoundingClientRect = function () {
+                delete this.getBoundingClientRect;
+                document.querySelector('aside').append(group);
+                return this.getBoundingClientRect();
+            };
+        })()"#)?;
+        assert!(renderer.read_page().unwrap_err().contains("Page changed during read"));
+        let read = renderer.read_page()?;
+        assert_eq!(read.items[1].path, "aside:1/section:1/button:2");
+
         // A control must overlap the viewport, even when its parent does not.
         renderer.evaluate_script_sync(r#"(() => {
             document.body.innerHTML = `<style>div {position:fixed;width:10px;height:10px}</style>

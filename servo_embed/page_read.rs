@@ -55,29 +55,31 @@ pub const SCRIPT: &str = r#"function (width, height) {
   }
 
   var items = [];
-  var positions = new Map();
+  var branch = [];
+  var paths = [''];
+  var positions = [];
 
-  // Visits are in tree order. Advance each parent's cursor only when a visible
-  // item needs a path, counting hidden siblings too. Reuse shared ancestors.
-  function pathOf(element) {
-    var parts = [];
-    for (var node = element; node && node !== document.body; node = parent) {
-      var parent = node.parentElement;
-      var cursor = positions.get(parent);
+  // paths covers the prefix of the active branch already needed by visible
+  // items. Each missing level advances to a new child, counting hidden siblings.
+  function pathOf() {
+    for (var i = paths.length; i < branch.length; ++i) {
+      var parent = branch[i - 1];
+      var node = branch[i];
+      var cursor = positions[i - 1];
       if (!cursor) {
         cursor = { last: null, counts: Object.create(null) };
-        positions.set(parent, cursor);
+        positions[i - 1] = cursor;
       }
-      while (cursor.last !== node) {
+      do {
         cursor.last = cursor.last ? cursor.last.nextElementSibling : parent.firstElementChild;
         if (!cursor.last) throw Error('Page changed during read');
         var name = cursor.last.tagName;
         cursor.counts[name] = (cursor.counts[name] || 0) + 1;
-      }
-      var tag = node.tagName;
-      parts.push(tag.toLowerCase() + ':' + cursor.counts[tag]);
+      } while (cursor.last !== node);
+      var prefix = i === 1 ? '' : paths[i - 1] + '/';
+      paths.push(prefix + name.toLowerCase() + ':' + cursor.counts[name]);
     }
-    return parts.reverse().join('/');
+    return paths[paths.length - 1];
   }
 
   function addItem(element, tag, role) {
@@ -100,11 +102,12 @@ pub const SCRIPT: &str = r#"function (width, height) {
       y: y,
       width: w,
       height: h,
-      path: pathOf(element)
+      path: pathOf()
     });
   }
 
   function visit(element) {
+    branch.push(element);
     var tag = element.tagName.toLowerCase();
     var role = roleOf(element, tag);
     if (role) addItem(element, tag, role);
@@ -112,6 +115,14 @@ pub const SCRIPT: &str = r#"function (width, height) {
          child = child.nextElementSibling) {
       visit(child);
     }
+    if (positions.length === branch.length) {
+      // Page getters can reparent a group after we've reused its path.
+      if (branch.length > 1 && element.parentElement !== branch[branch.length - 2])
+        throw Error('Page changed during read');
+      positions.pop();
+    }
+    if (paths.length === branch.length) paths.pop();
+    branch.pop();
   }
 
   visit(document.body);
