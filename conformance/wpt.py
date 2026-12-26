@@ -556,6 +556,8 @@ DIALOG_REQUEST_CLOSE_MINIMUMS = {
 SMOKE_MINIMUMS = {
     **SMOKE_REFLECTION,
     **DIALOG_REQUEST_CLOSE_MINIMUMS,
+    'html/dom/elements/the-innertext-and-outertext-properties/multiple-text-nodes.window.html': 1,
+    'html/dom/elements/the-innertext-and-outertext-properties/rv8-adjacent-whitespace.window.html': 7,
     'page-visibility/test_default_view.html': 7,
     'page-visibility/test_attributes_exist.html': 4,
     'page-visibility/test_child_document.html': 14,
