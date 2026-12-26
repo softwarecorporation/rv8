@@ -1626,12 +1626,17 @@ SMOKE_MINIMUMS = {
     'xhr/send-response-upload-event-loadstart.htm': 1,
     'xhr/send-response-upload-event-progress.htm': 1,
     'xhr/send-response-upload-event-loadend.htm': 1,
+    'xhr/abort-during-headers-received.window.html': 1,
+    'xhr/abort-during-loading.window.html': 1,
+    'xhr/abort-with-error.any.html': 1,
     'xhr/abort-upload-event-abort.any.html': 1,
     'xhr/abort-upload-event-loadend.any.html': 1,
     'xhr/abort-event-listeners.any.html': 1,
     'xhr/open-during-abort-event.htm': 1,
     'xhr/open-during-abort-processing.htm': 1,
     'xhr/rv8-upload-listeners.window.html': 6,
+    'xhr/xmlhttprequest-network-error.htm': 1,
+    'xhr/xmlhttprequest-network-error-sync.htm': 1,
 }
 SEARCH_PARAMS_MINIMUMS = {
     **SMOKE_SEARCH_PARAMS,
@@ -2373,6 +2378,24 @@ class Handler(BaseHTTPRequestHandler):
             self.xhr_content()
             return
         url = urlsplit(self.path)
+        if url.path == '/xhr/resources/infinite-redirects.py':
+            host = self.headers.get('Host')
+            port = self.server.server_port
+            if host not in (f'localhost:{port}', f'127.0.0.1:{port}'):
+                self.send_error(400)
+                return
+            params = parse_qs(url.query, keep_blank_values=True)
+            page = 'default' if params.get('page', [''])[0] == 'alternate' else 'alternate'
+            code = 301 if params.get('type', [''])[0] == '301' else 302
+            mix = int(params.get('mix', [''])[0] == '1')
+            if mix:
+                code = 302 if code == 301 else 301
+            location = f'http://{host}{url.path}?page={page}&type={code}&mix={mix}'.encode()
+            # The pinned fixture varies the query but always responds with 301.
+            self.send_fixture([(b'Cache-Control', b'no-cache'), (b'Pragma', b'no-cache'),
+                               (b'Location', location)],
+                              b'Hello guest. You have been redirected to ' + location, 301)
+            return
         if url.path == '/fetch/api/resources/inspect-headers.py':
             self.inspect_headers()
             return
