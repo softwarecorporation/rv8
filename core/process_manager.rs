@@ -10,6 +10,8 @@ use nix::sched::CpuSet;
 use std::collections::HashMap;
 use std::process::{Child, Command};
 use std::sync::{Arc, Mutex as StdMutex, Weak};
+use std::time::Duration;
+use tokio::process::Child as RendererChild;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::sync::Mutex;
 
@@ -44,7 +46,7 @@ pub struct ProcessManager {
     multi_process: bool,
 
     /// Active renderer processes (tab_id -> child process)
-    renderers: Mutex<HashMap<TabId, ChildProcess>>,
+    renderers: Mutex<HashMap<TabId, ChildProcess<RendererChild>>>,
 
     /// GPU process
     gpu_process: Mutex<Option<ChildProcess>>,
@@ -64,8 +66,8 @@ pub struct ProcessManager {
 }
 
 /// Wrapper for child process
-struct ChildProcess {
-    _child: Child,
+struct ChildProcess<T = Child> {
+    _child: T,
     channel_id: String,
 }
 
@@ -183,23 +185,35 @@ impl ProcessManager {
         let exe =
             std::env::current_exe().map_err(|e| format!("Failed to get current exe: {}", e))?;
 
-        // We pass the bootstrap server name via --channel-id as expected by main.rs
-        let child = Command::new(exe)
+        let mut command = tokio::process::Command::new(exe);
+        #[cfg(unix)]
+        let mut ready = {
+            use std::os::fd::OwnedFd;
+            let (reader, writer) = tokio::net::UnixStream::pair().map_err(|e| e.to_string())?;
+            command
+                .arg("--bootstrap-ready-stdin")
+                .stdin(OwnedFd::from(writer.into_std().map_err(|e| e.to_string())?));
+            reader
+        };
+        let mut child = command
+            .kill_on_drop(true)
             .arg("--type=renderer")
             .arg(format!("--channel-id={}", server_name))
             .arg(format!("--tab-id={}", tab_id.0))
             .spawn()
             .map_err(|e| format!("Failed to spawn renderer: {}", e))?;
+        // Retaining the child's socket here would hide EOF on early exit.
+        drop(command);
 
         // Set CPU affinity for per-tab core isolation
         #[cfg(target_os = "linux")]
-        {
+        if let Some(id) = child.id() {
             let core_count = num_cpus::get();
             let core = self
                 .core_counter
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
                 % core_count;
-            let pid = nix::unistd::Pid::from_raw(child.id() as i32);
+            let pid = nix::unistd::Pid::from_raw(id as i32);
             let mut cpuset = CpuSet::new();
             if let Err(e) = cpuset.set(core) {
                 warn!(
@@ -214,8 +228,24 @@ impl ProcessManager {
             }
         }
 
-        // 3. Accept connection (handshake)
-        // Run blocking accept in a blocking task with a timeout
+        // ipc-channel blocks on both accept and the first receive. Wait for the
+        // renderer to queue both before consuming the private one-shot server.
+        #[cfg(unix)]
+        let (_, tx_to_renderer) = {
+            use tokio::io::AsyncReadExt;
+            let result = tokio::time::timeout(Duration::from_secs(5), ready.read_u8()).await;
+            if !matches!(result, Ok(Ok(1))) {
+                Self::reap_renderer(&mut child).await;
+                return Err(match result {
+                    Err(_) => "Timeout waiting for renderer connection".into(),
+                    _ => "Renderer disconnected before initialization".into(),
+                });
+            }
+            bootstrap
+                .accept()
+                .map_err(|e| format!("Failed to accept connection from renderer: {e}"))?
+        };
+        #[cfg(not(unix))]
         let (_, tx_to_renderer) = tokio::time::timeout(
             std::time::Duration::from_secs(5),
             tokio::task::spawn_blocking(move || {
@@ -318,13 +348,17 @@ impl ProcessManager {
         }
     }
 
-    async fn stop_renderer(&self, mut process: ChildProcess) {
-        // A disconnected renderer may still be running. Always reap it, even if kill fails.
-        let _ = process._child.kill();
-        let result = tokio::task::spawn_blocking(move || process._child.wait()).await;
-        if !matches!(result, Ok(Ok(_))) {
-            log::warn!("Failed to reap renderer: {result:?}");
+    async fn reap_renderer(child: &mut RendererChild) {
+        let _ = child.start_kill();
+        match tokio::time::timeout(Duration::from_secs(1), child.wait()).await {
+            Ok(Ok(_)) => (),
+            Ok(Err(error)) => log::warn!("Failed to reap renderer: {error}"),
+            Err(_) => log::warn!("Timed out reaping renderer"),
         }
+    }
+
+    async fn stop_renderer(&self, mut process: ChildProcess<RendererChild>) {
+        Self::reap_renderer(&mut process._child).await;
         self.ipc_server.close_channel(&process.channel_id).await;
     }
 

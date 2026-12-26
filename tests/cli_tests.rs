@@ -2,6 +2,26 @@ use rv8::ipc::{self, BrowserMessage, IpcReceiver, IpcSender, IpcServer, Renderer
 use std::process::Command;
 use std::time::Duration;
 
+#[cfg(unix)]
+#[test]
+fn renderer_exit_before_connect_does_not_leave_a_blocked_accept() {
+    use rv8::core::{ProcessManager, TabId};
+
+    // The manager launches the current executable. The Rust test harness rejects
+    // renderer arguments and exits without connecting to the bootstrap server.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let result = runtime.block_on(async {
+        let manager = ProcessManager::new_multi_process();
+        tokio::time::timeout(Duration::from_secs(3), manager.spawn_renderer(TabId(1))).await
+    });
+    // Bound shutdown even if a regression strands a blocking IPC worker.
+    runtime.shutdown_timeout(Duration::from_secs(1));
+    assert!(matches!(result, Ok(Err(error)) if error.contains("disconnected")));
+}
+
 fn with_renderer(
     check: impl FnOnce(IpcSender<RendererMessage>, IpcReceiver<BrowserMessage>) + Send + 'static,
 ) {

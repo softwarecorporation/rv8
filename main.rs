@@ -128,6 +128,15 @@ fn run_renderer_process(args: &[String]) {
             .send(tx_to_me)
             .expect("Failed to send sender to browser");
 
+        // Managed renderers inherit a private socket on stdin. Signal only after
+        // both the connection and the first message are queued for accept().
+        #[cfg(unix)]
+        if args.iter().any(|arg| arg == "--bootstrap-ready-stdin")
+            && nix::unistd::write(0, &[1]) != Ok(1)
+        {
+            return;
+        }
+
         // Wait for init message which contains the sender to browser
         let mut browser_tx_opt = None;
         let mut pending_messages = Vec::new();
