@@ -315,7 +315,14 @@ fn viewport_thread(
 
         if renderer.document_ready() {
             let title = renderer.title();
+            let url = renderer.take_url_change();
             let mut s = snap.lock().expect("snap");
+            if let Some(url) = url {
+                if s.url != url.as_str() {
+                    s.url = url.into();
+                    changed = true;
+                }
+            }
             if s.title != title {
                 s.title = title;
                 changed = true;

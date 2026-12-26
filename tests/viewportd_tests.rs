@@ -143,6 +143,7 @@ struct Records {
     corner: Option<[u8; 4]>,
     /// The title of the last page the daemon reported.
     title: Option<String>,
+    url: Option<String>,
     /// The last page read.
     page_read: Option<serde_json::Value>,
     /// The last failure the engine reported.
@@ -189,9 +190,13 @@ impl Records {
                             as usize;
                         let url = u32::from_le_bytes(lengths[4..].try_into().expect("four bytes"))
                             as usize;
-                        if let Some(title) = bytes.get(position + 16..position + 16 + title) {
-                            records.title = Some(String::from_utf8_lossy(title).into_owned());
-                        }
+                        let Some(fields) = bytes.get(position + 16..position + 16 + title + url)
+                        else {
+                            break;
+                        };
+                        let (title_bytes, url_bytes) = fields.split_at(title);
+                        records.title = Some(String::from_utf8_lossy(title_bytes).into_owned());
+                        records.url = Some(String::from_utf8_lossy(url_bytes).into_owned());
                         16 + title + url
                     }
                     None => break,
@@ -380,6 +385,56 @@ fn hanging_server() -> std::net::SocketAddr {
 
 const GOOD_PAGE: &str =
     "data:text/html,<html><head><title>RV8%20host</title></head><body><h1>Hello%20host</h1></body></html>";
+
+#[test]
+fn metadata_follows_location_replace_without_another_host_navigation() {
+    use std::io::{BufRead, BufReader};
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = server.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for stream in server.incoming() {
+            let mut stream = stream.unwrap();
+            let mut lines = BufReader::new(&stream).lines();
+            let Some(Ok(request)) = lines.next() else {
+                continue;
+            };
+            for line in lines {
+                if line.unwrap().is_empty() {
+                    break;
+                }
+            }
+            let replaced = request.starts_with("GET /blank ");
+            let body = if replaced {
+                "<title>destination</title>"
+            } else {
+                "<title>source</title><script>setTimeout(()=>location.replace('/blank'),300)</script>"
+            };
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n{body}"
+            )
+            .unwrap();
+            if replaced {
+                break;
+            }
+        }
+    });
+    let mut daemon = Daemon::start(&[]);
+    daemon.send(&format!("NAV http://{address}/source"));
+    let expected = format!("http://{address}/blank");
+    let seen = daemon.wait_for(Duration::from_secs(10), |r| {
+        (r.title.as_deref() == Some("destination") && r.url.as_deref() == Some(expected.as_str()))
+            .then_some(())
+    });
+    let last = Records::from_output(&daemon.output);
+    assert_eq!(daemon.quit(), Some(0));
+    assert!(
+        seen.is_some(),
+        "last metadata: {:?} {:?}",
+        last.title,
+        last.url
+    );
+}
 
 #[test]
 fn document_draws_before_a_blocked_image_and_can_be_replaced() {
