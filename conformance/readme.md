@@ -109,6 +109,7 @@ python3 conformance/wpt.py --reflection --timeout 120
 python3 conformance/wpt.py --search-params
 python3 conformance/wpt.py --image-decode --timeout 60
 python3 conformance/wpt.py --lazy-images --timeout 60
+python3 conformance/wpt.py --speculative --timeout 45
 python3 conformance/lazy_images.py
 python3 conformance/wpt.py --response --timeout 15
 for engine in chromium webkit firefox; do
@@ -161,6 +162,14 @@ measure how much decoding happens without a request.
 images, changing sources, base URLs and switching from lazy to eager loading.
 `lazy_images.py` counts loopback HTTP requests, so a speculative download
 fails the check even if the engine delays its `load` event until scrolling.
+It also holds a script response until the scanner requests the selected
+`<picture>` source, then checks the loaded image and counts every image GET.
+
+`--speculative` runs 16 upstream page-load tests for images, `<picture>`,
+inert templates and declarative shadow roots. The fixture delays a script
+by 1.5 seconds and records which requests reached the server. The runner
+checks the frame, blocker and result requests, including the control frame
+where the test supplies one. An empty result from a missing frame cannot pass.
 
 The runner serves the vendored files on `127.0.0.1` and starts a fresh RV8
 renderer per page. To distinguish engine differences from server limitations,
@@ -244,8 +253,9 @@ of them.
 
 The runner does not rewrite tests or supply missing browser APIs. It serves
 the DOM node suite's `encoding.py?label=…` meta charset document and the
-default `common/redirect.py?location=…` 302 to a local file. It does not
-execute Python fixtures. Choose trusted, self-contained HTTP pages that load
+default `common/redirect.py?location=…` 302 to a local file. It runs selected
+vendored Python fixtures, including the speculative parser's request stash.
+It is not a general WPT server. Choose trusted, self-contained HTTP pages that load
 both harness scripts. Other WPT custom headers, substitutions, HTTPS, multiple
 origins and testdriver remain unsupported. The runner does not sandbox
 requests made by page code.

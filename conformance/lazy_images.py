@@ -19,12 +19,27 @@ img { position: absolute; top: 20000px; width: 32px; height: 32px }
 <img id="scroll" loading="lazy" src="/images/green-1x1.png?scroll">
 <img id="replace" loading="lazy" src="/images/green-1x1.png?old">'''
 
+PICTURE = b'''<!doctype html><script src="/block.js"></script>
+<picture>
+  <source media="print" srcset="/images/green-1x1.png?print">
+  <source type="image/unsupported" srcset="/images/green-1x1.png?unsupported">
+  <source media="screen" srcset="/images/green-2x2.png?selected">
+  <template><img src="/images/green-1x1.png?inert"></template>
+  <img src="/images/green-1x1.png?fallback">
+</picture>'''
+
 
 class ImageHandler(Handler):
     def do_GET(self):
+        if self.path == '/block.js':
+            # Only the scanner can request the selected image while parsing is blocked.
+            self.server.prefetched = self.server.selected.wait(5)
         if self.path.startswith('/images/'):
             with self.server.lock:
-                self.server.requests[self.path.partition('?')[2]] += 1
+                name = self.path.partition('?')[2]
+                self.server.requests[name] += 1
+                if name == 'selected':
+                    self.server.selected.set()
         super().do_GET()
 
 
@@ -55,13 +70,17 @@ def main():
     parser.add_argument('--renderer', default=RENDERER)
     args = parser.parse_args()
     with WPTServer(('127.0.0.1', 0), ImageHandler) as server:
-        server.generated = {'test.html': PAGE}
-        server.generated_headers = {}
+        server.generated = {'test.html': PAGE, 'picture.html': PICTURE, 'block.js': b''}
+        # The parser and the preload scanner can reuse this response.
+        server.generated_headers = {'images/green-2x2.png': [('Cache-Control', 'max-age=600')]}
         server.requests = Counter()
         server.lock = threading.Lock()
+        server.selected = threading.Event()
+        server.prefetched = False
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
-            with rv8(args.renderer, f'http://127.0.0.1:{server.server_port}/test.html') as (_, evaluate):
+            base = f'http://127.0.0.1:{server.server_port}'
+            with rv8(args.renderer, base + '/test.html') as (_, evaluate):
                 check(server, evaluate, ['control'], [1, 0, 0, 0])
                 evaluate("document.getElementById('promote').loading = 'eager'")
                 check(server, evaluate, ['control', 'promote'], [1, 1, 0, 0])
@@ -69,6 +88,12 @@ def main():
                 check(server, evaluate, ['control', 'promote'], [1, 1, 0, 0])
                 evaluate("scrollTo(0, 19900); 'scrolled'")
                 check(server, evaluate, ['control', 'promote', 'scroll', 'new'], [1, 1, 1, 2], True)
+            with server.lock:
+                server.requests.clear()
+            with rv8(args.renderer, base + '/picture.html') as (_, evaluate):
+                check(server, evaluate, ['selected'], [2], True)
+                if not server.prefetched:
+                    raise AssertionError('picture source was not fetched before the script finished')
         finally:
             server.shutdown()
 

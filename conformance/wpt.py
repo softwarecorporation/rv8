@@ -25,6 +25,8 @@ http.client._MAXHEADERS = max(http.client._MAXHEADERS, 512)
 ROOT = Path(__file__).resolve().parents[1]
 WPT = (ROOT / 'third_party/servo/tests/wpt/tests').resolve()
 RENDERER = ROOT / 'target/release/rv8-conformance-renderer'
+SPECULATIVE = 'html/syntax/speculative-parsing/'
+UUID_PATTERN = r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'
 DOCUMENT_SUFFIXES = ('.html', '.htm', '.xhtml', '.xml', '.svg')
 # Static window coverage only: no workers, substituted hosts, or HTTPS setup.
 # The batteries also exercise platform objects; keep their failures visible.
@@ -1645,6 +1647,18 @@ LAZY_IMAGE_MINIMUMS = {
         ('empty-src-no-current-request', 2),
     )
 }
+SPECULATIVE_MINIMUMS = {
+    f'{SPECULATIVE}generated/page-load/{case}.tentative.html': 1
+    for case in (
+        'img-src', 'img-srcset', 'img-src-loading-lazy', 'img-src-crossorigin',
+        'img-src-referrerpolicy-no-referrer', 'img-data-src',
+        'picture-source-br-img', 'picture-source-no-img',
+        'picture-source-nomatch-media', 'picture-source-unsupported-type',
+        'template-img-src', 'template-link-stylesheet', 'template-script-src',
+        'template-shadowrootmode-img-src', 'template-shadowrootmode-link-stylesheet',
+        'template-shadowrootmode-script-src',
+    )
+}
 # Static testharness pages only; childnodes-messagechannel-crash.html has no reporter.
 COLLECTION_MINIMUMS = {
     'dom/collections/HTMLCollection-as-prototype.html': 2,
@@ -1874,6 +1888,7 @@ PAGE_MINIMUMS = {
     **URL_MINIMUMS,
     **IMAGE_DECODE_MINIMUMS,
     **LAZY_IMAGE_MINIMUMS,
+    **SPECULATIVE_MINIMUMS,
     **COLLECTION_MINIMUMS,
     **STORAGE_PROPERTY_MINIMUMS,
     **INPUT_MINIMUMS,
@@ -2053,6 +2068,35 @@ def default_timeout(page, generated):
 class WPTServer(ThreadingHTTPServer):
     # Document-characterSet-normalization-2 starts 113 iframe loads in one task.
     request_queue_size = 256
+    preload_log = None
+
+    def check_preload(self, title):
+        # An empty take alone also passes when an iframe failed to load.
+        generated = '/' + SPECULATIVE + 'generated/'
+        framed = generated + f'page-load/resources/{title}-framed.sub.html?uuid='
+        control = generated + f'resources/{title}-nonspeculative.sub.html'
+        stash = '/' + SPECULATIVE + 'resources/stash.py?action='
+        requests = list(self.preload_log)
+        key = requests[0][1].removeprefix(framed) if requests else ''
+        if not re.fullmatch(UUID_PATTERN, key):
+            raise RuntimeError(f'Missing or invalid speculative frame: {requests[:1]}')
+        slow = '/common/slow.py?delay=1500'
+        take = stash + 'take&uuid=' + key
+        expected = [framed + key, slow, take]
+        if local_file(control[1:]):
+            expected.extend([control + '?uuid=' + key, slow, take])
+        put = stash + 'put&uuid=' + key + '&encodingcheck='
+        actual = []
+        for status, path in requests:
+            if status == 200 and path.startswith(put):
+                continue
+            # The scanner and parser can both fetch the same blocker in one phase.
+            if (status, path) == (200, slow) and actual and actual[-1] == (200, slow):
+                print(f'Duplicate speculative parsing blocker: {title}')
+                continue
+            actual.append((status, path))
+        if actual != [(200, path) for path in expected] or key in self.speculative_requests:
+            raise RuntimeError(f'Incomplete or invalid speculative fixture sequence: {requests}')
 
 
 class FixtureQuery(dict):
@@ -2077,6 +2121,13 @@ class FixtureHeaders:
 
 
 class Handler(BaseHTTPRequestHandler):
+    def log_request(self, code='-', size='-'):
+        log = getattr(self, 'preload_log', None)
+        if log is not None and self.command == 'GET' and (
+                self.path.startswith(('/common/slow.py', '/' + SPECULATIVE + 'resources/stash.py'))
+                or self.path.partition('?')[0].endswith(('-framed.sub.html', '-nonspeculative.sub.html'))):
+            log.append((code, self.path))
+
     def inspect_headers(self):
         query = parse_qs(urlsplit(self.path).query, keep_blank_values=True, encoding='latin-1')
         if 'headers' not in query:
@@ -2145,6 +2196,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_fixture([(b'Content-Type', b'text/html')], body)
 
     def do_GET(self):
+        self.preload_log = self.server.preload_log
         url = urlsplit(self.path)
         if url.path == '/fetch/api/resources/inspect-headers.py':
             self.inspect_headers()
@@ -2155,6 +2207,32 @@ class Handler(BaseHTTPRequestHandler):
         content_type = mimetypes.guess_type(name)[0] or 'application/octet-stream'
         replace_type = False
         delay = 0
+        if name == 'common/slow.py' and url.query == 'delay=1500':
+            time.sleep(1.5)
+            self.send_fixture([], b'')
+            return
+        if name == SPECULATIVE + 'resources/stash.py':
+            params = parse_qs(url.query, keep_blank_values=True)
+            key = params.get('uuid', [''])[0]
+            put = params.get('action') == ['put']
+            if (not re.fullmatch(UUID_PATTERN, key) or params.get('uuid') != [key]
+                    or (not put and params.get('action') != ['take'])
+                    or (put and '&encodingcheck=' not in url.query)):
+                self.send_error(400)
+                return
+            values = self.server.speculative_requests
+            stash = SimpleNamespace(put=values.__setitem__, take=lambda k: values.pop(k, ''))
+            request = SimpleNamespace(GET={b'uuid': key, b'action': params['action'][0].encode()},
+                                      url_parts=url, raw_headers=self.headers,
+                                      server=SimpleNamespace(stash=stash))
+            fixture = runpy.run_path(str(WPT / SPECULATIVE / 'resources/stash.py'))
+            with self.server.stash_lock:
+                if put and key in values:
+                    self.send_error(500, 'Duplicate stash put')
+                    return
+                result = fixture['main'](request, None)
+            self.send_fixture([], result.encode())
+            return
         if name in ('import-maps/resources/log.js', 'import-maps/resources/log.sub.js'):
             params = parse_qs(url.query, keep_blank_values=True)
             expected = {'pipe', 'name'} if name.endswith('/log.js') else {'name'}
@@ -2332,6 +2410,12 @@ class Handler(BaseHTTPRequestHandler):
                 return
             body = path.read_bytes()
         if '.sub.' in Path(name).name:
+            if name.startswith(SPECULATIVE + 'generated/') and b'{{GET[uuid]}}' in body:
+                key = parse_qs(url.query).get('uuid', [''])[0]
+                if not re.fullmatch(UUID_PATTERN, key):
+                    self.send_error(400)
+                    return
+                body = body.replace(b'{{GET[uuid]}}', key.encode())
             # Keep the www subdomain distinct from the primary loopback host.
             # Unsupported HTTPS, alternate domains and secondary ports stay unexpanded.
             body = body.replace(b'{{host}}', b'localhost').replace(
@@ -2600,6 +2684,8 @@ def main():
                         help='run HTML image decode, source changes, picture and attachment tests')
     suites.add_argument('--lazy-images', action='store_const', dest='selection', const=LAZY_IMAGE_MINIMUMS,
                         help='run static image loading, deferral and resumption tests')
+    suites.add_argument('--speculative', action='store_const', dest='selection', const=SPECULATIVE_MINIMUMS,
+                        help='check speculative fetches during parser-blocking scripts')
     suites.add_argument('--collections', action='store_const', dest='selection', const=COLLECTION_MINIMUMS,
                         help='run static DOM collection, NodeList and dataset window testharness pages')
     suites.add_argument('--storage-properties', action='store_const', dest='selection', const=STORAGE_PROPERTY_MINIMUMS,
@@ -2716,17 +2802,26 @@ done();'''.encode()
         server.generated_headers = generated_headers
         server.module_keys = set()
         server.css_fetches = Counter()
+        server.speculative_requests = {}
         server.stash_lock = threading.Lock()
         server.pipe_tokenizer = runpy.run_path(str(WPT / 'tools/wptserve/wptserve/pipes.py'))['PipeTokenizer']
         threading.Thread(target=server.serve_forever, daemon=True).start()
         for page in pages:
             try:
                 url = f'http://localhost:{server.server_port}/{quote(page, safe="/?=()|")}'
+                preload = re.fullmatch(SPECULATIVE + r'generated/page-load/([^/]+)\.tentative\.html', urlsplit(page).path)
+                server.preload_log = [] if preload else None
+                if preload:
+                    with server.stash_lock:
+                        server.speculative_requests.clear()
                 timeout = args.timeout or default_timeout(page, generated)
                 if args.reference:
                     result = run_reference(url, timeout, browser)
                 else:
                     result = run(url, timeout, args.renderer, args.max_rss_mib or 768)
+                if preload and result['status'] == 'OK' and result['tests'] and all(
+                        status == 'Pass' for status, _, _ in result['tests']):
+                    server.check_preload(preload[1])
                 outcome = report(page, result)
                 subtests.update(status for status, _, _ in result['tests'])
             except (OSError, RuntimeError, ValueError, KeyError, TypeError) as error:
