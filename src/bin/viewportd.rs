@@ -114,6 +114,20 @@ fn write_link(out: &mut impl Write, url: &str) -> io::Result<()> {
     out.flush()
 }
 
+fn binary_stdout() -> Box<dyn Write> {
+    // Stdout is line buffered: even a full framebuffer is searched for newlines.
+    // Duplicate the handle, never take ownership of the process's stdout.
+    #[cfg(unix)]
+    let handle = std::os::fd::AsFd::as_fd(&io::stdout()).try_clone_to_owned();
+    #[cfg(windows)]
+    let handle = std::os::windows::io::AsHandle::as_handle(&io::stdout()).try_clone_to_owned();
+    #[cfg(any(unix, windows))]
+    if let Ok(handle) = handle {
+        return Box::new(io::BufWriter::new(std::fs::File::from(handle)));
+    }
+    Box::new(io::stdout())
+}
+
 fn main() {
     rv8::js::soliloquy::ensure_soliloquy_v8_selected();
 
@@ -222,9 +236,10 @@ fn main() {
     let mut last_find_active: u32 = u32::MAX;
     let mut last_link_url = String::new();
 
-    let write_events = || {
+    let mut out = binary_stdout();
+    let write_events = |out: &mut _| {
         for event in viewport.take_events() {
-            let _ = write_error(&mut io::stdout().lock(), &event);
+            let _ = write_error(out, &event);
         }
     };
 
@@ -242,20 +257,19 @@ fn main() {
             Cmd::Read => {
                 let result = viewport.read_page();
                 // Earlier commands can report errors while this read blocks the Updated handler.
-                write_events();
+                write_events(&mut out);
                 match result.and_then(|read| {
                     serde_json::to_string(&read)
                         .map_err(|error| format!("cannot encode a page read: {error}"))
                 }) {
                     Ok(json) => {
-                        let result = viewport
-                            .write_non_frame(|| write_page_read(&mut io::stdout().lock(), &json));
+                        let result = viewport.write_non_frame(|| write_page_read(&mut out, &json));
                         if let Err(error) = result {
                             eprintln!("[rv8] viewportd: cannot write a page read: {error}");
                         }
                     }
                     Err(error) => {
-                        let _ = write_error(&mut io::stdout().lock(), &format!("page read: {error}"));
+                        let _ = write_error(&mut out, &format!("page read: {error}"));
                     }
                 }
             }
@@ -265,40 +279,39 @@ fn main() {
                 if snap.title != last_title || snap.url != last_url {
                     last_title = snap.title.clone();
                     last_url = snap.url.clone();
-                    let mut out = io::stdout().lock();
                     let _ = write_meta(&mut out, snap.frame_generation, &snap.title, &snap.url);
                 }
                 if let Some(px) = snap.pixels {
-                    let mut out = io::stdout().lock();
-                    let _ =
-                        write_frame(&mut out, snap.frame_generation, snap.width, snap.height, &px);
+                    let _ = write_frame(
+                        &mut out,
+                        snap.frame_generation,
+                        snap.width,
+                        snap.height,
+                        &px,
+                    );
                     viewport.frame_written_with_buffer(px);
                 }
                 if snap.favicon != last_favicon {
                     if let Some(ref favicon_data) = snap.favicon {
                         let mime = snap.favicon_mime.as_deref().unwrap_or("image/x-icon");
                         let gen32 = (snap.frame_generation & 0xFFFF_FFFF) as u32;
-                        let mut out = io::stdout().lock();
                         let _ = write_favicon(&mut out, mime, favicon_data, gen32);
                     }
                     last_favicon = snap.favicon;
                 }
-                write_events();
+                write_events(&mut out);
                 if snap.find_matches != last_find_matches || snap.find_active != last_find_active {
                     last_find_matches = snap.find_matches;
                     last_find_active = snap.find_active;
-                    let mut out = io::stdout().lock();
                     let _ = write_find(&mut out, snap.find_matches, snap.find_active);
                 }
                 if let Some(ref link_url) = snap.link_hover_url {
                     if *link_url != last_link_url {
                         last_link_url = link_url.clone();
-                        let mut out = io::stdout().lock();
                         let _ = write_link(&mut out, link_url);
                     }
                 } else if !last_link_url.is_empty() {
                     last_link_url.clear();
-                    let mut out = io::stdout().lock();
                     let _ = write_link(&mut out, "");
                 }
             }
