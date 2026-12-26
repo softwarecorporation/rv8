@@ -1432,6 +1432,7 @@ SMOKE_MINIMUMS = {
     'web-animations/timing-model/time-transformations/transformed-progress.html': 33,
     'web-animations/timing-model/timelines/document-timelines.html': 2,
     'web-animations/animation-model/animation-types/discrete.html': 5,
+    'web-animations/animation-model/animation-types/display.tentative.html': 1,
     'web-animations/animation-model/animation-types/visibility.html': 2,
     'web-animations/animation-model/combining-effects/applying-interpolated-transform.html': 1,
     'web-animations/animation-model/combining-effects/clamping-001.html': 12,
@@ -1806,6 +1807,8 @@ ANIMATION_TYPE_MINIMUMS = {
 PAGE_MINIMUMS = {
     'dom/nodes/Document-createEvent.https.html': 279,
     'css/cssom/getComputedStyle-pseudo.html': 28,
+    'css/css-animations/display-interpolation.html': 138,
+    'css/css-display/animations/display-interpolation-none.html': 25,
     **ANIMATION_TYPE_MINIMUMS,
     **RANGE_MINIMUMS,
     **WINDOW_NAME_MINIMUMS,
