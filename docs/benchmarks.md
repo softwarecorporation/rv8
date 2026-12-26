@@ -390,3 +390,11 @@ For `$before`, use the [single-text block build](#editing-one-row-no-longer-rebu
 python3 conformance/compare.py "$after" --row-reflow --baseline "$before"
 python3 conformance/compare.py "$after" --row-reflow --engines chromium firefox webkit
 ```
+
+## Discarded documents release CSS image buffers sooner
+
+[Clearing the layout image cache at pipeline exit](https://github.com/softwarecorporation/servo/commit/30ac17e40a55597507b7d3878d6af10d42f20c74) released 32 MiB of decoded pixels by the first 100 ms sample. The previous implementation still held all 32 MiB after 1.5 seconds. This measures the lifetime of those buffers, not process RSS or a time bound on reclamation.
+
+Two instrumented debug builds loaded eight distinct 1,024 × 1,024, four-byte-per-pixel backgrounds from a local server with `Cache-Control: no-store`. We checked the painted tiles before discarding the document, then counted live buffers through weak references at 100, 500 and 1,500 ms. Both run orders gave the same result for iframe removal, iframe removal with a retained document reference, `location.replace()` and closing a second tab. The surviving tab still painted its delayed image.
+
+Removing elements alone and navigating with a retained history entry did not trigger pipeline exit in this test. Both rendered correctly, but neither contributes to the memory result.
