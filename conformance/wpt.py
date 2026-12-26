@@ -1584,6 +1584,7 @@ SMOKE_MINIMUMS = {
     'web-animations/animation-model/rv8/pseudo-cascade.html': 8,
     'web-animations/responsive/background-position-responsive.html': 2,
     'web-animations/responsive/backgroundPosition.html': 1,
+    'web-animations/responsive/backgroundSize.html': 1,
     'web-animations/responsive/borderImageWidth.html': 1,
     'web-animations/responsive/borderRadius.html': 2,
     'webidl/ecmascript-binding/setter-argument.html': 17,
