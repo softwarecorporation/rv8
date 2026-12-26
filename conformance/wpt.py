@@ -965,6 +965,8 @@ SMOKE_MINIMUMS = {
     'css/css-position/animations/left-interpolation.html': 144,
     'css/css-position/animations/right-interpolation.html': 144,
     'css/css-position/animations/top-interpolation.html': 144,
+    'css/css-position/position-absolute-dynamic-formatting-context.html': 12,
+    'css/CSS2/floats/float-dynamic-formatting-context.html': 12,
     'css/css-position/sticky/position-sticky-get-bounding-client-rect.html': 3,
     'css/css-position/sticky/position-sticky-nested-top.html': 5,
     'css/css-position/sticky/position-sticky-offset-overflow.html': 1,
