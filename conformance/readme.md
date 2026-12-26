@@ -607,6 +607,30 @@ identifies the active content process with a separate CPU probe after the last
 sample. Missing or ambiguous PIDs leave the corresponding memory column blank.
 The JSON lines retain each session's order, checks, raw timings and samples.
 
+To [measure discarded event listener returns](../docs/benchmarks.md#skipping-ignored-listener-results-saves-object-handles),
+use two release renderers and Playwright Chromium on an idle Mac. The second
+command checks and summarizes the saved records without launching a browser.
+
+```sh
+python3 conformance/compare_listener_returns.py "$before" "$after" >listeners.jsonl 2>listeners.txt
+python3 conformance/compare_listener_returns.py listeners.jsonl 2>replay.txt
+```
+
+A is the baseline, B the candidate and C Chromium. Each of 12 rounds starts
+three fresh processes. The runner uses all six launch orders twice and rotates
+the cases. Keep all 324 JSON lines. Each case warms up with 512 dispatches,
+then runs batches of 128 for at least 80 ms. One detached `div` receives the
+same event each time. `empty` has no listeners. Eight functions return
+`undefined`, a number, a shared object or a new object. `object` instead uses
+eight `handleEvent` objects returning `undefined`.
+
+Wall time covers the page loop. Renderer CPU includes evaluation. Both use
+ns per dispatch. Columns show median[min,max], paired percentage change, the
+median change for each A/B order and the number of pairs where B was lower.
+Separate `void` and `fresh` probes alternate order and measure RSS growth over
+8,192 dispatches (65,536 callbacks). RSS changes are B minus A in KiB. They
+measure process residency, not peak memory or live JS objects.
+
 To [compare native receiver lookups](../docs/benchmarks.md#two-cached-receivers-help-when-getters-switch-between-nodes),
 use two matched release renderers and Playwright Chromium on macOS. Run the
 untimed checks first:

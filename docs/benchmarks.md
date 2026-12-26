@@ -496,6 +496,23 @@ The machine ran macOS 26.5.1 with Playwright 1.62.0. Page timers exclude navigat
 
 The same paired run on an M5 Pro compiling several engine builds showed no consistent difference. The candidate won 9 of 18 pairs, with timing differences from −538 to +499 ms. Keep build jobs off the benchmark host when checking a small change like this one.
 
+### Skipping ignored listener results saves object handles
+
+When a Web IDL callback declares an `undefined` return, RV8 can [discard the result inside V8](https://github.com/softwarecorporation/servo/commit/6d03458adc3a54309e38b0463bedf655e848ac84). This avoids retaining native handles for objects that script returns and the browser ignores. Callbacks that use their results, including `onclick` cancellation and promises, still receive them.
+
+The [listener comparison](../conformance/readme.md#compare-synchronous-page-work) ran 12 paired release rounds on an M1 Pro with macOS 26.5.1. Each dispatch called eight functions on a detached element. A fresh object per callback took **31.44% less time** at the paired median (range 24.57–35.32%). Renderer CPU time fell 32.35%. Chromium still took less than half as long as RV8 in this case.
+
+| Return value, median µs per dispatch | Before | After | Chromium 151 | Pairs faster |
+| --- | ---: | ---: | ---: | ---: |
+| Fresh object | 4.810 | 3.309 | 1.552 | 12/12 |
+| Shared object | 3.515 | 3.285 | 1.524 | 12/12 |
+| Number | 3.300 | 3.280 | 1.529 | 5/12 |
+| `undefined` | 3.271 | 3.268 | 1.531 | 7/12 |
+
+For 65,536 fresh returns, median renderer RSS growth fell from 13,240 KiB [12,176, 14,576] to 24 KiB [16, 32]. This measures resident memory during a fixed burst, not a live heap after collection. Neither numeric nor `undefined` returns show a consistent timing gain. The test excludes navigation, layout and paint.
+
+To isolate the change, build the same release renderer twice, applying only the linked callback code generation change to the second build. The measured binaries had SHA-256 prefixes `88f95dc29649` and `3e3544ae9f6c`. They were experimental builds, not a comparison between two RV8 releases.
+
 ### Two cached receivers help when getters switch between nodes
 
 V8 getters used to look up the native receiver again whenever the node changed. Keeping [two receivers](https://github.com/softwarecorporation/servo/commit/6f5f63fc411d5c529fe72847ed8a6ed7883f05ac) cut the page time for random `firstChild` reads across two parents in all 12 M1 Pro pairs. The median paired saving was **5.72%** (range 2.77–8.22%). Renderer CPU time fell in all 12 pairs too, by 5.14% at the median.
