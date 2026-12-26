@@ -700,6 +700,9 @@ SMOKE_MINIMUMS = {
     'html/semantics/forms/the-input-element/input-valueasnumber.html': 64,
     'html/semantics/forms/the-input-element/number.html': 34,
     'html/semantics/forms/the-input-element/range.html': 25,
+    'fetch/api/basic/error-after-response.any.html': 2,
+    'fetch/content-encoding/gzip/bad-gzip-body.any.html': 7,
+    'fetch/content-length/too-long.window.html': 1,
     'FileAPI/blob/Blob-array-buffer.any.html': 5,
     'FileAPI/blob/Blob-bytes.any.html': 5,
     'FileAPI/blob/Blob-constructor-dom.window.html': 4,
@@ -1628,6 +1631,7 @@ SMOKE_MINIMUMS = {
     'xhr/getresponseheader-server-date.htm': 1,
     'xhr/getresponseheader-special-characters.htm': 1,
     'xhr/getresponseheader-unsent-opened-state.htm': 1,
+    'xhr/response-body-errors.any.html': 2,
     'xhr/responseText-status.html': 1,
     'xhr/setrequestheader-before-open.htm': 1,
     'xhr/setrequestheader-bogus-name.htm': 71,
@@ -2403,6 +2407,28 @@ class Handler(BaseHTTPRequestHandler):
             self.send_fixture(headers, body)
             return
         url = urlsplit(self.path)
+        if self.path == '/fetch/content-length/resources/content-length.py?length=Content-Length%3A%2050':
+            # Only allow the pinned too-long test, never reflect arbitrary header bytes.
+            fixture = runpy.run_path(str(WPT / 'fetch/content-length/resources/content-length.py'))
+            request = SimpleNamespace(GET=FixtureQuery({b'length': b'Content-Length: 50'}))
+            fixture['main'](request, SimpleNamespace(writer=self.wfile))
+            self.close_connection = True
+            return
+        if self.path == '/fetch/content-encoding/gzip/resources/bad-gzip-body.py':
+            fixture = runpy.run_path(str(WPT / 'fetch/content-encoding/gzip/resources/bad-gzip-body.py'))
+            self.send_fixture(*fixture['main'](None, None))
+            return
+        if url.path == '/fetch/api/resources/bad-chunk-encoding.py' and url.query in ('count=1', 'ms=1&count=2'):
+            query = FixtureQuery((k.encode(), v[0].encode()) for k, v in parse_qs(url.query).items())
+            fixture = runpy.run_path(str(WPT / 'fetch/api/resources/bad-chunk-encoding.py'))
+            self.protocol_version = 'HTTP/1.1'
+            self.close_connection = True
+            self.send_response(200)
+            response = SimpleNamespace(
+                headers=SimpleNamespace(set=lambda k, v: self.send_header(k.decode(), v.decode())),
+                write_status_headers=self.end_headers, writer=SimpleNamespace(write_content=self.wfile.write))
+            fixture['main'](SimpleNamespace(GET=query), response)
+            return
         if url.path == '/xhr/resources/infinite-redirects.py':
             host = self.headers.get('Host')
             port = self.server.server_port

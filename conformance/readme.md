@@ -385,6 +385,21 @@ For example, `response-consume-empty` checks that reading a null body as text
 resolves to `""` while parsing it as JSON rejects. `response-error-from-stream`
 checks whether body readers reject with the original stream error.
 
+The default smoke run also checks failures after HTTP headers arrive. The
+server uses the pinned WPT fixtures to send an incomplete body, invalid gzip
+and a broken chunked response. These four pages exercise both Fetch and XHR:
+
+```bash
+python3 conformance/wpt.py fetch/content-length/too-long.window.html \
+  fetch/content-encoding/gzip/bad-gzip-body.any.html \
+  fetch/api/basic/error-after-response.any.html xhr/response-body-errors.any.html
+```
+
+All four pages must finish and report 12 passes. A successful `fetch()` alone
+doesn't show that the body arrived: the reader must reject when the transfer
+fails. Add `--reference chromium`, `--reference webkit` or `--reference firefox`
+to run the same fixtures in another engine.
+
 The suite excludes whole pages rather than filtering individual subtests:
 
 - `response-cancel-stream` and `response-clone` need WPT's dynamic `trickle.py` endpoint.
