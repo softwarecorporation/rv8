@@ -702,6 +702,8 @@ SMOKE_MINIMUMS = {
     'html/semantics/forms/the-input-element/number.html': 34,
     'html/semantics/forms/the-input-element/range.html': 25,
     'fetch/api/basic/error-after-response.any.html': 2,
+    'fetch/api/request/request-constructor-init-body-override.any.html': 2,
+    'fetch/api/request/rv8-request-body-ownership.any.html': 5,
     'fetch/content-encoding/gzip/bad-gzip-body.any.html': 7,
     'fetch/content-length/too-long.window.html': 1,
     'FileAPI/blob/Blob-array-buffer.any.html': 5,
