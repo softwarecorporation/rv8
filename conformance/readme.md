@@ -244,9 +244,16 @@ run at separate URLs. Other variant formats are rejected.
 `--worker-microtasks` runs the two pinned microtask scripts in dedicated workers.
 `--timers` checks cancellation in both windows and dedicated workers, including
 an earlier callback clearing a timeout and an interval that are already due.
-These eight timer pages also run in the smoke suite.
-The parent harness collects results with `fetch_tests_from_worker`. This wrapper
-does not support arbitrary worker scripts or additional script dependencies.
+Smoke includes those eight timer pages and runs `getRandomValues` in both
+environments. The offset-view check verifies the original buffer changes and
+the bytes on either side stay intact.
+
+For `.any.worker.html`, the parent collects results with `fetch_tests_from_worker`.
+The wrapper accepts `global` metadata that includes dedicated workers. It rejects
+unsupported metadata such as variants or extra scripts rather than silently
+running a different test. For the pinned parse and import failure pages, the
+server also checks which worker scripts loaded and which returned 404. A missing
+entry script can otherwise produce the same error event as a syntax error.
 
 IndexedDB is experimental and off by default. Build a separate renderer for
 the window tests so the ordinary smoke run still exercises the default settings:

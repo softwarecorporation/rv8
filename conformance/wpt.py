@@ -2335,17 +2335,21 @@ def static_headers(source):
     return headers
 
 
+def script_metadata(script):
+    for line in local_file(script).read_text(encoding='utf-8-sig').splitlines():
+        match = re.match(r'^//\s*META:\s*(\w*)=(.*)$', line)
+        if not match:
+            break
+        yield match.groups()
+
+
 def window_page(script):
     """Static subset of WPT's .any.js and .window.js HTML wrappers."""
     meta = []
     dependencies = []
     variants = []
     globals_seen = False
-    for line in local_file(script).read_text(encoding='utf-8-sig').splitlines():
-        match = re.match(r'^//\s*META:\s*(\w*)=(.*)$', line)
-        if not match:
-            break
-        key, value = match.groups()
+    for key, value in script_metadata(script):
         if key == 'global':
             if not globals_seen and value and 'window' not in map(str.strip, value.split(',')):
                 raise ValueError(f'{script} does not target window')
@@ -2392,6 +2396,7 @@ class WPTServer(ThreadingHTTPServer):
     request_queue_size = 256
     preload_log = None
     subgraph_log = None
+    worker_log = None
 
     def check_subgraph(self):
         # The graph can fail before the 500 ms fixture responds. Any failed
@@ -2460,9 +2465,23 @@ SUBGRAPH_RESPONSES = {
     '/' + SCRIPT_ELEMENT + 'module/resources/delayed-modulescript.py': 200,
 }
 
+# A missing worker entry script fires the same error event as a parse or import failure.
+WORKER_RESPONSES = {
+    'workers/dedicated-worker-parse-error-failure.html': {
+        'syntax-error.js': 200, 'static-import-worker.js': 200},
+    'workers/dedicated-worker-runtime-error-is-not-parse-error.html': {'syntax-error.js': 200},
+    'workers/modules/dedicated-worker-parse-error-failure.html': {
+        'syntax-error.js': 200, 'static-import-syntax-error.js': 200},
+    'workers/modules/dedicated-worker-import-failure.html': {
+        'static-import-non-existent-script-worker.js': 200, 'non-existent-script.js': 404,
+        'non-existent-worker.js': 404},
+}
+
 
 class Handler(BaseHTTPRequestHandler):
     def log_request(self, code='-', size='-'):
+        if getattr(self, 'worker_log', None) is not None and self.path.startswith('/workers/modules/resources/'):
+            self.worker_log.append((self.path.removeprefix('/workers/modules/resources/'), code))
         if getattr(self, 'subgraph_log', None) is not None and self.path in SUBGRAPH_RESPONSES:
             self.subgraph_log.put((self.path, code))
         log = getattr(self, 'preload_log', None)
@@ -2548,6 +2567,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.preload_log = self.server.preload_log
         self.subgraph_log = self.server.subgraph_log
+        self.worker_log = self.server.worker_log
         if self.path == '/xhr/resources/content.py':
             self.xhr_content()
             return
@@ -3199,6 +3219,11 @@ def main():
             script = page.removesuffix('.worker.html') + '.js'
             if not local_file(script):
                 parser.error(f'missing worker test: {script}')
+            for key, value in script_metadata(script):
+                if key != 'global':
+                    parser.error(f'{script}: unsupported worker META {key}={value}')
+                if value and {'worker', 'dedicatedworker'}.isdisjoint(map(str.strip, value.split(','))):
+                    parser.error(f'{script} does not target dedicated workers')
             generated[page] = f'''<!doctype html><meta charset=utf-8>
 <script src="/resources/testharness.js"></script>
 <script src="/resources/testharnessreport.js"></script>
@@ -3256,6 +3281,8 @@ done();'''.encode()
                 server.preload_log = [] if preload else None
                 subgraph = page == SCRIPT_ELEMENT + 'module/import-subgraph-404.html'
                 server.subgraph_log = queue.Queue() if subgraph else None
+                expected = WORKER_RESPONSES.get(page)
+                server.worker_log = [] if expected else None
                 if preload:
                     with server.stash_lock:
                         server.speculative_requests.clear()
@@ -3264,12 +3291,16 @@ done();'''.encode()
                     result = run_reference(url, timeout, browser)
                 else:
                     result = run(url, timeout, args.renderer, args.max_rss_mib or 768)
-                if (preload or subgraph) and result['status'] == 'OK' and result['tests'] and all(
+                if (preload or subgraph or expected) and result['status'] == 'OK' and result['tests'] and all(
                         status == 'Pass' for status, _, _ in result['tests']):
                     if preload:
                         server.check_preload(preload[1])
-                    else:
+                    elif subgraph:
                         server.check_subgraph()
+                    else:
+                        actual = {(path, code) for path, code in server.worker_log if path in expected}
+                        if actual != set(expected.items()):
+                            raise RuntimeError(f'Incomplete or invalid worker responses: {server.worker_log}')
                 outcome = report(page, result)
                 subtests.update(status for status, _, _ in result['tests'])
             except (OSError, RuntimeError, ValueError, KeyError, TypeError) as error:
