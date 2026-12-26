@@ -3620,6 +3620,43 @@ def text_layout(evaluate, warmup=False, *, change=False):
     return float(result), (time.perf_counter() - start) * 1000
 
 
+def row_reflow(evaluate, warmup=False):
+    count = 64 if warmup else 4096
+    start = time.perf_counter()
+    result = evaluate(r'''(count => {
+        const host = document.body.appendChild(document.createElement('div'));
+        const marker = document.body.appendChild(document.createElement('div'));
+        try {
+            host.style.cssText = 'width:520px;white-space:pre;font:16px/20px monospace';
+            const values = ['job 0042: queued', 'job 0042:\nready!'];
+            for (let i = 0; i < count; ++i) {
+                const row = host.appendChild(document.createElement('div'));
+                row.textContent = i === 0 || i === count - 1 ? values[0] : `job ${i}: queued`;
+            }
+            const top = host.getBoundingClientRect().top, last = host.lastElementChild;
+            let elapsed = 0;
+            for (const row of [host.firstElementChild, last]) {
+                if (host.offsetHeight !== 20 * count || marker.getBoundingClientRect().top !== top + 20 * count)
+                    throw Error('incorrect initial row geometry');
+                const text = row.firstChild;
+                const start = performance.now();
+                for (let i = 1; i <= 15; ++i) {
+                    text.data = values[i % 2];
+                    if (host.offsetHeight !== 20 * (count + i % 2)) throw Error('stale height at ' + i);
+                }
+                elapsed += performance.now() - start;
+                if (row.firstChild !== text || text.data !== values[1] || row.offsetHeight !== 40 ||
+                    last.getBoundingClientRect().top !== top + 20 * (row === last ? count - 1 : count) ||
+                    marker.getBoundingClientRect().top !== top + 20 * (count + 1))
+                    throw Error('incorrect placement after row edits');
+                text.data = values[0];
+            }
+            return String(elapsed);
+        } finally { host.remove(); marker.remove(); }
+    })(''' + str(count) + ')')
+    return float(result), (time.perf_counter() - start) * 1000
+
+
 def offset_sizes(evaluate, warmup=False):
     count = 64 if warmup else 4096
     start = time.perf_counter()
@@ -6871,6 +6908,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'inline-wrap': ('four forced layouts of 4,096 sibling spans inside one inline, alternating one and eight words per line', inline_wrap),
         'text-repeat': ('15 identical writes to 1,024 lines of connected text, checking width and height after each', text_layout),
         'text-reflow': ('15 equal-length last-line changes in 1,024 lines, checking alternating widths and constant height', partial(text_layout, change=True)),
+        'row-reflow': ('15 equal-length changes each to the first and last of 4,096 blocks, checking height and sibling placement', row_reflow),
         'scroll-reads': ('8,192 checked reads of the last of 2,048 scroll boxes, then verify movement and insertion', scroll_reads),
         'scroll-writes': ('1,024 checked moves of the last of 2,048 scroll boxes', lambda evaluate, warmup=False: scroll_reads(evaluate, warmup, move=True)),
         'scroll-pairs': ('1,024 checked pairs of alternating scroll writes', scroll_pairs),
@@ -7039,6 +7077,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'inline-wrap': 'four layouts of 64 words in a separate subtree',
               'text-repeat': '15 identical writes on a separate 32-line text node',
               'text-reflow': '15 last-line changes on a separate 32-line text node',
+              'row-reflow': '30 changes in a separate tree of 64 blocks',
               'scroll-reads': '64 reads in a separate tree',
               'scroll-writes': '64 moves in a separate tree',
               'scroll-pairs': '64 pairs in a separate tree',
@@ -7236,7 +7275,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                 elif workload == 'slot-removal':
                     slot_removal(evaluate, warmup=True)
                 elif workload in ('slot-append', 'slot-late', 'slot-pop', 'layout-reads', 'offset-sizes', 'inline-offsets', 'rect-lists', 'rect-all', 'inline-wrap',
-                                  'text-repeat', 'text-reflow',
+                                  'text-repeat', 'text-reflow', 'row-reflow',
                                   'dirty-deep', 'dirty-shallow', 'id-queries', 'scoped-ids', 'duplicate-ids', 'sibling-order', 'connect-subtree', 'connect-replace', 'connect-policy',
                                   'scroll-offsets', 'scroll-reads', 'scroll-writes', 'scroll-pairs',
                                   'animation-seeks', 'animation-cancels', 'animation-samples', 'animation-replacement',
@@ -7774,6 +7813,8 @@ if __name__ == '__main__':
                            help='repeat identical connected text writes with checked layout reads')
     workloads.add_argument('--text-reflow', dest='workload', action='store_const', const='text-reflow',
                            help='alternate equal-length final lines and check every layout width')
+    workloads.add_argument('--row-reflow', dest='workload', action='store_const', const='row-reflow',
+                           help='change the first and last blocks and verify following sibling positions')
     workloads.add_argument('--offset-sizes', dest='workload', action='store_const', const='offset-sizes',
                            help='read a nested border box size across ancestor width changes')
     workloads.add_argument('--layout-reads', dest='workload', action='store_const', const='layout-reads',
