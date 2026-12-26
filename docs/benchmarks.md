@@ -670,3 +670,17 @@ On a 400-row page, [collecting rendered text in tree order](https://github.com/s
 The [rendered text comparison](../conformance/readme.md#compare-synchronous-page-work) used eight release pairs on the M1 Pro, macOS 26.5.1. Start with [RV8 0c8c6bb](https://github.com/softwarecorporation/rv8/commit/0c8c6bbaefa37e01337217b324dbe2b37b9d5aea) and apply only the linked change to its Servo pin. The edit case includes layout. A separate `offsetWidth` control after edits also improved, so the entire edit saving cannot be attributed to text collection.
 
 All 192 timed batches matched the expected strings or widths. Both experimental builds incorrectly included a newline for two hidden `<br>` controls outside the timed workload. The separate line-break fix is covered by `rv8-rendered-br.window.html`. These timings exclude that fix and do not measure RSS or navigation.
+
+### Small class lists avoid interning long queries
+
+On lists of six or eight classes, `classList.contains()` took **15–23% less time** for long names. All 48 paired comparisons improved across first hits, last hits and misses. The engine compares strings directly when the query exceeds seven bytes and the list has at most eight tokens. Short names already fit inline, and larger lists still compare interned names.
+
+| Eight tokens, 100,000 calls | Before (ms) | After (ms) | Paired time change, median [min, max] |
+| --- | ---: | ---: | ---: |
+| First token | 16.835 | 12.850 | −23.33% [−25.13, −22.45] |
+| Last token | 16.825 | 14.135 | −15.30% [−17.61, −14.67] |
+| Missing token | 17.505 | 13.940 | −20.79% [−21.89, −18.29] |
+| Short token (`flex`) | 13.280 | 13.180 | −0.38% [−1.73, +1.70] |
+| `item()` | 17.665 | 17.705 | +0.10% [−1.65, +5.69] |
+
+The [token comparison](../conformance/readme.md#compare-synchronous-page-work) used eight release pairs on an M1 Pro running macOS 26.5.1. Build [RV8 0c8c6bb](https://github.com/softwarecorporation/rv8/commit/0c8c6bbaefa37e01337217b324dbe2b37b9d5aea) with `experimental-indexeddb`, then apply only [the token lookup change](https://github.com/softwarecorporation/servo/commit/426e55fe92d4ad327103e305ef9835875eb559ad) to its Servo pin and rebuild. The table shows separate medians for each binary and the distribution of paired changes. Short names and `item()` showed no consistent gain. The timer excludes setup, layout and navigation. This run did not measure memory.

@@ -664,6 +664,23 @@ timing summary. Replay reports hidden line breaks separately and rejects a
 regression from an already corrected baseline. A zero-duration Chromium box
 control gets no timing comparison.
 
+To [compare class token reads](../docs/benchmarks.md#small-class-lists-avoid-interning-long-queries),
+use Python 3.10 or newer. A single renderer runs the untimed checks. Use two
+release renderers for timing, or replace the second one with `chromium`:
+
+```sh
+python3 conformance/compare_tokens.py "$after"
+python3 conformance/compare_tokens.py "$before" "$after" >tokens.jsonl 2>tokens.txt
+python3 conformance/compare_tokens.py --replay tokens.jsonl 2>tokens-replay.txt
+```
+
+Each of eight pairs starts fresh processes and alternates which side goes
+first in an AB, BA, BA, AB cycle. The runner checks 7,168 results per process,
+including live HTML and SVG edits, lone surrogates and calls that mutate the
+list during argument conversion. It rotates the order of 20 cases, warms up
+each with 4,000 calls and checks every result in the timed 100,000 calls.
+Replay checks the schedule and counts. Keep the binary revisions separately.
+
 To [compare native receiver lookups](../docs/benchmarks.md#two-cached-receivers-help-when-getters-switch-between-nodes),
 use two matched release renderers and Playwright Chromium on macOS. Run the
 untimed checks first:
