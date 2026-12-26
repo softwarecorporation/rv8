@@ -3917,6 +3917,120 @@ def id_queries(evaluate, warmup=False, scoped=False, duplicate=False):
     return float(result), (time.perf_counter() - start) * 1000
 
 
+def scoped_controls(evaluate, warmup=False, clean=False):
+    count = 32 if warmup else 2048
+    evaluate('''(() => {
+        const root = document.querySelector('main');
+        const make = tag => document.createElement(tag);
+        const outer = make('form'), field = make('fieldset'), inner = make('form');
+        const tags = 'input, select, textarea, button';
+        const [input, select, text, button] = tags.split(', ').map(make);
+        inner.append(input, select, text, button);
+        field.append(inner);
+        outer.append(field);
+        const pad = make('aside'), a = make('i'), b = make('i'), tail = make('i');
+        for (let i = 0; i < 8192; ++i) pad.appendChild(make('span'));
+        a.id = 'a'; b.id = 'b'; tail.id = 'b';
+        root.replaceChildren(outer, pad, a, b, tail);
+        const snapshot = outer.querySelectorAll(tags);
+        if (document.getElementById('b') !== b || button.form !== inner)
+            throw Error('wrong initial order or owner');
+        window.readControls = (n, clean) => {
+            const start = performance.now();
+            for (let i = 0; i < n; ++i) {
+                if (!clean) tail.id = i % 2 ? 'b' : 'a';
+                const list = outer.querySelectorAll(tags);
+                if (list.length !== 4 || list[0] !== input || list[1] !== select ||
+                    list[2] !== text || list[3] !== button)
+                    throw Error('wrong scoped controls at ' + i);
+            }
+            return String(performance.now() - start);
+        };
+        window.checkControls = () => {
+            const both = document.querySelectorAll('#b');
+            if (both.length !== 2 || both[0] !== b || both[1] !== tail)
+                throw Error('wrong duplicate order');
+            b.before(tail);
+            outer.prepend(button);
+            const moved = outer.querySelectorAll(tags);
+            if (document.getElementById('b') !== tail || document.querySelector('#b') !== tail ||
+                both[0] !== b || both[1] !== tail || moved === snapshot || snapshot.length !== 4 ||
+                snapshot[3] !== button || moved.length !== 4 || moved[0] !== button ||
+                moved[1] !== input || moved[2] !== select || moved[3] !== text ||
+                button.form !== outer || input.form !== inner || select.form !== inner || text.form !== inner)
+                throw Error('stale order, snapshot or form owner');
+            root.replaceChildren();
+            delete window.readControls;
+            delete window.checkControls;
+            return 'checked';
+        };
+        return 'ready';
+    })()''')
+    script = f'window.readControls({count}, {json.dumps(clean)})'
+    start = time.perf_counter()
+    result = evaluate(script)
+    host_ms = (time.perf_counter() - start) * 1000
+    if evaluate('window.checkControls()') != 'checked' or not float(result) >= 0:
+        raise RuntimeError(f'invalid scoped controls: {result}')
+    return float(result), host_ms
+
+
+def direct_children(evaluate, warmup=False, wide=False):
+    pairs = 16 if warmup else 256
+    evaluate('''(wide => {
+        const root = document.createElement('main');
+        const first = document.createElement('button'), last = document.createElement('button');
+        first.className = last.className = 'hit';
+        root.appendChild(first);
+        // Same preorder and element types: 32 chains of 128 divs or 4,096 siblings.
+        for (let i = 0; i < 32; ++i) {
+            let parent = root;
+            for (let j = 0; j < 128; ++j)
+                parent = (wide ? root : parent).appendChild(document.createElement('div'));
+        }
+        root.appendChild(last);
+        if (root.childElementCount !== (wide ? 4098 : 34) || root.querySelectorAll('*').length !== 4098)
+            throw Error('wrong direct-child fixture');
+        const byClass = ':scope > .hit', byTag = ':scope > button';
+        const snapshot = root.querySelectorAll(byClass), tags = root.querySelectorAll(byTag);
+        function check(list) {
+            if (list.length !== 2 || list[0] !== first || list[1] !== last)
+                throw Error('wrong direct-child identities');
+        }
+        check(snapshot);
+        check(tags);
+        window.readDirect = pairs => {
+            const start = performance.now();
+            for (let i = 0; i < pairs; ++i) {
+                check(root.querySelectorAll(byClass));
+                check(root.querySelectorAll(byTag));
+            }
+            return String(performance.now() - start);
+        };
+        window.checkDirect = () => {
+            first.nextElementSibling.appendChild(first);
+            for (const selector of [byClass, byTag]) {
+                const moved = root.querySelectorAll(selector);
+                if (moved.length !== 1 || moved[0] !== last || root.querySelector(selector) !== last)
+                    throw Error('nested button matched as a direct child');
+            }
+            check(snapshot);
+            check(tags);
+            delete window.readDirect;
+            delete window.checkDirect;
+            return 'checked';
+        };
+        return 'ready';
+    })(''' + json.dumps(wide) + ')')
+    script = f'window.readDirect({pairs})'
+    start = time.perf_counter()
+    result = evaluate(script)
+    host_ms = (time.perf_counter() - start) * 1000
+    if evaluate('window.checkDirect()') != 'checked' or not float(result) >= 0:
+        raise RuntimeError(f'invalid direct-child queries: {result}')
+    return float(result), host_ms
+
+
 def dirty_branches(evaluate, warmup=False, depth=128):
     count = 4 if warmup else 64
     evaluate('''(depth => {
@@ -7050,6 +7164,10 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'id-queries': ('512 ID hit/miss pairs beside changing duplicate IDs after 3,000 rows', id_queries),
         'scoped-ids': ('512 element ID hit/miss pairs beside changing duplicate IDs after 3,000 rows', partial(id_queries, scoped=True)),
         'duplicate-ids': ('512 scoped duplicate ID hit/miss pairs beside unrelated ID changes after 3,000 rows', partial(id_queries, scoped=True, duplicate=True)),
+        'scoped-controls': ('2,048 four-control queries beside changing duplicate IDs after 8,192 spans', scoped_controls),
+        'scoped-controls-clean': ('2,048 four-control queries with unchanged IDs after 8,192 spans', partial(scoped_controls, clean=True)),
+        'direct-deep': ('256 class/tag query pairs over 34 children and 4,098 descendants', direct_children),
+        'direct-wide': ('256 class/tag query pairs over 4,098 direct children', partial(direct_children, wide=True)),
         'connect-subtree': ('attach one prepared subtree with 16,384 leaves, checking count and connectivity', connect_subtree),
         'connect-replace': ('install 16,384 prepared leaves in an empty body with replaceChildren, checking count and connectivity', partial(connect_subtree, replace=True)),
         'connect-policy': ('attach 16,384 leaves under a verified 64-source image policy', partial(connect_subtree, policy=True)),
@@ -7222,6 +7340,10 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'id-queries': '16 pairs on a separate tree',
               'scoped-ids': '16 pairs on a separate tree',
               'duplicate-ids': '16 pairs on a separate tree',
+              'scoped-controls': '32 reads on a separate form',
+              'scoped-controls-clean': '32 reads on a separate form',
+              'direct-deep': '16 pairs on a separate deep tree',
+              'direct-wide': '16 pairs on a separate wide tree',
               'connect-subtree': '128 leaves in a separate tree, then removed',
               'connect-replace': '128 leaves in a separate tree, then removed',
               'connect-policy': '128 leaves in a separate tree, then removed',
@@ -7416,6 +7538,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                 elif workload == 'slot-removal':
                     slot_removal(evaluate, warmup=True)
                 elif workload in ('slot-append', 'slot-late', 'slot-pop', 'layout-reads', 'offset-sizes', 'inline-offsets', 'rect-lists', 'rect-all', 'inline-wrap',
+                                  'scoped-controls', 'scoped-controls-clean', 'direct-deep', 'direct-wide',
                                   'text-repeat', 'text-reflow', 'row-reflow',
                                   'dirty-deep', 'dirty-shallow', 'id-queries', 'scoped-ids', 'duplicate-ids', 'sibling-order', 'connect-subtree', 'connect-replace', 'connect-policy',
                                   'scroll-offsets', 'scroll-reads', 'scroll-writes', 'scroll-pairs',
@@ -7985,6 +8108,14 @@ if __name__ == '__main__':
                            help='check element ID hits and misses while unrelated duplicate IDs change')
     workloads.add_argument('--duplicate-ids', dest='workload', action='store_const', const='duplicate-ids',
                            help='check scoped duplicate order while unrelated IDs change')
+    workloads.add_argument('--scoped-controls', dest='workload', action='store_const', const='scoped-controls',
+                           help='query nested form controls while unrelated duplicate IDs change')
+    workloads.add_argument('--scoped-controls-clean', dest='workload', action='store_const', const='scoped-controls-clean',
+                           help='query the same nested form controls without changing IDs')
+    workloads.add_argument('--direct-deep', dest='workload', action='store_const', const='direct-deep',
+                           help='check direct-child class and tag queries over 32 deep branches')
+    workloads.add_argument('--direct-wide', dest='workload', action='store_const', const='direct-wide',
+                           help='check the same direct-child queries with all descendants flattened')
     workloads.add_argument('--connect-subtree', dest='workload', action='store_const', const='connect-subtree',
                            help='attach a detached tree with 16,384 leaves in one operation')
     workloads.add_argument('--connect-replace', dest='workload', action='store_const', const='connect-replace',

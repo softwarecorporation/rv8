@@ -559,6 +559,21 @@ Loaded RSS retains all six measured elements, including the removed subtree.
 For example, run `python3 conformance/compare.py target/release/rv8-conformance-renderer --selectors --engines chromium webkit firefox`.
 Short page times can fall within one browser clock tick and report zero.
 
+Use `--scoped-controls` to query four controls in a nested form 2,048 times
+while an unrelated element changes its ID after 8,192 spans. Compare with
+`--scoped-controls-clean` to isolate the cost of those writes. Each query
+checks all four identities in order. After timing, moving a control and a
+duplicate ID must update form ownership and ID lookup without changing the
+earlier snapshot. Warmup uses 32 reads on a separate form.
+
+Use `--direct-deep` and `--direct-wide` to compare 256 pairs of `:scope > .hit`
+and `:scope > button` queries on detached trees. Both have 4,098 descendants.
+The deep tree has 34 direct children, the wide tree 4,098. After 16 warmup
+pairs on a separate tree, each timed query checks the same two buttons.
+Moving one under a `div` must then change new results but preserve old ones.
+All four workloads exclude setup and final mutation checks from both timers.
+They release the test trees before the RSS sample without forcing collection.
+
 Run `python3 conformance/compare.py target/release/rv8-conformance-renderer --closest-class --baseline /path/to/older-renderer`
 for 512 warmup calls and two timed batches of 16,384 `closest()` calls each.
 Each batch checks shallow and deep hits by identity and misses against `null`.
