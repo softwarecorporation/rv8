@@ -1072,6 +1072,7 @@ SMOKE_MINIMUMS = {
     'css/cssom-view/matchMedia.html': 10,
     'css/cssom-view/matchMedia-display-none-iframe.html': 2,
     'css/cssom-view/mouseEvent.html': 3,
+    'css/cssom-view/client-size-adoption.html': 4,
     'css/cssom-view/range-bounding-client-rect-with-display-contents.html': 1,
     'css/cssom-view/range-bounding-client-rect-with-nested-text.html': 1,
     'css/cssom-view/caret-position-source.html': 9,
