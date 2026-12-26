@@ -242,3 +242,24 @@ python3 conformance/compare.py "$renderer" --receiver-pool --engines chromium we
 | Blood 0.1.1 | 21.90 [18.90, 23.70] | 35.78 | 6.52 |
 
 Each sample warms up on 256 different parents. The page timer covers 32 passes comparing each child with the original text node by identity. The host timer also covers setup and moving the last child to the first parent, then checking both parents. The page keeps the nodes alive for the second RSS reading. These are five rotating rounds on an M5 Pro during concurrent builds. RSS growth covers the standalone RV8 renderer or the other engines' process trees, with the same [measurement limits](#page-time-and-memory-growth) as above.
+
+## A native identity index saves memory on retained nodes
+
+Blood [reuses existing node wrappers](https://github.com/context-dot-dev/blood-browser/blob/38f6a2459b53ebb882a5b4be82f89be4b1bbf2cf/pkg/engine/web/node_reads.blood#L3-L28). RV8 already preserves wrapper identity, but its reverse lookup also kept a JavaScript `Map` of the same objects. The prototype indexes V8 identity hashes in Rust and checks the actual object on each match, since two objects can share a hash. It leaves the existing roots and their lifetimes unchanged.
+
+These are ten alternating release pairs per workload on an M1 Pro. Both binaries used the `aa1a3fd` baseline above. The candidate changed only the identity index in `v8_glue.rs`. These measurements isolate that experiment, not the combined release. Run the current harness against two saved binaries:
+
+```sh
+for workload in named-spans receiver-pool receiver-pairs row-phases; do
+    python3 conformance/compare.py "$after" --"$workload" --baseline "$before"
+done
+```
+
+| Work in the page | Before ms [min, max] | After ms [min, max] | Loaded RSS median MiB | RSS growth median MiB |
+| --- | ---: | ---: | ---: | ---: |
+| Retain 32,768 named spans | 81.69 [76.12, 93.32] | 67.64 [65.75, 71.33] | 108.90 → 102.55 | 39.91 → 33.67 |
+| Read children across 8,192 parents | 60.13 [49.71, 67.81] | 51.77 [40.66, 59.31] | 90.77 → 89.08 | 21.10 → 19.74 |
+| Alternate `nodeType` on two nodes | 23.85 [22.59, 33.78] | 23.45 [22.73, 33.50] | 76.23 → 76.16 | 0.03 → 0.05 |
+| Build and check 5,000 rows | 21.59 [20.42, 31.37] | 19.96 [18.37, 27.62] | 111.63 → 110.72 | 40.38 → 39.87 |
+
+The retained spans finished faster in every pair and used **6.35 MiB less loaded RSS** at the median. The other timing ranges overlap. On the M5 Pro the span test also used less loaded memory (109.21 → 102.43 MiB), but concurrent builds made the timing inconclusive. Neither test measures how much memory a page releases after dropping its nodes.
