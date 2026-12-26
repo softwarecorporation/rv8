@@ -904,6 +904,7 @@ SMOKE_MINIMUMS = {
     'css/cssom/getComputedStyle-dynamic-subdoc.html': 1,
     'css/cssom-view/scroll-options-axes.html': 6,
     'css/cssom-view/scroll-attribute-axes.html': 5,
+    'css/cssom-view/scrollWidthHeight-subpixel-position.tentative.html': 36,
     'css/cssom-view/offset-size-fragments.html': 5,
     'css/cssom-view/htmlelement-offset-width-001.html': 1,
     'css/cssom-view/offsetParent-block-in-inline.html': 1,
