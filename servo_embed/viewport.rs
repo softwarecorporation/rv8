@@ -50,6 +50,7 @@ fn writer_available(writer: &AtomicU8) -> bool {
 pub struct ServoViewport {
     snap: Arc<Mutex<ViewportSnapshot>>,
     writer: Arc<AtomicU8>,
+    spare: mpsc::SyncSender<Vec<u8>>,
     tx: Arc<Sender<ViewportCmd>>,
     /// What went wrong in the viewport thread, such as a load that did not
     /// finish, in the order it happened.
@@ -78,15 +79,17 @@ impl ServoViewport {
         let snap_bg = snap.clone();
         let writer = Arc::new(AtomicU8::new(IDLE));
         let writer_bg = writer.clone();
+        let (spare, buffers) = mpsc::sync_channel(1);
         let size = (width, height);
         let (event_tx, event_rx) = mpsc::channel();
         thread::Builder::new()
             .name("rv8-servo-viewport".into())
-            .spawn(move || viewport_thread(snap_bg, rx, event_tx, size, wake, updated, writer_bg))
+            .spawn(move || viewport_thread(snap_bg, rx, event_tx, size, wake, updated, writer_bg, buffers))
             .map_err(|e| format!("spawn viewport thread: {e}"))?;
         Ok(ServoViewport {
             snap,
             writer,
+            spare,
             tx,
             events: Mutex::new(event_rx),
         })
@@ -111,7 +114,8 @@ impl ServoViewport {
         self.take(false)
     }
 
-    /// Single writer: call `frame_written` even on I/O failure if pixels were taken.
+    /// If pixels were taken, finish the write even on I/O failure. Return the
+    /// buffer via `frame_written_with_buffer` or call `frame_written` without it.
     pub fn take_for_write(&self) -> ViewportSnapshot {
         self.take(true)
     }
@@ -129,7 +133,14 @@ impl ServoViewport {
     }
 
     pub fn frame_written(&self) {
+        self.frame_written_with_buffer(Vec::new());
+    }
+
+    /// Offer a consumed buffer only when another frame is already pending.
+    pub fn frame_written_with_buffer(&self, pixels: Vec<u8>) {
         if self.writer.swap(IDLE, Ordering::AcqRel) == BLOCKED_FRAME {
+            // The gate is already open. Never queue pixels behind commands or wait for space.
+            let _ = self.spare.try_send(pixels);
             let _ = self.tx.send(ViewportCmd::WriterReady);
         }
     }
@@ -181,6 +192,7 @@ fn viewport_thread(
     wake: Weak<Sender<ViewportCmd>>,
     updated: impl Fn(),
     writer: Arc<AtomicU8>,
+    buffers: Receiver<Vec<u8>>,
 ) {
     let queued = Arc::new(AtomicBool::new(false));
     let pending_wake = queued.clone();
@@ -222,8 +234,11 @@ fn viewport_thread(
             rx.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected)
         };
         let mut changed = false;
+        let mut recycled = Vec::new();
         match cmd {
             Ok(ViewportCmd::WriterReady) => {
+                // Drain even a stale wake; no buffer survives this iteration unused.
+                recycled = buffers.try_recv().unwrap_or_default();
                 // Servo wakes during a blocked write advance the event-loop
                 // deadline, but only a readback consumes a capture interval.
                 if renderer.can_present() && writer_available(&writer) {
@@ -336,7 +351,7 @@ fn viewport_thread(
             next_frame = Instant::now() + interval;
             if renderer.can_present() && writer_available(&writer) {
                 next_capture = next_frame;
-                if let Some(frame) = renderer.capture_frame(generation + 1) {
+                if let Some(frame) = renderer.capture_frame_into(generation + 1, recycled) {
                     let mut s = snap.lock().expect("snap");
                     // A writer may have taken the previous frame during readback.
                     if !writer_available(&writer) {

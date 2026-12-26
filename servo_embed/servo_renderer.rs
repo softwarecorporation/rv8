@@ -280,33 +280,31 @@ impl Drop for NativeSurfaceRenderingContext {
 }
 
 #[cfg(all(target_os = "macos", feature = "servo-render"))]
-impl RenderingContext for NativeSurfaceRenderingContext {
-    fn prepare_for_rendering(&self) {
-        let framebuffer_id = self
-            .framebuffer()
-            .map_or(0, |framebuffer| framebuffer.0.into());
-        self.gleam_gl
-            .bind_framebuffer(gleam::gl::FRAMEBUFFER, framebuffer_id);
-    }
-
-    fn read_to_image(&self, source_rectangle: DeviceIntRect) -> Option<image::RgbaImage> {
-        let framebuffer_id = self
-            .framebuffer()
-            .map_or(0, |framebuffer| framebuffer.0.into());
-        self.gleam_gl
-            .bind_framebuffer(gleam::gl::FRAMEBUFFER, framebuffer_id);
+impl NativeSurfaceRenderingContext {
+    fn read_into(
+        &self,
+        source_rectangle: DeviceIntRect,
+        mut pixels: Vec<u8>,
+    ) -> Option<image::RgbaImage> {
+        self.prepare_for_rendering();
         self.gleam_gl.bind_vertex_array(0);
-        let mut pixels = self.gleam_gl.read_pixels(
-            source_rectangle.min.x,
-            source_rectangle.min.y,
-            source_rectangle.width(),
-            source_rectangle.height(),
-            gleam::gl::BGRA,
-            gleam::gl::UNSIGNED_BYTE,
-        );
+        let (x, y) = (source_rectangle.min.x, source_rectangle.min.y);
+        let (w, h) = (source_rectangle.width(), source_rectangle.height());
+        let reuse = !pixels.is_empty() && pixels.len() == w as usize * h as usize * 4;
+        if reuse {
+            self.gleam_gl.read_pixels_into_buffer(
+                x, y, w, h, gl::BGRA, gl::UNSIGNED_BYTE, &mut pixels,
+            );
+        } else {
+            drop(pixels);
+            pixels = self.gleam_gl.read_pixels(x, y, w, h, gl::BGRA, gl::UNSIGNED_BYTE);
+        }
         let gl_error = self.gleam_gl.get_error();
         if gl_error != gleam::gl::NO_ERROR {
             log::warn!("GL error code 0x{gl_error:x} set after read_pixels");
+            if reuse {
+                return None;
+            }
         }
         let source_rectangle = source_rectangle.to_usize();
         let stride = source_rectangle.width() * 4;
@@ -319,6 +317,21 @@ impl RenderingContext for NativeSurfaceRenderingContext {
             source_rectangle.height() as u32,
             pixels,
         )
+    }
+}
+
+#[cfg(all(target_os = "macos", feature = "servo-render"))]
+impl RenderingContext for NativeSurfaceRenderingContext {
+    fn prepare_for_rendering(&self) {
+        let framebuffer_id = self
+            .framebuffer()
+            .map_or(0, |framebuffer| framebuffer.0.into());
+        self.gleam_gl
+            .bind_framebuffer(gleam::gl::FRAMEBUFFER, framebuffer_id);
+    }
+
+    fn read_to_image(&self, source_rectangle: DeviceIntRect) -> Option<image::RgbaImage> {
+        self.read_into(source_rectangle, Vec::new())
     }
 
     fn size(&self) -> PhysicalSize<u32> {
@@ -1121,6 +1134,14 @@ impl ServoRenderer {
     }
 
     pub fn capture_frame(&mut self, generation: u64) -> Option<RenderFrame> {
+        self.capture_frame_into(generation, Vec::new())
+    }
+
+    pub(super) fn capture_frame_into(
+        &mut self,
+        generation: u64,
+        pixels: Vec<u8>,
+    ) -> Option<RenderFrame> {
         if self.delegate.hidden.get() {
             return None;
         }
@@ -1144,10 +1165,10 @@ impl ServoRenderer {
             self.frame_ready.store(false, Ordering::Relaxed);
             return None;
         }
-        self.read_pixels(generation)
+        self.read_pixels(generation, pixels)
     }
 
-    fn read_pixels(&mut self, generation: u64) -> Option<RenderFrame> {
+    fn read_pixels(&mut self, generation: u64, _pixels: Vec<u8>) -> Option<RenderFrame> {
         if !self.surface_matches_viewport() {
             self.frame_ready.store(false, Ordering::Relaxed);
             return None;
@@ -1156,6 +1177,12 @@ impl ServoRenderer {
             DeviceIntPoint::zero(),
             DeviceIntSize::new(self.width as i32, self.height as i32),
         );
+        #[cfg(all(target_os = "macos", feature = "servo-render"))]
+        let image = match &self.native_surface {
+            Some(surface) => surface.read_into(rect, _pixels),
+            None => self.rendering_context.read_to_image(rect),
+        }?;
+        #[cfg(not(all(target_os = "macos", feature = "servo-render")))]
         let image = self.rendering_context.read_to_image(rect)?;
 
         if image.dimensions() != (self.width, self.height) {
@@ -5367,7 +5394,7 @@ impl ServoHost {
                         }
                         ServoCmd::CaptureFrame { tx } => {
                             let frame = if updates.is_some() {
-                                renderer.read_pixels(0)
+                                renderer.read_pixels(0, Vec::new())
                             } else {
                                 renderer.capture_frame(0)
                             };

@@ -264,11 +264,11 @@ fn main() {
                     let mut out = io::stdout().lock();
                     let _ = write_meta(&mut out, snap.frame_generation, &snap.title, &snap.url);
                 }
-                if let Some(ref px) = snap.pixels {
+                if let Some(px) = snap.pixels {
                     let mut out = io::stdout().lock();
                     let _ =
-                        write_frame(&mut out, snap.frame_generation, snap.width, snap.height, px);
-                    viewport.frame_written();
+                        write_frame(&mut out, snap.frame_generation, snap.width, snap.height, &px);
+                    viewport.frame_written_with_buffer(px);
                 }
                 if snap.favicon != last_favicon {
                     if let Some(ref favicon_data) = snap.favicon {
