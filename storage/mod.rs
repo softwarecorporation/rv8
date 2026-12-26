@@ -28,6 +28,7 @@ pub struct StorageManager {
     ephemeral: bool,
     pub profile: ProfileStore,
     pub cookies: CookieJar,
+    /// The first operation opens the separate database and reports any open error.
     pub indexeddb: IndexedDb,
     pub session: SessionStore,
 }
@@ -71,7 +72,7 @@ impl StorageManager {
             ephemeral: false,
             profile: ProfileStore::open(meta_tree, profile_id.clone())?,
             cookies: CookieJar::open(cookie_tree)?,
-            indexeddb: IndexedDb::open(profile_dir, false)?,
+            indexeddb: IndexedDb::for_profile(profile_dir)?,
             session: SessionStore::open(session_tree, profile_id)?,
         })
     }
@@ -125,6 +126,26 @@ mod tests {
         let storage = StorageManager::open(dir.path(), false).expect("reopen");
         assert_eq!(storage.cookies.all().len(), 1);
         assert_eq!(storage.session.snapshot().tabs.len(), 1);
+    }
+
+    #[test]
+    fn indexeddb_opens_on_first_use_and_retries_after_a_failed_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(INDEXEDDB_FILE);
+        {
+            let storage = StorageManager::open(dir.path(), false).unwrap();
+            let handle = storage.indexeddb.clone();
+            assert!(!path.exists());
+
+            std::fs::write(&path, b"not a directory").unwrap();
+            assert!(matches!(handle.get_metadata("app"), Err(StorageError::Db(_))));
+            std::fs::remove_file(&path).unwrap();
+
+            handle.set_metadata("app", DatabaseMetadata::new("app", 2)).unwrap();
+            assert_eq!(storage.indexeddb.get_metadata("app").unwrap().version, 2);
+        }
+        let reopened = IndexedDb::open(dir.path(), false).unwrap();
+        assert_eq!(reopened.get_metadata("app").unwrap().version, 2);
     }
 
     #[tokio::test]

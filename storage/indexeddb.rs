@@ -1,6 +1,8 @@
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use once_cell::sync::OnceCell;
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -137,7 +139,12 @@ impl KeyRange {
 
 #[derive(Clone)]
 pub struct IndexedDb {
-    inner: Arc<IndexedDbInner>,
+    connection: Arc<Connection>,
+}
+
+struct Connection {
+    path: Option<PathBuf>,
+    inner: OnceCell<IndexedDbInner>,
 }
 
 enum IndexedDbInner {
@@ -152,36 +159,57 @@ enum IndexedDbInner {
 }
 
 impl IndexedDb {
-    pub fn open(profile_dir: &std::path::Path, ephemeral: bool) -> Result<Self, StorageError> {
+    pub fn open(profile_dir: &Path, ephemeral: bool) -> Result<Self, StorageError> {
         if ephemeral {
             return Ok(Self::ephemeral());
         }
 
         std::fs::create_dir_all(profile_dir)?;
-        let db_path = profile_dir.join(INDEXEDDB_FILE);
-        let db = sled::open(&db_path)?;
-        let meta_tree = db.open_tree(META_TREE)?;
-        let data_tree = db.open_tree(DATA_TREE)?;
+        let db = Self::for_profile(profile_dir)?;
+        db.inner()?;
+        Ok(db)
+    }
 
+    pub(super) fn for_profile(profile_dir: &Path) -> Result<Self, StorageError> {
+        let mut path = profile_dir.join(INDEXEDDB_FILE);
+        if path.is_relative() {
+            path = std::env::current_dir()?.join(path);
+        }
         Ok(Self {
-            inner: Arc::new(IndexedDbInner::Persistent {
-                meta_tree,
-                data_tree,
+            connection: Arc::new(Connection {
+                path: Some(path),
+                inner: OnceCell::new(),
             }),
         })
     }
 
     pub fn ephemeral() -> Self {
         Self {
-            inner: Arc::new(IndexedDbInner::Ephemeral {
-                metadata: RwLock::new(HashMap::new()),
-                records: RwLock::new(HashMap::new()),
+            connection: Arc::new(Connection {
+                path: None,
+                inner: OnceCell::new(),
             }),
         }
     }
 
+    fn inner(&self) -> Result<&IndexedDbInner, StorageError> {
+        self.connection.inner.get_or_try_init(|| {
+            let Some(path) = &self.connection.path else {
+                return Ok(IndexedDbInner::Ephemeral {
+                    metadata: RwLock::new(HashMap::new()),
+                    records: RwLock::new(HashMap::new()),
+                });
+            };
+            let db = sled::open(path)?;
+            Ok(IndexedDbInner::Persistent {
+                meta_tree: db.open_tree(META_TREE)?,
+                data_tree: db.open_tree(DATA_TREE)?,
+            })
+        })
+    }
+
     pub fn get_metadata(&self, db_name: &str) -> Result<DatabaseMetadata, StorageError> {
-        match &*self.inner {
+        match self.inner()? {
             IndexedDbInner::Persistent { meta_tree, .. } => meta_tree
                 .get(meta_key(db_name))?
                 .map(|bytes| serde_json::from_slice::<DatabaseMetadata>(&bytes))
@@ -207,7 +235,7 @@ impl IndexedDb {
             )));
         }
 
-        match &*self.inner {
+        match self.inner()? {
             IndexedDbInner::Persistent { meta_tree, .. } => {
                 meta_tree.insert(meta_key(db_name), serde_json::to_vec(&metadata)?)?;
                 meta_tree.flush()?;
@@ -249,7 +277,7 @@ impl IndexedDb {
         self.ensure_object_store(db_name, store_name)?;
         let record_key = record_key(db_name, store_name, &key)?;
 
-        match &*self.inner {
+        match self.inner()? {
             IndexedDbInner::Persistent { data_tree, .. } => {
                 data_tree.insert(record_key, serde_json::to_vec(&value)?)?;
                 data_tree.flush()?;
@@ -272,7 +300,7 @@ impl IndexedDb {
         self.ensure_object_store(db_name, store_name)?;
         let record_key = record_key(db_name, store_name, key)?;
 
-        let bytes = match &*self.inner {
+        let bytes = match self.inner()? {
             IndexedDbInner::Persistent { data_tree, .. } => data_tree.get(record_key)?.map(|v| v.to_vec()),
             IndexedDbInner::Ephemeral { records, .. } => records.read().get(&record_key).cloned(),
         };
@@ -292,7 +320,7 @@ impl IndexedDb {
         self.ensure_object_store(db_name, store_name)?;
         let record_key = record_key(db_name, store_name, key)?;
 
-        match &*self.inner {
+        match self.inner()? {
             IndexedDbInner::Persistent { data_tree, .. } => {
                 let existed = data_tree.remove(record_key)?.is_some();
                 data_tree.flush()?;
@@ -322,7 +350,7 @@ impl IndexedDb {
         let prefix = store_prefix(db_name, store_name);
         let mut results = Vec::new();
 
-        match &*self.inner {
+        match self.inner()? {
             IndexedDbInner::Persistent { data_tree, .. } => {
                 for item in data_tree.scan_prefix(&prefix) {
                     let (raw_key, raw_value) = item?;
@@ -374,7 +402,7 @@ impl IndexedDb {
     }
 
     pub fn delete_database(&self, db_name: &str) -> Result<(), StorageError> {
-        match &*self.inner {
+        match self.inner()? {
             IndexedDbInner::Persistent { meta_tree, data_tree } => {
                 meta_tree.remove(meta_key(db_name))?;
                 let prefix = format!("{db_name}\0");

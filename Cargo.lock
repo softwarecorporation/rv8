@@ -7221,6 +7221,7 @@ dependencies = [
  "num_cpus",
  "objc2 0.5.2",
  "objc2-core-foundation",
+ "once_cell",
  "parking_lot 0.12.5",
  "reqwest",
  "rustls",
