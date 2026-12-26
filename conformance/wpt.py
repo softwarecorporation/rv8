@@ -1879,6 +1879,7 @@ IMAGE_DECODE_MINIMUMS = {
         ('currentSrc-blob-cache', 1),
         ('update-the-image-data/current-request-microtask', 1),
         ('img-picture-ancestor', 4),
+        ('environment-changes/picture-cached-resize', 1),
         ('source-relevant-mutations', 1),
         ('srcset/avoid-reload-on-resize', 1),
         ('srcset/srcset-media-dynamic', 1),
