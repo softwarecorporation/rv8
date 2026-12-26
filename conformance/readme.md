@@ -87,6 +87,8 @@ python3 conformance/wpt.py
 python3 conformance/wpt.py --dom-nodes --timeout 120
 python3 conformance/wpt.py --selection
 python3 conformance/wpt.py --selection --reference chromium
+python3 conformance/wpt.py --dialogs
+python3 conformance/wpt.py --dialog-request-close
 python3 conformance/wpt.py --templates
 python3 conformance/wpt.py --templates --reference chromium
 python3 conformance/wpt.py --cssom
@@ -135,6 +137,11 @@ and converting a selection to a string. The three collapse pages exercise
 both `collapse()` and `setPosition()`, including invalid offsets and nodes
 outside the active document. The suite skips `collapse-45.html` because
 `collapse-30.html` already runs those cases.
+
+`--dialogs` runs 18 checks on ten pages, including queued close events and
+state changes inside a `toggle` listener. `--dialog-request-close` runs 78
+checks on four pages for cancellation, return values, disconnected dialogs
+and recursive calls. Neither suite simulates a trusted Escape key.
 
 `--templates` runs 287 checks on 18 pages covering template contents, cloning,
 adoption and serialization. The four document-brand assertions in

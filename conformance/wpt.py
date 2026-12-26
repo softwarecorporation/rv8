@@ -1861,6 +1861,28 @@ SELECTION_MINIMUMS = {
     'selection/toString-ff-bug-001.html': 1,
 }
 
+DIALOG = 'html/semantics/interactive-elements/the-dialog-element/'
+DIALOG_MINIMUMS = {
+    DIALOG + 'dialog-close-event.html': 1,
+    DIALOG + 'dialog-close-event-async.html': 1,
+    DIALOG + 'dialog-close.html': 5,
+    DIALOG + 'dialog-return-value.html': 1,
+    DIALOG + 'dialog-open.html': 3,
+    DIALOG + 'dialog-open-2.html': 1,
+    DIALOG + 'dialog-no-throw-requested-state.html': 1,
+    DIALOG + 'dialog-showModal-remove.html': 1,
+    DIALOG + 'dialog-synthetic-keydown.html': 1,
+    DIALOG + 'toggle-event-reentrancy.html': 3,
+}
+
+# Programmatic cancellation needs no testdriver input or trusted Escape key.
+DIALOG_REQUEST_CLOSE_MINIMUMS = {
+    DIALOG + 'dialog-requestclose.html': 75,
+    DIALOG + 'dialog-requestclose-2.html': 1,
+    DIALOG + 'dialog-requestclose-3.html': 1,
+    DIALOG + 'dialog-requestclose-recurse.html': 1,
+}
+
 TEMPLATE_MINIMUMS = {
     f'html/semantics/scripting-1/the-template-element/{name}.html': count
     for name, count in {
@@ -1900,6 +1922,8 @@ PAGE_MINIMUMS = {
     **ANIMATION_TYPE_MINIMUMS,
     **RANGE_MINIMUMS,
     **SELECTION_MINIMUMS,
+    **DIALOG_MINIMUMS,
+    **DIALOG_REQUEST_CLOSE_MINIMUMS,
     **TEMPLATE_MINIMUMS,
     **WINDOW_NAME_MINIMUMS,
     **SMOKE_MINIMUMS,
@@ -2655,6 +2679,10 @@ def main():
                         help='run pinned DOM Range and StaticRange pages, including both shadow modes')
     suites.add_argument('--selection', action='store_const', dest='selection', const=SELECTION_MINIMUMS,
                         help='run Selection range insertion, collapse, deletion and stringification pages')
+    suites.add_argument('--dialogs', action='store_const', dest='selection', const=DIALOG_MINIMUMS,
+                        help='run dialog open, close event, return value and synthetic Escape pages')
+    suites.add_argument('--dialog-request-close', action='store_const', dest='selection', const=DIALOG_REQUEST_CLOSE_MINIMUMS,
+                        help='run dialog requestClose cancel and close event pages')
     suites.add_argument('--templates', action='store_const', dest='selection', const=TEMPLATE_MINIMUMS,
                         help='run template cloning, content ownership, adoption and serialization pages')
     suites.add_argument('--cssom', action='store_const', dest='static_directory', const='css/cssom',
