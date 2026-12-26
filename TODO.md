@@ -64,7 +64,7 @@ Page scripts use the live DOM. `third_party/servo/support/js_stub/src/bindings_b
 - [x] Decide how long a load may take before it is reported. The owner set 60 seconds, because a person waiting at the bar should not wait three minutes to learn that a page will not come. `RV8_LOAD_TIMEOUT_SECS` changes it for a task that reads slow pages.
 - [ ] Check the effect of the resize, scroll and find in page commands. `viewportd` accepts them, but their output was not verified.
 - [x] Document the macOS BGRA frame order in the [host protocol](readme.md#viewportd-host-embed-protocol).
-- [ ] Send uncaught page-script errors to stderr. Today they are printed to stdout, which also carries frames.
+- [x] Keep page dialogs off the frame channel. `test_viewportd_command_parsing` opens an alert, checks the page after it returns and rejects unexpected bytes between records.
 - [x] Remove the fixed 3.5 second settle before the first frame. The first frame of a first page now arrives in under a second in a test on this Mac. `navigation_reports_failure_and_frames_arrive_quickly` checks that it takes under three.
 
 ## JavaScript (`js/`)

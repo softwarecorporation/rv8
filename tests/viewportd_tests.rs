@@ -16,8 +16,11 @@ fn test_viewportd_command_parsing() {
     let mut stdout = child.stdout.take().expect("Failed to open stdout");
     let mut stderr = child.stderr.take().expect("Failed to open stderr");
 
-    // A `data:` address keeps the test free of the network.
-    let page = "data:text/html,<html><head><title>RV8%20host</title></head><body><h1>Hello%20host</h1></body></html>";
+    // A page dialog must not write its message between binary records.
+    let page = concat!(
+        "data:text/html,<title>RV8%20host</title><body><h1></h1><script>",
+        "alert('notice');document.querySelector('h1').textContent='Hello%20host'</script>"
+    );
     for command in [
         format!("NAV {page}"),
         "SIZE 800 600".to_string(),
@@ -229,10 +232,7 @@ impl Records {
                     }
                     None => break,
                 },
-                _ => {
-                    position = start + 1;
-                    continue;
-                }
+                _ => panic!("unexpected viewport record at byte {start}: {magic:?}"),
             };
             position += length;
         }

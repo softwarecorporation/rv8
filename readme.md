@@ -69,7 +69,6 @@ What does not work yet:
 - The smoke pages cover only a subset of the web platform. Cross-realm event listeners, focus changes and some WebIDL conversions still fail broader suites. The static test server cannot drive tests that require WebDriver input.
 - After a page is stuck in script, a later navigation in the same `viewportd` process does not complete. The host must quit that daemon and start another. A server that never answers does not have this problem: the next navigation loads in the same daemon.
 - Tabs of one `ServoRenderer` share cookies and storage only inside that process. The browser does not persist that state or share it across renderer processes.
-- Uncaught page-script errors are printed to stdout, which is also the frame channel of `viewportd`.
 
 ## `viewportd` (host embed protocol)
 
@@ -93,7 +92,7 @@ RV8_VIEWPORT_WIDTH=1280 RV8_VIEWPORT_HEIGHT=800 ./target/debug/viewportd
 
 **Stdout:** `RV8M` metadata (title/url) and `RV8F` frames arrive independently. A frame has a 24-byte header, `RV8F`, a `u64` generation, `u32` width, `u32` height and `u32` byte length, all little-endian, followed by the pixels. Pixel bytes are in BGRA order on macOS: a page colour of `#0b5fff` comes back as `(255, 95, 11, 255)`. A failure, such as a load that did not finish within its limit, is `RV8E`, a `u32` byte length and UTF-8 text. A load has 60 seconds to finish unless `RV8_LOAD_TIMEOUT_SECS` says otherwise. A page read, which answers `READ`, is `RV8J`, a `u32` byte length and UTF-8 JSON: the title, the viewport and a list of the controls and headings drawn in it, each with a `role`, a `name`, a `tag`, a rectangle `x`, `y`, `width` and `height` in CSS pixels, and a `path` from the body to the element.
 
-The daemon can publish the first document frame while images are still loading. Static pages do not send periodic frames. Keep reading stdout, because the daemon blocks when its output is not drained. See `src/bin/viewportd.rs` and `servo_embed/viewport.rs`.
+The daemon can publish the first document frame while images are still loading. Static pages do not send periodic frames. Keep reading stdout, because the daemon blocks when its output is not drained. Page dialogs use the embedder's dialog channel, so `alert()` text never interrupts a binary record. See `src/bin/viewportd.rs` and `servo_embed/viewport.rs`.
 
 Product-side clients should stay thin (`roverite`); engine behavior, extensions, and polyfills belong here in `rv8`.
 
