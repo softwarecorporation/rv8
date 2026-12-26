@@ -270,6 +270,28 @@ We kept the identity index and rejected a follow-up that cached the wrapper clas
 
 Retaining 32,768 named spans used 102.55 → 103.40 MiB at the median and ran slower in nine pairs. Page time went from 67.57 ms [65.75, 70.18] to 70.53 ms [65.71, 81.67]. The receiver pool had a lower median with the field, 51.25 → 47.89 ms, but the ranges overlapped [41.49, 57.77] and [38.55, 56.26]. That result did not justify charging every retained object for the cache.
 
+### Two entries per thread help alternating DOM reads
+
+The previous cache remembered one receiver. Switching between two nodes forced a lookup in the shared class registry on every read. A separate instrumented V8 test counted 2,000 registry lookups for 2,000 alternating reads before the change and two after. The extra entry costs eight bytes per thread on arm64 and leaves the size of each wrapper unchanged.
+
+These are medians [min, max] for ten alternating release pairs per workload on an M1 Pro. Each sample used a fresh renderer. The host clock includes setup, checks and the return trip. RSS covers the loaded renderer.
+
+| Work in the page | Page ms before → after [min, max] | Host ms before → after | Loaded RSS MiB before → after |
+| --- | --- | --- | --- |
+| Alternate 250,000 `nodeType` reads between Text and Comment | 23.59 [22.55, 26.36] → 21.44 [20.67, 25.12] | 24.01 → 21.88 | 76.41 → 76.49 |
+| Retain 32,768 named spans | 69.84 [65.94, 81.05] → 65.65 [63.24, 68.36] | 72.31 → 68.10 | 102.74 → 102.77 |
+| Check `firstChild` across 8,192 parents | 51.18 [43.42, 57.90] → 50.85 [40.28, 55.48] | 79.38 → 75.58 | 89.43 → 89.48 |
+
+The alternating reads finished sooner in nine pairs and the spans in all ten. The larger pool split five to five and the result reversed with run order. Neither that workload nor loaded memory showed a clear improvement.
+
+For `$before`, build [RV8 cabe2df](https://github.com/softwarecorporation/rv8/commit/cabe2dfd308787205e82edc89f08ab4007dbeee8) with its recorded pin. For `$after`, apply only the [two-entry cache](https://github.com/softwarecorporation/servo/commit/51f20bc1dd19d1d5cd358e93f41f151c93fe5b26) to that pin and rebuild. Use the same harness for both:
+
+```sh
+for workload in receiver-pairs named-spans receiver-pool; do
+    python3 conformance/compare.py "$after" --"$workload" --baseline "$before"
+done
+```
+
 ### Editing one row no longer rebuilds all 4,096 blocks
 
 On an M1 Pro the checked row edits took **6.51 ms instead of 22.13 ms**. The host waited 50.44 ms instead of 65.41 ms, including building and removing the rows. Both clocks improved in all ten pairs. A separate CPU profile of repeated first-row edits found 820 samples under full box-tree construction before the change and none after it. The engine still places the siblings, but rebuilds only the edited block when it has a single text run and no other box damage.
