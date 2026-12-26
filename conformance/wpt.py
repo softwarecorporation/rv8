@@ -1527,6 +1527,7 @@ SMOKE_MINIMUMS = {
     'webidl/ecmascript-binding/builtin-function-properties.any.html': 3,
     'webidl/ecmascript-binding/class-string-iterator-prototype-object.any.html': 5,
     'webidl/ecmascript-binding/default-iterator-object.html': 3,
+    'webidl/ecmascript-binding/rv8-live-iterator.html': 3,
     'webidl/ecmascript-binding/interface-object.html': 4,
     'webidl/ecmascript-binding/iterator-invalidation-foreach.html': 3,
     'webidl/ecmascript-binding/iterator-prototype-object.html': 4,
