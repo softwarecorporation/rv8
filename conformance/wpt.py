@@ -1619,6 +1619,8 @@ SMOKE_MINIMUMS = {
     'xhr/abort-upload-event-abort.any.html': 1,
     'xhr/abort-upload-event-loadend.any.html': 1,
     'xhr/abort-event-listeners.any.html': 1,
+    'xhr/open-during-abort-event.htm': 1,
+    'xhr/open-during-abort-processing.htm': 1,
     'xhr/rv8-upload-listeners.window.html': 6,
 }
 SEARCH_PARAMS_MINIMUMS = {
