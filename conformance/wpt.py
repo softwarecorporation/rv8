@@ -1417,6 +1417,7 @@ SMOKE_MINIMUMS = {
     'web-animations/animation-model/animation-types/discrete.html': 5,
     'web-animations/animation-model/animation-types/visibility.html': 2,
     'web-animations/animation-model/combining-effects/clamping-001.html': 12,
+    'web-animations/animation-model/combining-effects/effect-composition.html': 17,
     'web-animations/animation-model/keyframe-effects/background-shorthand.html': 1,
     'web-animations/animation-model/keyframe-effects/computed-keyframes-shorthands.html': 1,
     'web-animations/animation-model/keyframe-effects/effect-value-context.html': 5,
