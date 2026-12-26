@@ -1610,6 +1610,15 @@ SMOKE_MINIMUMS = {
     'webidl/ecmascript-binding/allow-resizable.html': 2,
     'webidl/ecmascript-binding/legacy-callback-interface-object.html': 8,
     'webmessaging/Channel_postMessage_ports_readonly_array.any.html': 1,
+    'xhr/send-entity-body-get-head.htm': 2,
+    'xhr/send-entity-body-get-head-async.htm': 2,
+    'xhr/send-response-event-order.htm': 1,
+    'xhr/send-response-upload-event-loadstart.htm': 1,
+    'xhr/send-response-upload-event-progress.htm': 1,
+    'xhr/send-response-upload-event-loadend.htm': 1,
+    'xhr/abort-upload-event-abort.any.html': 1,
+    'xhr/abort-upload-event-loadend.any.html': 1,
+    'xhr/abort-event-listeners.any.html': 1,
 }
 SEARCH_PARAMS_MINIMUMS = {
     **SMOKE_SEARCH_PARAMS,
@@ -2295,21 +2304,28 @@ class Handler(BaseHTTPRequestHandler):
         if self.command != 'HEAD':
             self.wfile.write(body)
 
+    def xhr_content(self):
+        # The queryless fixture echoes the body and distinguishes no length from zero.
+        headers = FixtureHeaders(self.headers)
+        length = headers.get(b'Content-Length')
+        if length is None and self.command != 'POST':
+            body = b''
+        elif not length or not length.isdigit() or len(length) > 8 or int(length) > 16 * 1024 * 1024:
+            self.send_error(400)
+            return
+        else:
+            body = self.rfile.read(int(length))
+        self.send_fixture([
+            (b'Content-Type', b'text/plain'),
+            (b'X-Request-Method', self.command.encode('ascii')),
+            (b'X-Request-Query', b'NO'),
+            (b'X-Request-Content-Length', length or b'NO'),
+            (b'X-Request-Content-Type', headers.get(b'Content-Type', b'NO')),
+        ], body)
+
     def do_POST(self):
-        if self.command == 'POST' and self.path == '/xhr/resources/content.py':
-            # The pinned XHR fixture echoes the original bytes for a queryless POST.
-            headers = FixtureHeaders(self.headers)
-            length = headers.get(b'Content-Length', b'NO')
-            if not length.isdigit() or len(length) > 8 or int(length) > 16 * 1024 * 1024:
-                self.send_error(400)
-                return
-            self.send_fixture([
-                (b'Content-Type', b'text/plain'),
-                (b'X-Request-Method', b'POST'),
-                (b'X-Request-Query', b'NO'),
-                (b'X-Request-Content-Length', length),
-                (b'X-Request-Content-Type', headers.get(b'Content-Type', b'NO')),
-            ], self.rfile.read(int(length)))
+        if self.command in ('POST', 'HEAD') and self.path == '/xhr/resources/content.py':
+            self.xhr_content()
             return
         if urlsplit(self.path).path != '/fetch/api/resources/inspect-headers.py':
             self.send_error(501)
@@ -2340,6 +2356,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.preload_log = self.server.preload_log
         self.subgraph_log = self.server.subgraph_log
+        if self.path == '/xhr/resources/content.py':
+            self.xhr_content()
+            return
         url = urlsplit(self.path)
         if url.path == '/fetch/api/resources/inspect-headers.py':
             self.inspect_headers()
