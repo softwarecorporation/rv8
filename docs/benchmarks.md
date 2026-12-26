@@ -465,6 +465,18 @@ This is an unusual input. On a second Mac (M1 Pro), 2,999 edits at the front, mi
 
 To reproduce the first two runs, build the same release baseline as the attribute test above. Apply only [the scalar edit patch](https://github.com/softwarecorporation/servo/commit/7c5c0781786f0137d0b4ff434ca01e9eecddb9cc) to that Servo pin, rebuild and use the [current text comparison commands](../conformance/readme.md#compare-synchronous-page-work).
 
+### Attribute reads saved the most time on small lists
+
+On an M1 Pro running macOS 26.5.1, all 18 paired rounds improved. RV8 skips empty lists, compares strings for up to four attributes and keeps atom comparisons on larger lists. At 32 attributes, `hasAttribute` alone improved in only five rounds. Chromium still completed the combined workload in about a seventh of RV8's time.
+
+| Median per session | Before | After | Chromium 151 | Paired saving, median [min, max] |
+| --- | ---: | ---: | ---: | ---: |
+| Sum of 42 read loops (ms) | 224.965 | 204.635 | 30.250 | 19.250 [10.480, 33.320] |
+| Navigation including warmup and loops (ms) | 239.454 | 218.652 | 40.407 | 19.633 [7.703, 34.429] |
+| Renderer RSS growth (MiB) | 13.805 | 13.758 | 7.328 | 0.055 [−0.266, 0.391] |
+
+The read loops exclude setup, navigation and paint. The RSS range crosses zero, so this run does not show a clear memory saving. To reproduce it, build [RV8 f8aeadd](https://github.com/softwarecorporation/rv8/commit/f8aeaddf8848d6117a690cff6346cdc2addc6cb0) with its recorded Servo pin and `experimental-indexeddb` in release mode. Apply only [the qualified attribute read patch](https://github.com/softwarecorporation/servo/commit/aca58acb5050724f2aca05b78a3efc016a7aca38) to that pin, rebuild and run the [attribute read comparison](../conformance/readme.md#compare-synchronous-page-work) with Playwright 1.62.0.
+
 ### Midpoint edits reuse the nearer text boundary
 
 On the M1 Pro, the median time for 2,999 one-letter edits fell from **16.985 to 9.080 ms**. The text on each side repeated `é中🚀` 512 times. RV8 finds the nearer boundary first, then searches the remaining slice for the other boundary. The mixed text and both lone-surrogate cases improved in all 18 paired rounds. Splitting and rejoining a surrogate pair still took about 36 ms.
@@ -485,6 +497,12 @@ These are median page times in milliseconds. The last column counts rounds where
 The paired total fell by a median 18.440 ms (range 6.220 to 26.620 ms). Renderer RSS growth after one second was 4.992 vs 5.039 MiB. The paired change ranged from −0.031 to +0.234 MiB, so this run shows no clear memory saving.
 
 To isolate the change, use the release build with `experimental-indexeddb` and the scalar edit patch above as the baseline. Apply only [the offset patch](https://github.com/softwarecorporation/servo/commit/5b5d9a2e162c6452b2902070a2ee33dd7b52feba) to that Servo checkout. Rebuild and run the [text offset comparison](../conformance/readme.md#compare-synchronous-page-work) with Playwright 1.62.0. The timers exclude navigation, setup, validation and paint.
+
+### Splitting and rejoining a surrogate pair
+
+In a separate M1 Pro run, keeping the layout string across a split and repair reduced that case from **35.975 to 7.875 ms**. Chromium 151 took 1.000 ms. All 18 pairs improved, with a median saving of 28.075 ms (range 22.750 to 39.590 ms). The other six cases together took 38.715 vs 38.670 ms, within run-to-run variation. Renderer RSS growth after one second was 5.047 vs 5.016 MiB, with no clear difference.
+
+Use the midpoint candidate above as the new baseline. Apply only [the split and repair patch](https://github.com/softwarecorporation/servo/commit/4a1141bb1d088107dce47566c1187c576be024db), rebuild, and repeat the same `--text-offsets` comparison. The runner checks the complete text and both live Ranges after each case.
 
 ### Reading `textContent` from detached elements
 

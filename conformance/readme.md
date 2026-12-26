@@ -529,6 +529,21 @@ checks identity and ownership. Only the write and lookup loops are timed.
 The runner samples a single renderer's RSS 250 ms after each check, relative
 to the checked, parsed page. It rejects a changed or ambiguous renderer PID.
 
+For the [attribute read comparison](../docs/benchmarks.md#attribute-reads-saved-the-most-time-on-small-lists),
+run both release renderers and Playwright Chromium:
+
+```sh
+python3 conformance/compare_attribute_reads.py "$before" "$after"
+```
+
+Each of 18 rounds runs all three engines in fresh processes. Each engine order
+occurs three times. The same seed shuffles hits and misses for `getAttribute`
+and `hasAttribute` on detached elements with 0, 1, 4 or 32 attributes. Each
+case warms up with 1,000 calls and times 30,000. The runner checks the result
+of each loop and reports grouped milliseconds, individual ns/call and host
+navigation time. It samples renderer RSS after 250 ms on the blank page and
+again 250 ms after validation. It excludes browser and GPU processes.
+
 For the [midpoint text comparison](../docs/benchmarks.md#midpoint-edits-reuse-the-nearer-text-boundary),
 run the same two-build harness with Playwright Chromium:
 

@@ -91,6 +91,9 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.send_error(404)
             return
+        self.send_html(body)
+
+    def send_html(self, body):
         self.server.requests.append(self.path)
         data = body.encode()
         self.send_response(200)
