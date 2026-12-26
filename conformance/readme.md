@@ -176,6 +176,17 @@ On these pages, all 252 `Web Animations:` assertions pass. The 187 failures
 under `Compositing CSS Animations:` are a separate gap. The command reports
 both groups and exits nonzero while either has failures.
 
+The smoke suite checks interpolation of minimum and maximum widths and heights
+and recalculation of `min-height` after a style change (1,466 assertions).
+To check composition for those properties, run:
+
+```sh
+python3 conformance/wpt.py css/css-sizing/animation/{min,max}-{width,height}-composition.html
+```
+
+All 120 Web Animations assertions pass. CSS Animations passes 33 of 120, so
+the command exits nonzero.
+
 Use `--report` to compare two runs of the same suite by page and subtest name.
 Each run writes its JSON even if the suite fails. Run the three commands
 separately so an existing failure doesn't skip the comparison:
