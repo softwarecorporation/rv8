@@ -856,6 +856,7 @@ SMOKE_MINIMUMS = {
     'css/css-nesting/cssom.html': 14,
     'css/css-nesting/invalidation-004.html': 1,
     'css/css-nesting/nested-rule-cssom-invalidation.html': 1,
+    'css/css-masking/animations/clip-interpolation.html': 324,
     'css/css-sizing/animation/height-interpolation.html': 438,
     'css/css-sizing/animation/width-interpolation.html': 456,
     'css/css-transforms/animation/rotate-interpolation.html': 360,
