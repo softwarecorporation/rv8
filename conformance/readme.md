@@ -308,12 +308,13 @@ the DOM node suite's `encoding.py?label=…` meta charset document and the
 default `common/redirect.py?location=…` 302 to a local file. It runs selected
 vendored Python fixtures, including the speculative parser's request stash.
 It is not a general WPT server. Choose trusted, self-contained HTTP pages that load
-both harness scripts. Other WPT custom headers, substitutions, HTTPS, multiple
-origins and testdriver remain unsupported. The runner does not sandbox
-requests made by page code.
+both harness scripts. Support for substitutions, alternate hosts and testdriver
+is limited to the fixtures and input hooks described here. The runner does not
+serve HTTPS or sandbox requests made by page code.
 
-`PASS` requires an OK harness and at least one subtest, all passing. Smoke
-pages must also report at least the number of checks in `SMOKE_MINIMUMS`.
+`PASS` requires an OK harness and at least one subtest, all passing. Pages in
+`PAGE_MINIMUMS` must meet their minimum even when run individually. Numeric
+ranges such as `?1-1000` must report exactly the requested number of subtests.
 A missing script can otherwise leave a partial result that looks green.
 For `import-subgraph-404.html`, the server also checks that `404.js` returned
 404 and `delayed-modulescript.py` returned 200. A failure on either branch
@@ -333,14 +334,18 @@ command blocks. A sample above `--max-rss-mib` (default 768 MiB) stops that
 renderer, records `ERROR` with the observed RSS and continues with a fresh
 process. This is a sampled safety budget, not a hard limit or a memory
 benchmark. It does not apply to Playwright reference browsers.
-The exit status is zero only if every page passes. `--dom-nodes` selects every
+The exit status is zero only if every selected page passes. The runner checks
+expanded URLs against each pinned suite's manifest. Directory discovery has
+no fixed page count, so a missing file can reduce coverage without an error.
+`--dom-nodes` selects every
 top-level `.html`, `.htm`, `.xhtml`, `.xml` or `.svg` file in `dom/nodes` containing `testharnessreport.js` and
 the window wrappers for `.window.js` and `.any.js` tests there.
 The six `NodeList-static-length-getter-tampered` pages and the smoke tests
 for live Range updates declare a long WPT timeout.
-`--events` selects those HTML pages plus `.any.js` and `.window.js` in
-`dom/events`. `--handlers` uses the same rules in `html/webappapis/scripting/events`
-and `--cssom` in `css/cssom` (183 pages at the current pin, including tentative tests).
+`--events` selects top-level `.html` files containing `testharnessreport.js`
+plus `.any.js` and `.window.js` in `dom/events`. `--handlers` uses the same
+rules in `html/webappapis/scripting/events` and `--cssom` in `css/cssom`
+(187 pages at the current pin, including tentative tests).
 All three exclude HTTPS, substituted and manual pages. Tests needing
 testdriver actions can fail or time out even in reference browsers.
 The smoke suite pairs the 11 upstream `AddEventListenerOptions-signal` checks
@@ -351,7 +356,8 @@ registered again during dispatch intact, even when the first listener used
 `once`. The three extra checks are local regressions, not upstream WPT scores.
 
 `--window-names --timeout 120` runs 19 static HTML pages for named and indexed
-Window access and prototype identity. The long deletion test performs 200,000 assertions. The suite
+Window access and prototype identity. The long deletion page reports two
+subtests, each with 100,000 deletion checks in a loop. The suite
 excludes substituted cross-origin tests and generated navigation scripts.
 `--webidl` selects such HTML files and window `.any.js` tests at the top level
 of `webidl/ecmascript-binding`, excluding `.https.` files. `--encoding` runs
@@ -386,6 +392,8 @@ test harness itself finishes successfully.
 72 checks on six pages covering construction, live iteration, size changes,
 stable sorting, serialization and updates between a URL and its parameter list.
 Smoke also checks all 128 ASCII values in one XHR URLSearchParams upload.
+Two upstream Request pages add 26 smoke checks across body types, including
+URLSearchParams serialization, default Content-Type and an explicit override.
 `--messaging` runs HTTP window `.any.js` pages in `webmessaging` and its
 `message-channels` directory. Four also run in `--structured-clone`, so don't
 add the totals. Some tests need server features the runner lacks.
@@ -427,7 +435,7 @@ The suite excludes whole pages rather than filtering individual subtests:
 
 ### DOM collections
 
-`--collections` runs 546 checks across 88 pages. `COLLECTION_MINIMUMS` lists
+`--collections` runs 548 checks across 89 pages. `COLLECTION_MINIMUMS` lists
 each page's minimum report size. The suite includes all testharness pages in
 `dom/collections` and `dom/lists`. It checks `classList` argument conversion,
 `blocking` tokens on link, script and style elements, live `getElementsByClassName`
@@ -448,7 +456,8 @@ removes or restores the prototype of `HTMLCollection` and `HTMLOptionsCollection
 testharness scripts or completion report. Running that crash-only page here
 would test a missing reporter, not whether the browser crashes.
 
-Chromium 151.0.7922.34 reports 540 passes and six failures: assignment through
+Before the two `rv8/selected-options.html` checks were added, Chromium
+151.0.7922.34 reported 540 passes and six failures: assignment through
 an `HTMLCollection` prototype, namespace collection invalidation, `document.all`
 collection identity, redefining a hidden option name, and deferred and module
 scripts in SVG documents.

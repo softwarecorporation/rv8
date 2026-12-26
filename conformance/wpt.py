@@ -721,6 +721,8 @@ SMOKE_MINIMUMS = {
     'html/semantics/forms/the-input-element/range.html': 25,
     'fetch/api/basic/error-after-response.any.html': 2,
     'fetch/api/request/request-constructor-init-body-override.any.html': 2,
+    'fetch/api/request/request-init-002.any.html': 8,
+    'fetch/api/request/request-init-contenttype.any.html': 18,
     'fetch/api/request/request-init-stream.any.html': 23,
     'fetch/api/request/rv8-request-body-ownership.any.html': 5,
     'fetch/content-encoding/gzip/bad-gzip-body.any.html': 7,
@@ -3115,11 +3117,10 @@ def main():
         args.pages = list(dict.fromkeys(args.pages))
     elif args.messaging:
         for directory in ('webmessaging', 'webmessaging/message-channels'):
-            scripts = sorted((WPT / directory).glob('*.any.js'))
+            scripts = sorted(p for p in (WPT / directory).glob('*.any.js') if '.https.' not in p.name)
             if not scripts:
                 parser.error(f'no {directory} tests found; check the Servo submodule')
-            args.pages.extend(str(p.relative_to(WPT).with_suffix('.html'))
-                              for p in scripts if '.https.' not in p.name)
+            args.pages.extend(str(p.relative_to(WPT).with_suffix('.html')) for p in scripts)
     elif discover:
         directory = 'dom/nodes' if args.dom_nodes else 'webidl/ecmascript-binding'
         if args.encoding:
