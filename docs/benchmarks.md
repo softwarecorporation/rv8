@@ -287,3 +287,24 @@ To isolate this change, build [RV8 5f2020d](https://github.com/softwarecorporati
 python3 conformance/compare.py "$after" --row-reflow --baseline "$before"
 python3 conformance/compare.py "$after" --text-reflow --baseline "$before"
 ```
+
+### Creating the rows costs more than editing them
+
+On the M1 Pro, RV8 finished the 30 edits sooner than Chromium in all five rounds, but took longer on the full request every time. Each round rotated the same checked JavaScript through fresh, warmed engines. These are medians [min, max]. The host clock includes constructing 4,096 rows, initial layout, the edits, validation, removal and the return trip. It excludes process startup, navigation and paint.
+
+| Engine | Edit loop ms | Host ms | Loaded RSS MiB | RSS increase MiB |
+| --- | ---: | ---: | ---: | ---: |
+| RV8, single-text candidate | 6.48 [6.26, 6.78] | 51.30 [45.76, 65.28] | 94.39 [94.23, 94.58] | 19.86 [19.67, 20.09] |
+| Chromium 151.0.7922.34 | 18.30 [17.80, 18.90] | 35.71 [35.10, 39.00] | 268.12 [267.69, 268.55] | 20.59 [20.27, 49.03] |
+| WebKit 26.5 | 50 [49, 59] | 82.75 [81.09, 121.70] | unavailable | unavailable |
+| Firefox 153.0 | 6 [5, 6] | 28.51 [27.69, 38.66] | 982.14 [981.25, 982.70] | 8.33 [7.66, 8.80] |
+
+Firefox reported whole milliseconds. The memory columns cannot rank browser footprints: RV8 counts one renderer, Chromium four processes and Firefox six. Summing RSS can count shared pages twice. WebKit's XPC processes fall outside the tree. Each increase is the difference from that run's warm snapshot, not a peak or private allocation count.
+
+In a separate diagnostic run of five alternating pairs, constructing the connected rows took 12.05 ms [11.41, 18.06] in RV8 and 1.40 ms [1.30, 2.10] in Chromium. First layout took 28.96 ms [23.47, 30.91] and 12.40 ms [11.60, 15.00], respectively. Both phases cost more in RV8 in every pair. Only 0.48 ms of the median RV8 round trip fell outside the instrumented page work. A separate CPU sample put 549 of the 808 reflow samples under box-tree construction, including 196 in character-to-font matching.
+
+Reproduce with the `$after` build above and Python Playwright 1.62.0:
+
+```sh
+python3 conformance/compare.py "$after" --row-reflow --engines chromium webkit firefox
+```
