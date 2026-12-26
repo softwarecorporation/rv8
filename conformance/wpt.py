@@ -543,6 +543,13 @@ SMOKE_REFLECTION = {
 
 SMOKE_MINIMUMS = {
     **SMOKE_REFLECTION,
+    'page-visibility/test_default_view.html': 7,
+    'page-visibility/test_attributes_exist.html': 4,
+    'page-visibility/test_child_document.html': 14,
+    'page-visibility/test_read_only.html': 4,
+    'page-visibility/onvisibilitychange.html': 1,
+    'page-visibility/iframe-session-history.html': 1,
+    'page-visibility/iframe-unload.html': 1,
     'html/browsers/browsing-the-web/read-text/load-text-plain.html': 3,
     'html/browsers/browsing-the-web/read-media/pageload-image.html': 1,
     'html/browsers/browsing-the-web/read-media/pageload-video.html': 1,
