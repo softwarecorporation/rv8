@@ -3825,6 +3825,39 @@ def receiver_pairs(evaluate, warmup=False):
     return float(result), (time.perf_counter() - start) * 1000
 
 
+def receiver_pool(evaluate, warmup=False):
+    size, passes = (256, 4) if warmup else (8192, 32)
+    start = time.perf_counter()
+    result = evaluate('''((size, passes) => {
+        const parents = [], children = [];
+        for (let i = 0; i < size; ++i) {
+            const parent = document.createElement('div');
+            const child = document.createTextNode(String(i));
+            parent.appendChild(child);
+            parents.push(parent);
+            children.push(child);
+        }
+        const start = performance.now();
+        let matches = 0;
+        for (let j = 0; j < passes; ++j) {
+            for (let i = 0; i < size; ++i) {
+                if (parents[i].firstChild === children[i]) ++matches;
+            }
+        }
+        const elapsed = performance.now() - start;
+        parents[0].appendChild(children[size - 1]);
+        if (parents[size - 1].firstChild !== null || parents[0].lastChild !== children[size - 1])
+            throw Error('stale identity after moving a child');
+        window.receiverPool = [parents, children];
+        return JSON.stringify([elapsed, matches]);
+    })(''' + f'{size}, {passes})')
+    host_ms = (time.perf_counter() - start) * 1000
+    page_ms, matches = json.loads(result)
+    if matches != size * passes or not page_ms >= 0:
+        raise RuntimeError(f'incorrect firstChild identity: {result}')
+    return page_ms, host_ms
+
+
 def id_queries(evaluate, warmup=False, scoped=False, duplicate=False):
     count = 16 if warmup else 512
     evaluate('''(() => {
@@ -6922,6 +6955,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'connect-policy': ('attach 16,384 leaves under a verified 64-source image policy', partial(connect_subtree, policy=True)),
         'sibling-order': ('4,096 checked adjacent and nonadjacent sibling comparisons at path length 128', sibling_order),
         'receiver-pairs': ('250,000 checked nodeType reads alternating Text and Comment', receiver_pairs),
+        'receiver-pool': ('262,144 checked firstChild identity reads across 8,192 retained parents', receiver_pool),
         'child-counts': ('1,024 checked element counts across alternating element and comment mutations on 4,096 children', child_counts),
         'named-spans': ('32,768 retained named spans without animations in a detached tree', named_spans),
         'animation-replacement': ('time to next frame after finishing 4,096 effects, every 16th persisted', animation_replacement),
@@ -7091,6 +7125,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'connect-policy': '128 leaves in a separate tree, then removed',
               'sibling-order': '16 pairs on a separate tree',
               'receiver-pairs': '10,000 reads on a separate pair',
+              'receiver-pool': '1,024 reads on 256 separate parents',
               'child-counts': '16 reads in a separate fragment',
               'named-spans': '128 spans in a separate tree',
               'animation-replacement': '64 effects on another target',
@@ -7111,6 +7146,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
     page_label, host_label = 'page', 'round trip'
     if workload == 'evaluations':
         page_label, host_label = 'page clock including automation', 'host round trips'
+    elif workload == 'receiver-pool':
+        page_label, host_label = 'page identity reads and checks', 'host including setup and reparenting'
     elif workload == 'token-noops':
         page_label, host_label = 'page token no-ops and checks', 'host including setup and mutation controls'
     elif workload == 'token-reads':
@@ -7279,7 +7316,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                                   'dirty-deep', 'dirty-shallow', 'id-queries', 'scoped-ids', 'duplicate-ids', 'sibling-order', 'connect-subtree', 'connect-replace', 'connect-policy',
                                   'scroll-offsets', 'scroll-reads', 'scroll-writes', 'scroll-pairs',
                                   'animation-seeks', 'animation-cancels', 'animation-samples', 'animation-replacement',
-                                  'animation-steps', 'animation-sparse', 'named-spans', 'child-counts', 'receiver-pairs'):
+                                  'animation-steps', 'animation-sparse', 'named-spans', 'child-counts', 'receiver-pairs', 'receiver-pool'):
                     measure(evaluate, warmup=True)
                 elif workload == 'shadow-insert':
                     shadow_insert(evaluate, warmup=True)
@@ -7845,6 +7882,8 @@ if __name__ == '__main__':
                            help='compare siblings in a deep tree and verify order after moving one')
     workloads.add_argument('--receiver-pairs', dest='workload', action='store_const', const='receiver-pairs',
                            help='alternate nodeType reads between a Text and a Comment')
+    workloads.add_argument('--receiver-pool', dest='workload', action='store_const', const='receiver-pool',
+                           help='check firstChild identity on a large pool of distinct parents')
     workloads.add_argument('--child-counts', dest='workload', action='store_const', const='child-counts',
                            help='check childElementCount across alternating element and comment edits')
     workloads.add_argument('--named-spans', dest='workload', action='store_const', const='named-spans',

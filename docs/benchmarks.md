@@ -222,3 +222,23 @@ Five rotating rounds on the same machine gave these medians. The ranges for RV8 
 | Chromium 151.0.7922.34 | 10.70 [8.00, 14.50] | 14.99 | 33.70 | 24.70 [23.00, 28.20] | 49.62 | 20.62 |
 | WebKit 26.5 | 2.00 [2.00, 3.00] | 7.20 | Unavailable | 68.00 [65.00, 70.00] | 113.59 | Unavailable |
 | Firefox 153.0 | 18.00 [15.00, 23.00] | 28.84 | 0.08 | 10.00 [9.00, 13.00] | 64.59 | 14.98 |
+
+## Reading across many DOM wrappers is slow
+
+RV8 took **161.97 ms** to read and check `firstChild` 262,144 times across 8,192 distinct parents. Blood took 21.90 ms. Alternating between just two nodes can hide this cost because the V8 bridge remembers recent receivers.
+
+Build [RV8 aa1a3fd](https://github.com/softwarecorporation/rv8/commit/aa1a3fd5ea49584189d6c303704aca115787f137) with its [Servo pin](https://github.com/softwarecorporation/servo/commit/369057542ec31d821708f59bb313bfbad84f928e) as `$renderer`. Use the current harness with [Blood on `PATH`](#blood-shows-less-rss-growth-on-rows):
+
+```sh
+python3 conformance/compare.py "$renderer" --receiver-pool --engines chromium webkit firefox blood
+```
+
+| Engine | Checked reads ms [min, max] | Host median ms | RSS growth median MiB |
+| --- | ---: | ---: | ---: |
+| RV8 | 161.97 [156.60, 220.89] | 208.83 | 21.22 |
+| Chromium 151.0.7922.34 | 4.40 [4.20, 4.90] | 11.38 | 7.88 |
+| WebKit 26.5 | 3.00 [3.00, 4.00] | 9.96 | Unavailable |
+| Firefox 153.0 | 5.00 [4.00, 6.00] | 36.28 | 11.20 |
+| Blood 0.1.1 | 21.90 [18.90, 23.70] | 35.78 | 6.52 |
+
+Each sample warms up on 256 different parents. The page timer covers 32 passes comparing each child with the original text node by identity. The host timer also covers setup and moving the last child to the first parent, then checking both parents. The page keeps the nodes alive for the second RSS reading. These are five rotating rounds on an M5 Pro during concurrent builds. RSS growth covers the standalone RV8 renderer or the other engines' process trees, with the same [measurement limits](#page-time-and-memory-growth) as above.
