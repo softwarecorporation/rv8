@@ -144,6 +144,7 @@ fn renderer_reports_page_changes_without_another_command() {
         assert_eq!(url, url::Url::parse(page).unwrap().as_str());
         assert_eq!(title, "initial");
         let initial = initial.unwrap();
+        renderer.send(RendererMessage::FrameConsumed { id: initial }).unwrap();
         renderer
             .send(RendererMessage::ExecuteScript {
                 script: "setTimeout(() => requestAnimationFrame(() => {

@@ -554,8 +554,15 @@ impl ServoEmbedder {
         if self.frame_in_flight.is_some() || !self.servo.as_ref()?.can_present() {
             return None;
         }
+        self.frame_for_delivery()
+    }
+
+    pub(crate) fn frame_for_delivery(&mut self) -> Option<RenderFrame> {
         let frame = self.get_render_frame()?;
-        self.frame_in_flight = Some(frame.id);
+        #[cfg(feature = "servo-render")]
+        {
+            self.frame_in_flight = Some(frame.id);
+        }
         Some(frame)
     }
 

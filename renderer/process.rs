@@ -169,7 +169,7 @@ impl RendererProcess {
         self.report_url();
         let _ = self.browser_channel.send_title_changed(self.embedder.title());
 
-        if let Some(frame) = self.embedder.get_render_frame() {
+        if let Some(frame) = self.embedder.frame_for_delivery() {
             if let Err(error) = self.browser_channel.send_frame_ready(frame) {
                 error!("Failed to send frame for tab {}: {error}", self.tab_id);
                 self.shutting_down = true;
