@@ -529,6 +529,22 @@ checks identity and ownership. Only the write and lookup loops are timed.
 The runner samples a single renderer's RSS 250 ms after each check, relative
 to the checked, parsed page. It rejects a changed or ambiguous renderer PID.
 
+For the [midpoint text comparison](../docs/benchmarks.md#midpoint-edits-reuse-the-nearer-text-boundary),
+run the same two-build harness with Playwright Chromium:
+
+```sh
+python3 conformance/compare_overwrites.py "$before" "$after" --text-offsets
+```
+
+Each of 18 rounds runs all seven cases in a fresh session per engine. Each
+engine order occurs three times. The cases rotate and reverse together across
+engines. Each case warms up with 90 edits, then times 2,999 `replaceData`
+calls on a new detached Text node with two live Ranges. After each loop the
+runner checks every UTF-16 unit, the text getters and all four Range endpoints.
+The total sums the seven page timers per session. The runner prints the initial
+renderer RSS in MiB before each JSON result. Growth at 250 ms and one second
+after the suite includes warmup and checks. Neither sample measures peak RSS.
+
 On macOS with Python Playwright and its Chromium headless shell installed, run
 `python3 conformance/compare.py target/release/rv8-conformance-renderer`.
 Add `--engines chromium webkit firefox` to time all three Playwright browsers

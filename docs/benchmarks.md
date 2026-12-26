@@ -464,3 +464,24 @@ In a separate five-round comparison, all four engines ran the same loop and pres
 This is an unusual input. On a second Mac (M1 Pro), 2,999 edits at the front, middle or end improved in all 72 paired runs with isolated high or low surrogates. The ASCII and well-formed mixed controls improved in only 35 of 72 pairs. The RSS figures compare a renderer with browser process trees, not peak memory or whole-browser efficiency.
 
 To reproduce the first two runs, build the same release baseline as the attribute test above. Apply only [the scalar edit patch](https://github.com/softwarecorporation/servo/commit/7c5c0781786f0137d0b4ff434ca01e9eecddb9cc) to that Servo pin, rebuild and use the [current text comparison commands](../conformance/readme.md#compare-synchronous-page-work).
+
+### Midpoint edits reuse the nearer text boundary
+
+On the M1 Pro, the median time for 2,999 one-letter edits fell from **16.985 to 9.080 ms**. The text on each side repeated `é中🚀` 512 times. RV8 finds the nearer boundary first, then searches the remaining slice for the other boundary. The mixed text and both lone-surrogate cases improved in all 18 paired rounds. Splitting and rejoining a surrogate pair still took about 36 ms.
+
+These are median page times in milliseconds. The last column counts rounds where the candidate took less time. Each total sums seven timers before taking the median.
+
+| Case | Before | After | Chromium 151 | Faster pairs |
+| --- | ---: | ---: | ---: | ---: |
+| Mixed midpoint | 16.985 | 9.080 | 1.050 | 18/18 |
+| 1,365 CJK units between ASCII runs | 8.315 | 8.370 | 1.000 | 8/18 |
+| Same edit with ASCII run lengths reversed | 8.315 | 8.300 | 1.000 | 7/18 |
+| ASCII | 0.640 | 0.650 | 0.850 | 4/18 |
+| Split and rejoin | 35.960 | 36.005 | 1.000 | 9/18 |
+| Lone high surrogates | 11.600 | 6.110 | 1.100 | 18/18 |
+| Lone low surrogates | 11.585 | 6.160 | 1.100 | 18/18 |
+| Total | 93.605 | 75.055 | 6.900 | 18/18 |
+
+The paired total fell by a median 18.440 ms (range 6.220 to 26.620 ms). Renderer RSS growth after one second was 4.992 vs 5.039 MiB. The paired change ranged from −0.031 to +0.234 MiB, so this run shows no clear memory saving.
+
+To isolate the change, use the release build with `experimental-indexeddb` and the scalar edit patch above as the baseline. Apply only [the offset patch](https://github.com/softwarecorporation/servo/commit/5b5d9a2e162c6452b2902070a2ee33dd7b52feba) to that Servo checkout. Rebuild and run the [text offset comparison](../conformance/readme.md#compare-synchronous-page-work) with Playwright 1.62.0. The timers exclude navigation, setup, validation and paint.
