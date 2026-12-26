@@ -884,6 +884,7 @@ SMOKE_MINIMUMS = {
     'dom/events/Event-constructors.any.html': 14,
     'dom/events/Event-dispatch-click.tentative.html': 6,
     'dom/events/Event-dispatch-throwing.html': 2,
+    'dom/events/rv8-exception-checkpoint.html': 1,
     'dom/events/Event-isTrusted.any.html': 1,
     'dom/events/Event-subclasses-constructors.html': 49,
     'dom/events/EventListener-handleEvent-cross-realm.html': 5,
