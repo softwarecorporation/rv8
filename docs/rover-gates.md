@@ -36,7 +36,7 @@ The read comes from a script that runs in the page. It covers links, buttons, te
 
 `tabs_keep_sign_in_in_each_tab` opens three tabs at once. A page in the first one sets a sign-in cookie, and a page in each of the other two shows that the cookie arrived. The first tab keeps its own page while the others are open.
 
-Cookies and storage of a renderer live in memory only. A sign-in does not survive the end of the process, and RV8’s multi-process manager still cannot open a tab on macOS.
+This test uses three webviews in one renderer. Cookies and storage live in memory only. The test does not cover sharing a sign-in across renderer processes or restarts.
 
 ## 7. Protect Rover from page failures: done
 

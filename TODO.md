@@ -75,7 +75,7 @@ Page scripts use the live DOM. `third_party/servo/support/js_stub/src/bindings_b
 ## Multi-process architecture
 
 - [x] Browser, tab, navigation and process-manager modules with unit tests.
-- [ ] Open a tab on macOS. `spawn_renderer_process` in `core/process_manager.rs` rejects the dotted IPC server name with `Failed to open new tab: Invalid server name`.
+- [x] Open a tab on macOS. `renderer_replies_to_the_assigned_tab_and_exits_on_disconnect` checks the tab ID and renderer lifetime over IPC.
 - [ ] Wire up or remove the `single-process` feature. Nothing reads it today.
 - [ ] Sandbox renderers, recover from renderer crashes, and isolate sites.
 - [ ] GPU process. `compositor/` and the process-manager hooks are placeholders.
@@ -114,7 +114,7 @@ cargo test
 cargo test --features servo-render servo_v8_linking_smoke
 
 # Run the browser process. Point the SOLILOQUY_* data directories at a writable folder first.
-cargo run -- https://example.com
+cargo run --bin rv8 -- https://example.com
 ```
 
 ## Architecture
@@ -152,4 +152,4 @@ cargo run -- https://example.com
 ## Notes
 
 - [CI](.github/workflows/ci.yml) runs on Ubuntu 24.04. It builds both configurations and runs default tests, selected renderer tests and the WPT smoke suite.
-- macOS was checked in December 2026. Servo rendering and the smoke test pass there, and the multi-process browser cannot open a tab.
+- On macOS in December 2026, the multi-process browser opened a local HTTP page. Servo rendering and the smoke test also passed.

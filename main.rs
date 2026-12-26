@@ -98,6 +98,11 @@ fn run_renderer_process(args: &[String]) {
         .find(|a| a.starts_with("--channel-id="))
         .map(|a| a.strip_prefix("--channel-id=").unwrap())
         .expect("Renderer process requires --channel-id");
+    let tab_id = args
+        .iter()
+        .find_map(|arg| arg.strip_prefix("--tab-id="))
+        .and_then(|id| id.parse().ok())
+        .expect("Renderer process requires a numeric --tab-id");
 
     info!("Renderer process connecting to channel: {}", channel_id);
 
@@ -161,8 +166,7 @@ fn run_renderer_process(args: &[String]) {
             ..Default::default()
         };
 
-        use std::process;
-        let mut renderer = renderer::RendererProcess::new(process::id() as u64, browser_tx, config)
+        let mut renderer = renderer::RendererProcess::new(tab_id, browser_tx, config)
             .await
             .expect("Failed to create renderer process");
 

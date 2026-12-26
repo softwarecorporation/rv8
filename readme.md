@@ -68,7 +68,7 @@ What does not work yet:
 
 - The smoke pages cover only a subset of the web platform. Cross-realm event listeners, focus changes and some WebIDL conversions still fail broader suites. The static test server cannot drive tests that require WebDriver input.
 - After a page is stuck in script, a later navigation in the same `viewportd` process does not complete. The host must quit that daemon and start another. A server that never answers does not have this problem: the next navigation loads in the same daemon.
-- Tabs of one `ServoRenderer` share cookies and storage only inside that process: nothing is saved to disk when it ends. The multi-process tab model does not open a tab on macOS, and the `single-process` feature has no effect.
+- Tabs of one `ServoRenderer` share cookies and storage only inside that process. The browser does not persist that state or share it across renderer processes.
 - Uncaught page-script errors are printed to stdout, which is also the frame channel of `viewportd`.
 
 ## `viewportd` (host embed protocol)
@@ -108,11 +108,11 @@ cargo build
 # Build with Servo rendering
 cargo build --features servo-render
 
-# Run. This starts the multi-process browser process.
-cargo run -- https://example.com
+# Run the multi-process browser with Servo rendering.
+cargo run --bin rv8 --features servo-render -- https://example.com
 ```
 
-`--features single-process` currently has no effect, and the multi-process browser cannot open a tab on macOS.
+On macOS the browser opens a tab in a separate renderer process. The renderer sends replies to the browser's tab ID and exits if the browser disconnects. `--features single-process` currently has no effect.
 
 ## Structure
 

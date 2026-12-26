@@ -170,6 +170,13 @@ impl IpcServer {
     ) -> Result<(String, IpcOneShotServer<IpcSender<RendererMessage>>), String> {
         let (server, name) = IpcOneShotServer::new()
             .map_err(|e| format!("Failed to create bootstrap server: {}", e))?;
+        // ipc-channel names a Mach service on macOS and a socket path on Linux.
+        if !name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.' | b'/'))
+        {
+            return Err("Invalid server name".into());
+        }
         Ok((name, server))
     }
 

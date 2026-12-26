@@ -111,13 +111,6 @@ impl ProcessManager {
         let exe =
             std::env::current_exe().map_err(|e| format!("Failed to get current exe: {}", e))?;
 
-        if !server_name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-        {
-            return Err("Invalid server name".into());
-        }
-
         // We pass the bootstrap server name via --channel-id as expected by main.rs
         let child = Command::new(exe)
             .arg("--type=renderer")

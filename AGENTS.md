@@ -21,7 +21,7 @@ On a developer machine, point the data directories at a writable folder first. T
 export SOLILOQUY_PROFILE_DIR=/tmp/rv8/profiles/default SOLILOQUY_CACHE_DIR=/tmp/rv8/cache
 export SOLILOQUY_DOWNLOADS_DIR=/tmp/rv8/downloads SOLILOQUY_STATE_DIR=/tmp/rv8/state
 export SOLILOQUY_LOG_DIR=/tmp/rv8/logs SOLILOQUY_TERMINAL_STATE_DIR=/tmp/rv8/terminal
-cargo run -- https://example.com
+cargo run --bin rv8 -- https://example.com
 ```
 
 Limits to know when testing:
@@ -36,8 +36,8 @@ Limits to know when testing:
 - Tabs of one `ServoRenderer` share the engine's cookies and storage, which live in memory only. `open_tab` returns a tab number, 0 is the first tab, and `navigate_tab`, `evaluate_in_tab` and `close_tab` take one.
 - Input reaches a page through other threads. After `handle_mouse_click_at`, `handle_mouse_move` or `handle_key_press` in `servo_embed/servo_renderer.rs`, keep pumping the event loop until the page shows the effect. `wait_for_page_value` in that file does this for a script's result.
 - A test that starts Servo in a child process must check that the child ran its check. A filter that matches no test exits successfully, and `module_path!` includes the crate name while test names do not. Use `harness_test_name` in `servo_embed/servo_renderer.rs`, and have the child print a marker before it exits.
-- The `single-process` feature is declared but nothing reads it. `cargo run --features single-process -- URL` starts the multi-process manager, the same as the default build.
-- On macOS the multi-process manager cannot open a tab. `spawn_renderer_process` in `core/process_manager.rs` rejects the dotted IPC server name with `Failed to open new tab: Invalid server name`.
+- The `single-process` feature is declared but nothing reads it. `cargo run --bin rv8 --features single-process -- URL` starts the multi-process manager, the same as the default build.
+- Renderer subprocesses need both `--channel-id` (a dotted Mach service on macOS or a socket path on Linux) and `--tab-id` (assigned by the browser, not the process ID). `cargo test --test cli_tests` checks routing and shutdown on disconnect.
 - CI does not build the `chrome` feature or the `roverite` binary.
 
 ## Profile paths (`core/config.rs`)

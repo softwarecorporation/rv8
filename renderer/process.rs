@@ -52,13 +52,13 @@ impl RendererProcess {
 
         while !self.shutting_down {
             tokio::select! {
-                Some(msg) = rx.recv() => {
+                message = rx.recv() => {
+                    let Some(msg) = message else { break };
                     self.handle_message(msg).await;
                 }
                 _ = timer_interval.tick() => {
                     self.embedder.poll_timers().await;
                 }
-                else => break,
             }
 
             #[cfg(feature = "rv8-v8")]
