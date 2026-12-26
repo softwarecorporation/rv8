@@ -1131,7 +1131,7 @@ SMOKE_MINIMUMS = {
     'dom/nodes/Element-childElementCount-dynamic-remove.html': 1,
     'dom/nodes/ParentNode-children.html': 1,
     'dom/nodes/ParentNode-replaceChildren.html': 29,
-    'dom/nodes/rv8-live-element-count.html': 5,
+    'dom/nodes/rv8-live-element-count.html': 6,
     'dom/nodes/Element-classlist.html': 1420,
     'custom-elements/reactions/DOMTokenList.html': 19,
     'dom/nodes/Node-childNodes.html': 6,
