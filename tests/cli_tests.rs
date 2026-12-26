@@ -89,7 +89,11 @@ fn background_navigation_resumes_with_the_new_document() {
         };
         renderer.send(RendererMessage::SetFrameDelivery(false)).unwrap();
         renderer.send(RendererMessage::FrameConsumed { id: initial }).unwrap();
-        navigate("blue", "setTimeout(() => { document.title = 'ready' }, 100)");
+        navigate("blue", concat!(
+            "const initial = document.visibilityState;",
+            "requestAnimationFrame(() => { document.title = 'frame:' + document.visibilityState });",
+            "setTimeout(() => { document.title = 'timer:' + initial + ':' + document.visibilityState }, 100)"
+        ));
         let mut paused = false;
         let mut loaded = false;
         let mut fired = false;
@@ -102,16 +106,29 @@ fn background_navigation_resumes_with_the_new_document() {
                 }
                 BrowserMessage::LoadProgress { .. } => assert!(paused),
                 BrowserMessage::LoadComplete { .. } if paused => loaded = true,
-                BrowserMessage::TitleChanged { title, .. } if title == "ready" => fired = true,
+                BrowserMessage::TitleChanged { title, .. } if title.starts_with("timer:") => {
+                    assert_eq!(title, "timer:hidden:hidden");
+                    fired = true;
+                }
+                BrowserMessage::TitleChanged { title, .. } => assert!(!title.starts_with("frame:")),
                 _ => (),
             }
         }
         renderer.send(RendererMessage::SetFrameDelivery(true)).unwrap();
-        loop {
-            if let BrowserMessage::FrameReady { frame, .. } = events.recv().unwrap() {
-                assert!(frame.id > initial);
-                assert_eq!(frame.pixels[..4], [255, 0, 0, 255]);
-                break;
+        let mut presented = false;
+        let mut resumed = false;
+        while !presented || !resumed {
+            match events.recv().unwrap() {
+                BrowserMessage::FrameReady { frame, .. } => {
+                    assert!(frame.id > initial);
+                    assert_eq!(frame.pixels[..4], [255, 0, 0, 255]);
+                    presented = true;
+                }
+                BrowserMessage::TitleChanged { title, .. } if title.starts_with("frame:") => {
+                    assert_eq!(title, "frame:visible");
+                    resumed = true;
+                }
+                _ => (),
             }
         }
         renderer.send(RendererMessage::Shutdown).unwrap();

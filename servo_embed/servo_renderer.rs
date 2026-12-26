@@ -550,15 +550,14 @@ impl ServoRenderer {
         if let Some(webview) = &self.webview {
             webview.load(parsed);
         } else {
-            self.webview = Some(
-                WebViewBuilder::new(&self.servo, self.rendering_context.clone())
-                    .delegate(self.delegate.clone())
-                    .url(parsed)
-                    .build(),
-            );
-        }
-        if let Some(webview) = &self.webview {
-            webview.show();
+            let webview = WebViewBuilder::new(&self.servo, self.rendering_context.clone())
+                .delegate(self.delegate.clone())
+                .url(parsed)
+                .build();
+            if self.delegate.hidden.get() {
+                webview.hide();
+            }
+            self.webview = Some(webview);
         }
         Ok(())
     }
@@ -598,6 +597,11 @@ impl ServoRenderer {
                 self.navigation_started = None;
                 return Some(Err("the renderer has no web view".to_string()));
             };
+            // A hidden view cannot present. Its next show requests a new frame.
+            if self.delegate.hidden.get() {
+                self.navigation_started = None;
+                return Some(Ok(()));
+            }
             webview.paint();
             self.frame_ready.store(webview.has_document_frame(), Ordering::Relaxed);
             self.loaded_at = Some(Instant::now());
@@ -736,13 +740,28 @@ impl ServoRenderer {
         self.webview.as_ref().is_some_and(WebView::animating)
     }
 
+    pub(super) fn set_visible(&self, visible: bool) {
+        if self.delegate.hidden.replace(!visible) == !visible {
+            return;
+        }
+        self.frame_ready.store(false, Ordering::Relaxed);
+        if let Some(view) = &self.webview {
+            if visible {
+                view.show();
+            } else {
+                view.hide();
+            }
+            self.delegate.update_throttle(view);
+        }
+    }
+
     pub(super) fn document_ready(&self) -> bool {
         !self.last_load_failed
             && (self.navigation_started.is_none() || self.head_parsed.load(Ordering::Relaxed))
     }
 
     pub(super) fn can_present(&self) -> bool {
-        self.document_ready() && self.has_pending_frame()
+        !self.delegate.hidden.get() && self.document_ready() && self.has_pending_frame()
     }
 
     pub(super) fn defer_frame(&self) {
@@ -1000,6 +1019,9 @@ impl ServoRenderer {
     }
 
     pub fn capture_frame(&mut self, generation: u64) -> Option<RenderFrame> {
+        if self.delegate.hidden.get() {
+            return None;
+        }
         let min_interval = Duration::from_millis(33);
         let pending = self.frame_ready.load(Ordering::Relaxed);
         if !pending && self.last_capture.elapsed() < min_interval {

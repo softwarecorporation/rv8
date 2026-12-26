@@ -125,8 +125,6 @@ pub struct ServoEmbedder {
     next_frame: Instant,
     #[cfg(feature = "servo-render")]
     frame_in_flight: Option<u64>,
-    #[cfg(feature = "servo-render")]
-    deliver_frames: bool,
 }
 
 impl ServoEmbedder {
@@ -206,8 +204,6 @@ impl ServoEmbedder {
             next_frame: Instant::now(),
             #[cfg(feature = "servo-render")]
             frame_in_flight: None,
-            #[cfg(feature = "servo-render")]
-            deliver_frames: true,
         })
     }
 
@@ -386,10 +382,6 @@ impl ServoEmbedder {
     /// Get the current render frame
     pub fn get_render_frame(&mut self) -> Option<RenderFrame> {
         #[cfg(feature = "servo-render")]
-        if !self.deliver_frames {
-            return None;
-        }
-        #[cfg(feature = "servo-render")]
         if let Some(ref mut servo) = self.servo {
             let gen = self.frame_generation.saturating_add(1);
             if let Some(frame) = servo.capture_frame(gen) {
@@ -510,8 +502,7 @@ impl ServoEmbedder {
     #[cfg(feature = "servo-render")]
     pub(crate) async fn wait_for_work(&self) {
         let needs_tick = self.servo.as_ref().is_some_and(|s| {
-            s.animating()
-                || (self.deliver_frames && self.frame_in_flight.is_none() && s.can_present())
+            s.animating() || (self.frame_in_flight.is_none() && s.can_present())
         });
         tokio::select! {
             _ = self.wake.notified() => (),
@@ -568,12 +559,8 @@ impl ServoEmbedder {
 
     #[cfg(feature = "servo-render")]
     pub(crate) fn set_frame_delivery(&mut self, enabled: bool) {
-        self.deliver_frames = enabled;
-        if enabled {
-            // A static page may have no pending damage when the tab returns.
-            if let Some(servo) = &self.servo {
-                servo.defer_frame();
-            }
+        if let Some(servo) = &self.servo {
+            servo.set_visible(enabled);
         }
     }
 
