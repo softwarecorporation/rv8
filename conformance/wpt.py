@@ -956,6 +956,8 @@ SMOKE_MINIMUMS = {
     'css/cssom-view/range-client-rects-boundaries.html': 7,
     'css/cssom-view/range-client-rects-surrogate-indexing.html': 1,
     'css/css-text/line-break/line-break-anywhere-graphemes.html': 2,
+    'css/css-text/line-breaking/line-breaking-atomic-nowrap-001.html': 4,
+    'css/css-text/line-breaking/line-breaking-atomic-nowrap-002.html': 1,
     'css/css-text/overflow-wrap/overflow-wrap-anywhere-span-002.html': 1,
     'css/css-text/overflow-wrap/overflow-wrap-break-word-keep-all-001.html': 2,
     'css/css-text/overflow-wrap/overflow-wrap-break-word-long-crash.html': 1,
