@@ -774,7 +774,7 @@ impl ServoRenderer {
             return Err("the last load did not finish".to_string());
         }
         self.evaluate_webview(&extra.webview, script, false)
-            .map(|value| js_value_to_string(&value))
+            .map(js_value_to_string)
     }
 
     pub fn tick(&self) {
@@ -1049,12 +1049,12 @@ impl ServoRenderer {
 
     fn evaluate_in(&mut self, script: &str, host_world: bool) -> Result<String, String> {
         self.evaluate_current(script, host_world)
-            .map(|value| js_value_to_string(&value))
+            .map(js_value_to_string)
     }
 
     pub fn evaluate_script_value_sync(&mut self, script: &str) -> Result<JsValue, String> {
         self.evaluate_current(script, false)
-            .map(|value| js_value_from_embedder(&value))
+            .map(js_value_from_embedder)
     }
 
     fn evaluate_current(&self, script: &str, host_world: bool) -> Result<JSValue, String> {
@@ -1171,13 +1171,13 @@ impl ServoRenderer {
 
 }
 
-fn js_value_to_string(value: &JSValue) -> String {
+fn js_value_to_string(value: JSValue) -> String {
     match value {
         JSValue::Undefined => "undefined".to_string(),
         JSValue::Null => "null".to_string(),
         JSValue::Boolean(v) => v.to_string(),
         JSValue::Number(n) => n.to_string(),
-        JSValue::String(s) => s.clone(),
+        JSValue::String(s) => s,
         JSValue::Element(_)
         | JSValue::ShadowRoot(_)
         | JSValue::Frame(_)
@@ -1187,13 +1187,13 @@ fn js_value_to_string(value: &JSValue) -> String {
     }
 }
 
-fn js_value_from_embedder(value: &JSValue) -> JsValue {
+fn js_value_from_embedder(value: JSValue) -> JsValue {
     match value {
         JSValue::Undefined => JsValue::Undefined,
         JSValue::Null => JsValue::Null,
-        JSValue::Boolean(v) => JsValue::Boolean(*v),
-        JSValue::Number(n) => JsValue::Number(*n),
-        JSValue::String(s) => JsValue::String(s.clone()),
+        JSValue::Boolean(v) => JsValue::Boolean(v),
+        JSValue::Number(n) => JsValue::Number(n),
+        JSValue::String(s) => JsValue::String(s),
         JSValue::Element(_)
         | JSValue::ShadowRoot(_)
         | JSValue::Frame(_)
