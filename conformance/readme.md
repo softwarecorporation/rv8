@@ -222,11 +222,13 @@ checks every completion in creation order. This measures scheduling, not write t
 RSS snapshots include setup and verification.
 Rebuild with `--features servo-render` before running the ordinary renderer again.
 
-Generated pages also receive static `Cross-Origin-Opener-Policy` and
-`Cross-Origin-Embedder-Policy` headers from the test's `.any.js.headers` file,
-matching the underlying file chosen by WPT's wrapper. Other headers and
-substituted `.sub.headers` files are rejected. Directory-wide headers and
-headers on ordinary static responses are not implemented. The vendored
+Static files load `__dir__.headers` from their immediate directory, then
+their own `.headers`. Generated window pages use the underlying script's
+headers, with later values replacing earlier ones for the same field.
+The runner accepts `Content-Type`, `Cache-Control`, `Access-Control-Allow-Origin`,
+`Timing-Allow-Origin`, `Content-Security-Policy`, `Cross-Origin-Opener-Policy`
+and `Cross-Origin-Embedder-Policy`. It rejects other fields and substituted
+`.sub.headers` files. The vendored
 `encoding/encodeInto.any.js` uses both `/common/sab.js` and these isolation
 headers; its window page should report 111 subtests, including failures on
 engines that lack the tested behavior. A reference browser need not pass all

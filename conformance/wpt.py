@@ -93,6 +93,9 @@ WORKER_MINIMUMS = {
     'workers/interfaces/DedicatedWorkerGlobalScope/postMessage/setting-postMessage.html': 1,
     'workers/interfaces/WorkerGlobalScope/close/incoming-message.html': 1,
     'workers/interfaces/WorkerGlobalScope/close/sending-messages.html': 1,
+    'workers/interfaces/WorkerUtils/importScripts/010.html': 1,
+    'workers/interfaces/WorkerUtils/importScripts/011.html': 1,
+    'workers/interfaces/WorkerUtils/importScripts/012.html': 1,
     'workers/nested_worker_terminate_from_document.html': 1,
 }
 WORKER_MICROTASK_MINIMUMS = {
@@ -1884,12 +1887,14 @@ def script_dependency(script, value):
 
 
 def static_headers(source):
-    """WPT wrappers inherit headers from the script; static pages use their own."""
-    if local_file(source + '.sub.headers'):
-        raise ValueError(f'{source}: unsupported substituted headers')
-    path = local_file(source + '.headers')
+    """wptserve loads the immediate directory's headers before the file's."""
     headers = []
-    if path:
+    for stem in (str(Path(source).with_name('__dir__')), source):
+        if local_file(stem + '.sub.headers'):
+            raise ValueError(f'{stem}: unsupported substituted headers')
+        path = local_file(stem + '.headers')
+        if not path:
+            continue
         for line in path.read_text(encoding='utf-8').splitlines():
             if not line.strip():
                 continue
@@ -1897,7 +1902,8 @@ def static_headers(source):
             key, value = key.strip(), value.strip()
             if (not separator or key.lower() not in {
                     'cross-origin-opener-policy', 'cross-origin-embedder-policy',
-                    'content-security-policy', 'content-type'}
+                    'content-security-policy', 'content-type', 'cache-control',
+                    'access-control-allow-origin', 'timing-allow-origin'}
                     or not value or '{{' in value
                     or any(ord(c) < 32 or ord(c) > 126 for c in value)):
                 raise ValueError(f'{source}: unsupported header {line}')
@@ -2058,7 +2064,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         name = unquote(url.path).lstrip('/')
         body = self.server.generated.get(name)
+        path = None
         content_type = mimetypes.guess_type(name)[0] or 'application/octet-stream'
+        replace_type = False
         delay = 0
         if name in ('import-maps/resources/log.js', 'import-maps/resources/log.sub.js'):
             params = parse_qs(url.query, keep_blank_values=True)
@@ -2069,7 +2077,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_error(400)
                 return
             # Preserve the original bytes (including the newline) for SRI tests.
-            body = local_file(name).read_bytes().replace(b'{{GET[name]}}', params['name'][0].encode('ascii'))
+            path = local_file(name)
+            body = path.read_bytes().replace(b'{{GET[name]}}', params['name'][0].encode('ascii'))
         elif name == 'import-maps/resources/importer.sub.js':
             params = parse_qs(url.query, keep_blank_values=True)
             delays = {(): 0, ('trickle(d0.5)',): 0.5, ('trickle(d1)',): 1}
@@ -2079,7 +2088,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_error(400)
                 return
             delay = delays[pipe]
-            body = local_file(name).read_bytes().replace(b'{{GET[name]}}', params['name'][0].encode('ascii'))
+            path = local_file(name)
+            body = path.read_bytes().replace(b'{{GET[name]}}', params['name'][0].encode('ascii'))
         elif name.startswith('import-maps/') and ('.sub.' in name or 'pipe' in parse_qs(url.query, keep_blank_values=True)):
             # Unsupported substitutions and delays must fail, not silently serve
             # an unexpanded fixture or turn a timing assertion into a false pass.
@@ -2130,6 +2140,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_error(400)
                 return
             content_type = tokens[2][1]
+            replace_type = True
         elif name in (SCRIPT_ELEMENT + 'css-module/resources/worker.sub.js',
                       SCRIPT_ELEMENT + 'css-module/resources/worker-dynamic-import.sub.js',
                       SCRIPT_ELEMENT + 'css-module/resources/record-fetch.py'):
@@ -2139,7 +2150,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_error(400)
                 return
             if name.endswith('.js'):
-                body = (WPT / name).read_bytes().replace(b'{{GET[key]}}', key.encode())
+                path = WPT / name
+                body = path.read_bytes().replace(b'{{GET[key]}}', key.encode())
                 content_type = 'application/javascript'
             elif params.get('action') == ['incCount']:
                 with self.server.stash_lock:
@@ -2235,6 +2247,15 @@ class Handler(BaseHTTPRequestHandler):
                 b'{{domains[www]}}', b'www.localhost').replace(
                 b'{{ports[http][0]}}', str(self.server.server_port).encode('ascii'))
         headers = self.server.generated_headers.get(name, [])
+        if path is not None and name not in self.server.generated_headers:
+            try:
+                headers = static_headers(str(path.relative_to(WPT)))
+            except ValueError as error:
+                self.send_error(400, explain=str(error))
+                return
+        if replace_type:
+            # The supported JSON header pipe runs after file headers.
+            headers = [(k, v) for k, v in headers if k.lower() != 'content-type']
         self.send_response(200)
         if not any(key.lower() == 'content-type' for key, _ in headers):
             self.send_header('Content-Type', content_type)
@@ -2457,7 +2478,7 @@ def main():
     suites.add_argument('--blob-urls', action='store_const', dest='selection', const=BLOB_URL_MINIMUMS,
                         help='run Blob URL formatting, Fetch ranges, and Fetch and XHR lifetime tests')
     suites.add_argument('--workers', action='store_const', dest='selection', const=WORKER_MINIMUMS,
-                        help='run dedicated worker Blob URL, messaging, structured clone and close tests')
+                        help='run dedicated worker Blob URL, messaging, imports, structured clone and close tests')
     suites.add_argument('--worker-microtasks', action='store_const', dest='selection',
                         const=WORKER_MICROTASK_MINIMUMS,
                         help='run queueMicrotask ordering and exception tests in dedicated workers')
@@ -2570,7 +2591,9 @@ done();'''.encode()
             if not Path(page).is_absolute() and local_file(script):
                 try:
                     generated[page], variants = window_page(script)
-                    generated_headers[page] = static_headers(script)
+                    # WrapperHandler sets fields; FileHandler appends them.
+                    generated_headers[page] = list({key.lower(): (key, value)
+                                                    for key, value in static_headers(script)}.values())
                     pages.extend(page + variant for variant in variants or [''])
                 except ValueError as error:
                     parser.error(str(error))
