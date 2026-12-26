@@ -830,6 +830,7 @@ SMOKE_MINIMUMS = {
     'dom/events/webkit-animation-start-event.html': 13,
     'dom/events/webkit-transition-end-event.html': 13,
     'webidl/ecmascript-binding/put-forwards.html': 11,
+    'css/css-flexbox/gap-022.html': 5,
     'css/css-font-loading/empty-family-load.html': 1,
     'css/css-font-loading/font-face-reject.html': 1,
     'css/css-font-loading/fontface-descriptor-updates-2.html': 3,
