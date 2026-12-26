@@ -1441,7 +1441,7 @@ SMOKE_MINIMUMS = {
     'web-animations/animation-model/rv8/shadows.html': 1,
     'web-animations/animation-model/rv8/sparse.html': 1,
     'web-animations/animation-model/rv8/steps.html': 2,
-    'web-animations/animation-model/rv8/underlying-style.html': 3,
+    'web-animations/animation-model/rv8/underlying-style.html': 4,
     'web-animations/animation-model/rv8/variables.html': 2,
     'web-animations/animation-model/rv8/late-events.html': 2,
     'web-animations/animation-model/rv8/pseudo-cascade.html': 8,
