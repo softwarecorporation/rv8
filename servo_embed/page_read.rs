@@ -51,8 +51,11 @@ pub const SCRIPT: &str = r#"function (width, height) {
       if (BUTTON_TYPES[inputType(element)]) return clean(element.value);
       return clean(element.getAttribute('placeholder'));
     }
-    // Keep the 200-unit limit without cutting a surrogate pair in half.
-    var text = clean(element.textContent);
+    // Skip normalizing the tail only if the prefix also settles whether
+    // the 200th UTF-16 unit starts a surrogate pair.
+    var raw = element.textContent;
+    var text = raw && raw.length > 256 ? clean(raw.slice(0, 256)) : '';
+    if (text.length <= 200) text = clean(raw);
     return text.slice(0, text.codePointAt(199) > 0xffff ? 199 : 200);
   }
 
@@ -67,6 +70,10 @@ pub const SCRIPT: &str = r#"function (width, height) {
     for (var i = paths.length; i < branch.length; ++i) {
       var parent = branch[i - 1];
       var node = branch[i];
+      if (node.nodeType === 11) {
+        paths.push((i === 1 ? '' : paths[i - 1] + '/') + '#shadow-root');
+        continue;
+      }
       var cursor = positions[i - 1];
       if (!cursor) {
         cursor = { last: null, counts: Object.create(null) };
@@ -96,6 +103,8 @@ pub const SCRIPT: &str = r#"function (width, height) {
     if (!(h >= 1 && y + h > 0)) return;
     var x = rect.left;
     if (!(x < width && x + w > 0)) return;
+    // Descendants can override inherited visibility, so check each box.
+    if (!Element.prototype.checkVisibility.call(element, {visibilityProperty: true})) return;
     items.push({
       role: role,
       // The host decodes JSON strings into UTF-8, including page-supplied labels.
@@ -109,18 +118,25 @@ pub const SCRIPT: &str = r#"function (width, height) {
     });
   }
 
-  function visit(element) {
+  function visit(element, shadow) {
     branch.push(element);
-    var tag = element.tagName.toLowerCase();
-    var role = roleOf(element, tag);
-    if (role) addItem(element, tag, role);
+    if (!shadow) {
+      var tag = element.tagName.toLowerCase();
+      var role = roleOf(element, tag);
+      if (role) addItem(element, tag, role);
+    }
     for (var child = element.firstElementChild; child && items.length < MAX;
          child = child.nextElementSibling) {
       visit(child);
     }
+    // Assigned nodes were visited in light DOM. Layout excludes inactive fallback.
+    if (!shadow && items.length < MAX) {
+      var root = element.shadowRoot;
+      if (root && root.nodeType === 11) visit(root, true);
+    }
     if (positions.length === branch.length) {
       // Page getters can reparent a group after we've reused its path.
-      if (branch.length > 1 && element.parentElement !== branch[branch.length - 2])
+      if (!shadow && branch.length > 1 && element.parentNode !== branch[branch.length - 2])
         throw Error('Page changed during read');
       positions.pop();
     }
@@ -149,7 +165,7 @@ pub struct PageItem {
     pub y: f64,
     pub width: f64,
     pub height: f64,
-    /// The element's place in the page, such as `div:1/a:2`.
+    /// The element's place in the page, such as `div:1/a:2` or `div:1/#shadow-root/a:1`.
     pub path: String,
 }
 
