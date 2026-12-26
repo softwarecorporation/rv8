@@ -866,6 +866,7 @@ SMOKE_MINIMUMS = {
     'css/cssom-view/scroll-nested-transforms.html': 1,
     'css/cssom-view/scroll-offset-after-reinsertion.html': 4,
     'css/cssom-view/scroll-offset-after-display-change.html': 5,
+    'css/cssom-view/scrollHeight-moved-sibling.html': 8,
     'dom/nodes/moveBefore/Node-moveBefore.html': 32,
     'dom/nodes/moveBefore/live-range-updates.html': 3,
     'dom/nodes/moveBefore/moveBefore-nodeiterator.html': 1,
