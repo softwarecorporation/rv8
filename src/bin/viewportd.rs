@@ -248,7 +248,9 @@ fn main() {
                         .map_err(|error| format!("cannot encode a page read: {error}"))
                 }) {
                     Ok(json) => {
-                        if let Err(error) = write_page_read(&mut io::stdout().lock(), &json) {
+                        let result = viewport
+                            .write_non_frame(|| write_page_read(&mut io::stdout().lock(), &json));
+                        if let Err(error) = result {
                             eprintln!("[rv8] viewportd: cannot write a page read: {error}");
                         }
                     }

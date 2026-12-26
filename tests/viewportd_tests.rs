@@ -498,6 +498,58 @@ fn page_jobs_wake_an_idle_viewport_in_order() {
 }
 
 #[test]
+fn slow_page_read_releases_only_the_latest_resize() {
+    use rv8::servo_embed::viewport::ServoViewport;
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    let viewport = ServoViewport::open_with_updates(160, 97, move || {
+        let _ = tx.send(());
+    })
+    .unwrap();
+    viewport.navigate(concat!(
+        "data:text/html,<title>ready</title><style>html{background:red}",
+        "@media(min-height:160px){html{background:lime}}",
+        "body{margin:0;height:100vh}</style><body role=main>"
+    ));
+    assert_eq!(viewport.read_page().unwrap().title, "ready");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let wait = || {
+        rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .unwrap()
+    };
+    // Leave a real frame queued when the page-read writer takes the slot.
+    while viewport.snapshot().pixels.is_none() {
+        wait();
+    }
+    viewport.write_non_frame(|| {
+        // FIFO reads fence the renderer without relying on pipe capacity or sleeps.
+        for (w, h) in [(120, 100), (97, 160)] {
+            viewport.resize(w, h);
+            let page = viewport.read_page().unwrap();
+            assert_eq!((page.width, page.height), (w, h));
+            let body = &page.items[0];
+            assert_eq!((body.width, body.height), (w as f64, h as f64));
+            assert_eq!(viewport.take_events(), Vec::<String>::new());
+            assert!(
+                viewport.snapshot().pixels.is_none(),
+                "busy writer got pixels"
+            );
+        }
+    });
+    loop {
+        let frame = viewport.take_for_write();
+        if let Some(pixels) = frame.pixels {
+            viewport.frame_written();
+            assert_eq!((frame.width, frame.height), (97, 160));
+            assert_eq!(pixels.len(), 97 * 160 * 4);
+            assert!(pixels.chunks_exact(4).all(|p| p == [0, 255, 0, 255]));
+            break;
+        }
+        wait();
+    }
+}
+
+#[test]
 fn idle_viewport_wakes_for_resize_and_publishes_matching_pixels() {
     let mut daemon = Daemon::start(&[("RV8_VIEWPORT_WIDTH", "120"), ("RV8_VIEWPORT_HEIGHT", "90")]);
     daemon.send("SIZE 160 97");

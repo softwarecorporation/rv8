@@ -40,11 +40,17 @@ enum ViewportCmd {
 const IDLE: u8 = 0;
 const WRITING: u8 = 1;
 const BLOCKED_FRAME: u8 = 2;
+// The renderer can replace the queued frame, but the writer must not take it
+// until the renderer has checked for a newer paint after a non-frame write.
+const REFRESH: u8 = 3;
 
 fn writer_available(writer: &AtomicU8) -> bool {
     // Register the pending frame before sleeping. If completion won the race,
-    // we observe IDLE here and schedule the capture ourselves.
-    writer.compare_exchange(WRITING, BLOCKED_FRAME, Ordering::AcqRel, Ordering::Acquire) == Err(IDLE)
+    // we observe IDLE or REFRESH here and schedule the capture ourselves.
+    matches!(
+        writer.compare_exchange(WRITING, BLOCKED_FRAME, Ordering::AcqRel, Ordering::Acquire),
+        Err(IDLE | REFRESH)
+    )
 }
 
 pub struct ServoViewport {
@@ -120,9 +126,37 @@ impl ServoViewport {
         self.take(true)
     }
 
+    /// The single writer cannot take frames while another record blocks stdout.
+    pub fn write_non_frame<T>(&self, write: impl FnOnce() -> T) -> T {
+        let queued = {
+            let snap = self.snap.lock().expect("viewport snap");
+            self.writer
+                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |state| {
+                    matches!(state, IDLE | REFRESH).then_some(WRITING)
+                })
+                .ok()
+                .map(|_| snap.pixels.is_some())
+        };
+        let result = write();
+        match queued {
+            Some(true) => {
+                self.writer.store(REFRESH, Ordering::Release);
+                let _ = self.tx.send(ViewportCmd::WriterReady);
+            },
+            Some(false) => self.frame_written(),
+            None => {},
+        }
+        result
+    }
+
     fn take(&self, writing: bool) -> ViewportSnapshot {
         let mut snapshot = self.snap.lock().expect("viewport snap");
         let pixels = snapshot.pixels.take();
+        if writing && self.writer.load(Ordering::Acquire) == REFRESH {
+            let metadata = snapshot.clone();
+            snapshot.pixels = pixels;
+            return metadata;
+        }
         if writing && pixels.is_some() {
             self.writer.store(WRITING, Ordering::Release);
         }
@@ -274,6 +308,14 @@ fn viewport_thread(
                 width: w,
                 height: h,
             }) => {
+                // Never fall back to pixels from a different viewport, even if
+                // resize times out or the first readback fails.
+                {
+                    let mut s = snap.lock().expect("snap");
+                    if (s.width, s.height) != (w.max(1), h.max(1)) {
+                        s.pixels = None;
+                    }
+                }
                 if let Err(error) = renderer.resize_and_wait(w, h) {
                     report(&errors, error);
                     changed = true;
@@ -345,16 +387,31 @@ fn viewport_thread(
             }
         }
 
+        // A static page may never paint again. Re-offer its queued frame even
+        // if the original notification was consumed while waiting for refresh.
+        if writer.load(Ordering::Acquire) == REFRESH && !renderer.can_present() {
+            changed |= writer
+                .compare_exchange(REFRESH, IDLE, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok();
+        }
         if Instant::now() >= next_frame {
             next_frame = Instant::now() + interval;
             if renderer.can_present() && writer_available(&writer) {
                 next_capture = next_frame;
-                if let Some(frame) = renderer.capture_frame_into(generation + 1, recycled) {
-                    let mut s = snap.lock().expect("snap");
-                    // A writer may have taken the previous frame during readback.
-                    if !writer_available(&writer) {
+                let frame = renderer.capture_frame_into(generation + 1, recycled);
+                let mut s = snap.lock().expect("snap");
+                if !writer_available(&writer) {
+                    if frame.is_some() {
                         renderer.defer_frame();
-                    } else {
+                    }
+                } else {
+                    // A failed readback leaves the last good same-size frame intact.
+                    if writer.load(Ordering::Acquire) == REFRESH {
+                        // A new reservation also needs the snapshot lock.
+                        writer.store(IDLE, Ordering::Release);
+                        changed = true;
+                    }
+                    if let Some(frame) = frame {
                         generation = frame.id;
                         s.frame_generation = generation;
                         s.width = frame.width;
