@@ -18,7 +18,7 @@ Page scripts use the live DOM. `third_party/servo/support/js_stub/src/bindings_b
 - [x] Read a page as data. `ServoRenderer::read_page` and the `READ` command of `viewportd` list each control and heading with its role, its name and its rectangle. `page_read_matches_the_frame` checks the rectangles against the frame. The read comes from a script that runs in the page and uses the DOM features known to work there. A getter with nothing to return now gives `null` where it gave an empty object, and a sequence comes back as an array.
 - [x] Construct and dispatch `MouseEvent` from page script. `servo_v8_linking_smoke` checks mouse offsets during and after dispatch.
 - [x] Exercise changes to `style`, timers, same-origin `fetch` and `localStorage` in a page loaded over HTTP.
-- [ ] Preserve unpaired UTF-16 code units in attribute values. `setAttribute` currently replaces them with U+FFFD even when `Text.data` preserves them.
+- [x] Preserve unpaired UTF-16 code units in DOM attribute values. The smoke gate runs `dom/nodes/rv8/attribute-code-units.html` to check `Attr` values, dataset reads, observer records, cloning and equality. These checks cover DOM strings, not HTML serialization.
 - [ ] Close the gaps in the broader `--scroll-timelines` and `--view-timelines` suites. The smoke selection covers only passing pages in those directories.
 - [x] Give each DOM object that is a proxy its own class. All of them shared the class of the one made last, so the `length` of a `querySelectorAll` result, `style` and `classList` failed.
 - [x] Tell page script why a native refused a value. The error now names the interface it expected.
