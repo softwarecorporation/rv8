@@ -2815,7 +2815,14 @@ def run(url, timeout, renderer, max_rss_mib):
             request(child, Navigate=url)
             stage = 'testharness completion'
             while True:
-                result = request(child, Evaluate=POLL)
+                try:
+                    result = request(child, Evaluate=POLL)
+                except RuntimeError as error:
+                    # A self-navigation can retire the original document before
+                    # the replacement accepts scripts. Never replay input or ACK.
+                    if str(error) != 'a load is pending' or time.monotonic() >= deadline:
+                        raise
+                    result = 'pending'
                 if result.startswith('click:'):
                     request(child, Click=json.loads(result[6:]))
                 elif result.startswith('keys:'):
