@@ -848,6 +848,7 @@ SMOKE_MINIMUMS = {
     'css/css-flexbox/abspos/flex-abspos-staticpos-align-self-rtl-004.html': 24,
     'css/css-flexbox/abspos/flex-abspos-staticpos-justify-content-001.html': 24,
     'css/css-flexbox/abspos/flex-abspos-staticpos-justify-content-rtl-001.html': 24,
+    'css/css-flexbox/abspos/flex-abspos-staticpos-justify-content-rtl-002.html': 24,
     'css/css-flexbox/gap-022.html': 5,
     'css/css-font-loading/empty-family-load.html': 1,
     'css/css-font-loading/font-face-reject.html': 1,
