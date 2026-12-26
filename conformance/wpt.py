@@ -3089,7 +3089,11 @@ def main():
     discover = args.dom_nodes or args.webidl or args.encoding or args.static_directory
     if args.pages and (args.selection or args.messaging or discover):
         parser.error('choose a suite or individual pages')
-    if args.selection:
+    if not args.pages and args.selection is None and not args.messaging and not discover:
+        args.selection = SMOKE_MINIMUMS
+    if args.selection is not None:
+        if not args.selection:
+            parser.error('empty pinned WPT suite')
         # Only generated JS wrappers expand variants below. Static pages need
         # each pinned query string, even when several share the same file.
         for page in args.selection:
@@ -3124,8 +3128,6 @@ def main():
                 args.pages.append(str(path.relative_to(WPT)))
         if not args.pages:
             parser.error(f'no {directory} tests found; check the Servo submodule')
-    elif not args.pages:
-        args.pages = list(SMOKE_MINIMUMS)
     generated = {'resources/testharnessreport.js': REPORT}
     if any(page in TYPED_INPUT_MINIMUMS or page in USER_VALIDITY_MINIMUMS for page in args.pages):
         generated['resources/testdriver-vendor.js'] = INPUT_DRIVER
@@ -3168,7 +3170,7 @@ done();'''.encode()
         except ValueError as error:
             parser.error(str(error))
         pages.append(page)
-    if (args.selection is URL_MINIMUMS or args.selection is INDEXEDDB_MINIMUMS) and sorted(pages) != sorted(args.selection):
+    if args.selection is not None and sorted(pages) != sorted(args.selection):
         parser.error('URL variants differ from the pinned WPT suite')
     totals = Counter()
     subtests = Counter()
