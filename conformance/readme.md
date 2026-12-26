@@ -393,7 +393,7 @@ The suite excludes whole pages rather than filtering individual subtests:
 
 ### DOM collections
 
-`--collections` runs 469 checks across 75 pages. `COLLECTION_MINIMUMS` lists
+`--collections` runs 532 checks across 85 pages. `COLLECTION_MINIMUMS` lists
 each page's minimum report size. The suite includes all testharness pages in
 `dom/collections` and `dom/lists`. It checks `classList` argument conversion,
 `blocking` tokens on link, script and style elements, live `getElementsByClassName`
@@ -404,6 +404,8 @@ replacement. It also checks collection identity and whether a retained
 
 The checks cover live mutations, iteration, indexed and named property
 descriptors, assignment, deletion, expandos, `DOMStringMap`, and `NamedNodeMap`.
+They include selection changes in `<select>`, named options and the WebIDL
+legacy platform object tests for `GetOwnProperty` and `Set`.
 `childnodes-messagechannel-crash.html` is excluded because it has no
 testharness scripts or completion report. Running that crash-only page here
 would test a missing reporter, not whether the browser crashes.
