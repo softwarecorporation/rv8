@@ -250,6 +250,10 @@ impl Browser {
                 let tabs = self.tabs.read().await;
                 if let Some(tab) = tabs.get(&tab_id) {
                     tab.lock().await.receive_frame(frame);
+                    drop(tabs);
+                    if self.active_tab().await == Some(tab_id) {
+                        self.compositor.request_frame().await;
+                    }
                 }
             }
             BrowserMessage::TitleChanged { tab_id, title } => {
@@ -297,7 +301,6 @@ impl Browser {
                 debug!("Browser message: {:?}", other);
             }
         }
-        self.compositor.request_frame().await;
     }
 
     fn build_content_script_injections(
@@ -402,10 +405,6 @@ impl Browser {
         let _ = tab.inject_content_scripts(start_injections);
         tab.navigate(url).await?;
         self.extension_runtime.update_tab_url(tab_id.0, tab.url());
-        drop(tab);
-        drop(tabs);
-
-        self.compositor.request_frame().await;
         Ok(())
     }
 
@@ -725,6 +724,35 @@ mod tests {
 
         let browser = Browser::new(config).await.unwrap();
         (browser, dir)
+    }
+
+    #[cfg(not(feature = "servo-render"))]
+    #[tokio::test]
+    async fn only_visible_pixels_schedule_presentation() {
+        let (mut browser, _dir) = create_test_browser().await;
+        let first = browser.new_tab("about:blank").await.unwrap();
+        let second = browser.new_tab("about:blank").await.unwrap();
+        assert!(!browser.compositor.stats().await.pending_frame);
+        let frame = |tab: TabId| BrowserMessage::FrameReady {
+            tab_id: tab.0,
+            frame: crate::renderer::RenderFrame::new(12, 8),
+        };
+        browser.handle_renderer_message(frame(first)).await;
+        assert!(browser.compositor.stats().await.pending_frame);
+        browser.render_frame().await;
+        browser
+            .handle_renderer_message(BrowserMessage::TitleChanged {
+                tab_id: first.0,
+                title: "Updated".into(),
+            })
+            .await;
+        assert!(!browser.compositor.stats().await.pending_frame);
+        browser.handle_renderer_message(frame(second)).await;
+        assert!(!browser.compositor.stats().await.pending_frame);
+        browser.set_active_tab(second).await.unwrap();
+        assert!(browser.compositor.stats().await.pending_frame);
+        browser.render_frame().await;
+        assert_eq!(browser.compositor.stats().await.submitted_frames, 2);
     }
 
     #[cfg(not(feature = "servo-render"))]
