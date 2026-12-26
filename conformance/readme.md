@@ -610,7 +610,7 @@ warmup per side, the runner takes the median of seven checked page timings.
 the replay, setup and loops, from 250 ms after navigation to a second after
 the last loop. The JSON lines include the states, raw times and RSS snapshots.
 
-For [short DOM string returns](../docs/benchmarks.md#short-mixed-strings-return-faster-on-the-m1-pro),
+For [DOM string returns](../docs/benchmarks.md#short-mixed-strings-return-faster-on-the-m1-pro),
 use the same Python and Playwright setup. Pass two release renderers, then
 compare the candidate separately with Chromium:
 
@@ -618,6 +618,8 @@ compare the candidate separately with Chromium:
 python3 conformance/compare_returns.py "$before" "$after" >returns.jsonl 2>returns.tsv
 python3 conformance/compare_returns.py "$after" chromium >reference.jsonl 2>reference.tsv
 python3 conformance/compare_returns.py "$before" "$after" --sweep >sweep.jsonl 2>sweep.tsv
+python3 conformance/compare_returns.py "$before" "$after" --long >long.jsonl 2>long.tsv
+python3 conformance/compare_returns.py "$after" chromium --long >long-ref.jsonl 2>long-ref.tsv
 ```
 
 The arguments are A and B. Eight pairs repeat `AB BA BA AB` twice, starting
@@ -630,6 +632,11 @@ length and a rotating UTF-16 code unit. The harness checks both checksums,
 all code units, node identity and retained strings across edits. The TSV shows
 median [min,max] page milliseconds and paired B minus A changes. Totals sum
 the timed loops only. Negative changes favor B.
+
+`--long` runs eight pairs at 64, 66, 256, 1,024 and 4,096 UTF-8 bytes. It puts
+one emoji before or after a run of `é` and includes ASCII and Latin-1 controls
+at each size. Each of the 40 cases warms up for 4,096 reads and times 32,768.
+Use this mode separately from `--sweep`.
 
 For the [midpoint text comparison](../docs/benchmarks.md#midpoint-edits-reuse-the-nearer-text-boundary),
 run the same two-build harness with Playwright Chromium:

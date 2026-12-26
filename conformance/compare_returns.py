@@ -1,4 +1,4 @@
-"""Compare short DOM string reads in two RV8 builds or one build and Chromium."""
+"""Compare DOM string reads in two RV8 builds or one build and Chromium."""
 
 import argparse
 import filecmp
@@ -15,7 +15,6 @@ from playwright.sync_api import sync_playwright
 from compare_callbacks import session, stats, timeout
 
 
-WARM, TIMED = 8192, 131072
 GETTERS = {'element': 'root.textContent', 'data': 't.data'}
 SCRIPT = r'''((s, warm, timed) => {
     const root = document.createElement('div'), t = root.appendChild(document.createTextNode(s));
@@ -51,7 +50,15 @@ SCRIPT = r'''((s, warm, timed) => {
 })'''
 
 
-def cases(sweep):
+def cases(sweep, long):
+    if long:
+        texts = {}
+        for n in (64, 66, 256, 1024, 4096):
+            body = 'é' * ((n - 4) // 2)
+            for label, value in (('early', '🚀' + body), ('late', body + '🚀'),
+                                 ('latin', 'éé' + body), ('ascii', 'a' * n)):
+                texts[f'{label}-{n}B'] = value
+        return texts
     texts = {'mixed': 'Zé中🚀Aβ!' * 4, 'ascii': 'first-0123456789second-ABCDEFGHI',
              'latin1': 'ZéÿAßøÀ!' * 4, 'utf16': 'Z\ud800A\udfff中éB!' * 4}
     sizes = (15, 16, 64, 65)
@@ -69,16 +76,16 @@ def cases(sweep):
     return texts
 
 
-def measure(evaluate, getter, text):
+def measure(evaluate, getter, text, warm, timed):
     script = SCRIPT.replace('EXPR', GETTERS[getter])
-    samples = json.loads(evaluate(f'{script}({json.dumps(text)},{WARM},{TIMED})'))
+    samples = json.loads(evaluate(f'{script}({json.dumps(text)},{warm},{timed})'))
     raw = text.encode('utf-16le', 'surrogatepass')
     units = [a + 256*b for a, b in zip(raw[::2], raw[1::2])]
-    for (ms, total, got), n in zip(samples, (WARM, TIMED), strict=True):
+    for (ms, total, got), n in zip(samples, (warm, timed), strict=True):
         cycles, tail = divmod(n, len(units))
         expected = n * len(units) + cycles * sum(units) + sum(units[:tail])
         if (got != units or total != expected or type(ms) not in (int, float) or
-                not math.isfinite(ms) or ms < 0 or (n == TIMED and not ms)):
+                not math.isfinite(ms) or ms < 0 or (n == timed and not ms)):
             raise ValueError(f'{getter} {text!r}: invalid sample {samples}')
     return samples[1][0]
 
@@ -87,18 +94,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('baseline')
     parser.add_argument('candidate', help='second renderer or chromium')
-    parser.add_argument('--sweep', action='store_true', help='also test ASCII and Latin-1 byte boundaries')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--sweep', action='store_true', help='also test ASCII and Latin-1 byte boundaries')
+    mode.add_argument('--long', action='store_true', help='move a non-Latin-1 character across 64 to 4096 bytes')
     args = parser.parse_args()
     reference = args.candidate == 'chromium'
     if not reference and filecmp.cmp(args.baseline, args.candidate, shallow=False):
         parser.error('choose different renderer builds')
     binaries = {'A': args.baseline, 'B': args.candidate}
-    texts = cases(args.sweep)
+    texts = cases(args.sweep, args.long)
+    warm, timed = (4096, 32768) if args.long else (8192, 131072)
     labels = list(texts)
     pairs = []
     signal.signal(signal.SIGALRM, timeout)
     with sync_playwright() if reference else nullcontext() as driver:
-        for i in range(len(labels)):
+        for i in range(16 if args.sweep else 8):
             order = ('AB', 'BA', 'BA', 'AB')[i % 4]
             shift = (i * (5 if args.sweep else 1)) % len(labels)
             getters = list(GETTERS)[::1 if i % 2 == 0 else -1]
@@ -108,7 +118,7 @@ def main():
                 signal.alarm(90)
                 try:
                     with session(driver, engine, binaries) as (evaluate, version, _):
-                        ms = {f'{g}/{k}': measure(evaluate, g, texts[k])
+                        ms = {f'{g}/{k}': measure(evaluate, g, texts[k], warm, timed)
                               for k in labels[shift:] + labels[:shift] for g in getters}
                 finally:
                     signal.alarm(0)

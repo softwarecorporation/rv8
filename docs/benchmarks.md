@@ -505,11 +505,27 @@ The [single-pass return path](https://github.com/softwarecorporation/servo/commi
 | `div.textContent`, 56 UTF-8 bytes | 33.135 | 26.610 | 19.86% |
 | `Text.data`, same string | 30.320 | 23.645 | 22.32% |
 
-On little-endian builds this path handles 16 through 64 UTF-8 bytes. It passes ASCII directly and decodes other UTF-8 once into stack storage. The 16-pair sweep found consistent `textContent` savings for mixed text at 16 and 64 bytes, but not at 15 or 65, or for ASCII. These boundaries belong to this implementation. Compare the same input across builds: byte lengths and UTF-16 lengths differ.
+The first version handled 16 through 64 UTF-8 bytes on little-endian builds. It passed ASCII directly and decoded other UTF-8 once into stack storage. The 16-pair sweep found consistent `textContent` savings for mixed text at 16 and 64 bytes, but not at 15 or 65, or for ASCII. Compare the same input across builds: byte lengths and UTF-16 lengths differ.
 
 The wider sweep reduced the total for 32 loops in all 16 pairs (median 7.02%). The archived run also sampled renderer RSS. The paired difference in RSS growth ranged from −1.250 to +0.094 MiB, showing no clear memory saving.
 
 Start with the **after** build from the [detached text comparison](#reading-textcontent-from-detached-elements). Apply only the single-pass return change to its Servo checkout and rebuild. Run the [short-return commands](../conformance/readme.md#compare-synchronous-page-work) with Playwright 1.62.0. The M1 Pro ran macOS 26.5.1. The runner measures page time only, excluding process startup, navigation and validation.
+
+### Longer strings benefit most when the last character is wide
+
+The [extended return path](https://github.com/softwarecorporation/servo/commit/abe2c412338a0649b620e8d9666d039813594cf8) skips a speculative Latin-1 conversion through 4,096 UTF-8 bytes. If the last character is an emoji, a failed Latin-1 attempt would otherwise read almost the entire string before starting again. Above 64 bytes, the new path uses at most 8 KiB of temporary storage for non-ASCII strings.
+
+| `Text.data`, 32,768 reads of 4,096 bytes | Before (ms) | After (ms) | Median paired saving |
+| --- | ---: | ---: | ---: |
+| Emoji first, then `é` | 37.845 | 26.630 | 29.36% |
+| Emoji last, after `é` | 101.085 | 33.475 | 66.53% |
+| Only `é` | 65.155 | 30.830 | 52.52% |
+
+The table shows the first of two M1 Pro runs. Summing the 40 timed loops per side, the median paired saving was 41.58% and then 41.72%. Across both runs, RV8 improved in all 384 non-ASCII comparisons above 64 bytes. At 64 bytes, seven of eight cases took slightly longer in both runs. The geometric mean of their eight median time ratios rose 0.86% and 0.32%, with overlapping ranges.
+
+Chromium 151 won all 320 comparisons in a separate run against the new build. With the emoji last at 4,096 bytes, `Text.data` took 33.430 ms in RV8 and 0.700 ms in Chromium. `div.textContent` took 33.945 and 1.150 ms respectively. These timings measure detached DOM reads, not page load or peak memory.
+
+Use the short-string candidate above as the baseline. Apply only the extended return change to Servo, rebuild and run the [`--long` commands](../conformance/readme.md#compare-synchronous-page-work). The eight pairs split evenly between running the baseline first and second.
 
 ### Tail edits can preserve earlier child nodes
 
