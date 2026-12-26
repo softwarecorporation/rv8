@@ -264,6 +264,9 @@ requests made by page code.
 `PASS` requires an OK harness and at least one subtest, all passing. Smoke
 pages must also report at least the number of checks in `SMOKE_MINIMUMS`.
 A missing script can otherwise leave a partial result that looks green.
+For `import-subgraph-404.html`, the server also checks that `404.js` returned
+404 and `delayed-modulescript.py` returned 200. A failure on either branch
+can make the page report a pass, even when the fixture broke.
 `OPTIONAL` means every non-passing subtest reported an unsupported optional
 feature. It still counts as a non-pass and returns a nonzero exit code.
 `FAIL` lists other non-passing subtests. `ERROR` includes harness errors, missing results

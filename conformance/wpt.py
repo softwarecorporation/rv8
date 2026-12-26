@@ -5,6 +5,7 @@ import http.client
 import json
 import mimetypes
 import os
+import queue
 import re
 import runpy
 import subprocess
@@ -2078,6 +2079,19 @@ class WPTServer(ThreadingHTTPServer):
     # Document-characterSet-normalization-2 starts 113 iframe loads in one task.
     request_queue_size = 256
     preload_log = None
+    subgraph_log = None
+
+    def check_subgraph(self):
+        # The graph can fail before the 500 ms fixture responds. Any failed
+        # import leaves loadSuccess undefined, even if the wrong request failed.
+        actual = []
+        try:
+            for _ in SUBGRAPH_RESPONSES:
+                actual.append(self.subgraph_log.get(timeout=2))
+        except queue.Empty:
+            pass
+        if dict(actual) != SUBGRAPH_RESPONSES:
+            raise RuntimeError(f'Incomplete or invalid module graph responses: {actual}')
 
     def check_preload(self, title):
         # An empty take alone also passes when an iframe failed to load.
@@ -2129,8 +2143,16 @@ class FixtureHeaders:
         return b', '.join(value.encode('latin-1') for value in values) if values else default
 
 
+SUBGRAPH_RESPONSES = {
+    '/' + SCRIPT_ELEMENT + 'module/404.js': 404,
+    '/' + SCRIPT_ELEMENT + 'module/resources/delayed-modulescript.py': 200,
+}
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_request(self, code='-', size='-'):
+        if getattr(self, 'subgraph_log', None) is not None and self.path in SUBGRAPH_RESPONSES:
+            self.subgraph_log.put((self.path, code))
         log = getattr(self, 'preload_log', None)
         if log is not None and self.command == 'GET' and (
                 self.path.startswith(('/common/slow.py', '/' + SPECULATIVE + 'resources/stash.py'))
@@ -2206,6 +2228,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         self.preload_log = self.server.preload_log
+        self.subgraph_log = self.server.subgraph_log
         url = urlsplit(self.path)
         if url.path == '/fetch/api/resources/inspect-headers.py':
             self.inspect_headers()
@@ -2447,10 +2470,15 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Length', str(len(body)))
         for key, value in headers:
             self.send_header(key, value)
-        self.end_headers()
-        if delay:
-            time.sleep(delay)
-        self.wfile.write(body)
+        try:
+            self.end_headers()
+            if delay:
+                time.sleep(delay)
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            # A failed sibling import can cancel the delayed response.
+            if self.subgraph_log is None or self.path not in SUBGRAPH_RESPONSES:
+                raise
 
     def log_message(self, *args):
         pass
@@ -2820,6 +2848,8 @@ done();'''.encode()
                 url = f'http://localhost:{server.server_port}/{quote(page, safe="/?=()|")}'
                 preload = re.fullmatch(SPECULATIVE + r'generated/page-load/([^/]+)\.tentative\.html', urlsplit(page).path)
                 server.preload_log = [] if preload else None
+                subgraph = page == SCRIPT_ELEMENT + 'module/import-subgraph-404.html'
+                server.subgraph_log = queue.Queue() if subgraph else None
                 if preload:
                     with server.stash_lock:
                         server.speculative_requests.clear()
@@ -2828,9 +2858,12 @@ done();'''.encode()
                     result = run_reference(url, timeout, browser)
                 else:
                     result = run(url, timeout, args.renderer, args.max_rss_mib or 768)
-                if preload and result['status'] == 'OK' and result['tests'] and all(
+                if (preload or subgraph) and result['status'] == 'OK' and result['tests'] and all(
                         status == 'Pass' for status, _, _ in result['tests']):
-                    server.check_preload(preload[1])
+                    if preload:
+                        server.check_preload(preload[1])
+                    else:
+                        server.check_subgraph()
                 outcome = report(page, result)
                 subtests.update(status for status, _, _ in result['tests'])
             except (OSError, RuntimeError, ValueError, KeyError, TypeError) as error:
