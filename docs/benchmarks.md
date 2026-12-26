@@ -398,3 +398,18 @@ python3 conformance/compare.py "$after" --row-reflow --engines chromium firefox 
 Two instrumented debug builds loaded eight distinct 1,024 × 1,024, four-byte-per-pixel backgrounds from a local server with `Cache-Control: no-store`. We checked the painted tiles before discarding the document, then counted live buffers through weak references at 100, 500 and 1,500 ms. Both run orders gave the same result for iframe removal, iframe removal with a retained document reference, `location.replace()` and closing a second tab. The surviving tab still painted its delayed image.
 
 Removing elements alone and navigating with a retained history entry did not trigger pipeline exit in this test. Both rendered correctly, but neither contributes to the memory result.
+
+## Ordinary DOM elements use 16 fewer inline bytes
+
+Storing the customized built-in `is` name in optional element data shrank `Element` from 336 to 320 bytes on arm64. The optional allocation grew from 216 to 224 bytes. An instrumented parse of 2,000 table rows created 18,010 elements and no optional allocations.
+
+On an M1 Pro, ten alternating release pairs per workload used 80 fresh renderer processes. Each sample checked the document before measuring single-process RSS after 500 ms. The differences are small and the ranges cross zero. The small table and customized buttons changed direction with run order.
+
+| Workload | Median RSS before → after (MiB) | Median paired change [min, max] (MiB) | Lower in |
+|---|---:|---:|---:|
+| 20 rows, 180 table descendants | 85.609 → 85.563 | −0.031 [−0.375, +0.297] | 5/10 |
+| 2,000 rows, 18,000 table descendants | 162.719 → 162.516 | −0.125 [−0.609, +0.266] | 8/10 |
+| Four buttons, three custom upgrades | 83.055 → 83.008 | −0.016 [−0.406, +0.313] | 5/10 |
+| 32,768 retained named spans | 102.922 → 102.703 | −0.219 [−0.469, +0.313] | 7/10 |
+
+For the repeatable span case, build [RV8 f37ddb1](https://github.com/softwarecorporation/rv8/commit/f37ddb14003c9535596b5f60170fb8b511086147) with its recorded pin, then apply only the [optional `is` change](https://github.com/softwarecorporation/servo/commit/65aafd02bd5ca99e440b73bbe5851c045834be58) to that pin and rebuild. Run `python3 conformance/compare.py "$after" --named-spans --baseline "$before"`. The paired change in RSS growth after 128 warmup spans was −0.195 MiB. Page time changed direction with run order. These snapshots do not measure peak or private memory.
