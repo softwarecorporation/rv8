@@ -497,16 +497,20 @@ fn page_jobs_wake_an_idle_viewport_in_order() {
 
 #[test]
 fn idle_viewport_wakes_for_resize_and_publishes_matching_pixels() {
-    let mut daemon = Daemon::start(&[("RV8_VIEWPORT_WIDTH", "160"), ("RV8_VIEWPORT_HEIGHT", "97")]);
+    let mut daemon = Daemon::start(&[("RV8_VIEWPORT_WIDTH", "120"), ("RV8_VIEWPORT_HEIGHT", "90")]);
+    daemon.send("SIZE 160 97");
     daemon.send(concat!(
         "NAV data:text/html,<title>resize</title><style>",
         "html{background:black}@media(min-height:160px){html{background:rgb(42,42,42)}}</style>"
     ));
     daemon
         .wait_for(Duration::from_secs(10), |r| {
-            (r.title.as_deref() == Some("resize") && r.corner == Some([0, 0, 0, 255])).then_some(())
+            (r.title.as_deref() == Some("resize")
+                && r.corner == Some([0, 0, 0, 255])
+                && matches!(r.last_frame, Some((_, 160, 97))))
+            .then_some(())
         })
-        .expect("initial black frame");
+        .expect("first frame should use the size requested before navigation");
     // Transposing keeps the byte count unchanged but requires a taller framebuffer.
     daemon.send("SIZE 97 160");
     let resized = daemon.wait_for(Duration::from_secs(10), |r| {

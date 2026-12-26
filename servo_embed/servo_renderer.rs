@@ -583,6 +583,18 @@ impl ServoRenderer {
     /// until it returns a result.
     pub fn start_navigation(&mut self, url: &str) -> Result<(), String> {
         let parsed = Url::parse(url).map_err(|e| format!("invalid URL: {e}"))?;
+        // Before the first NAV, SIZE only records the latest dimensions. The
+        // new webview takes its initial viewport from the rendering context.
+        if self.webview.is_none() && !self.surface_matches_viewport() {
+            let size = PhysicalSize::new(self.width, self.height);
+            self.rendering_context
+                .make_current()
+                .map_err(|e| format!("cannot make rendering context current: {e:?}"))?;
+            self.rendering_context.resize(size);
+            if !self.surface_matches_viewport() {
+                return Err(format!("cannot resize rendering surface to {size:?}"));
+            }
+        }
         self.begin_load();
         if let Some(webview) = &self.webview {
             webview.load(parsed);
