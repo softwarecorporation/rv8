@@ -189,13 +189,15 @@ All 120 Web Animations assertions pass. CSS Animations passes 33 of 120, so
 the command exits nonzero.
 
 Use `--report` to compare two runs of the same suite by page and subtest name.
-Each run writes its JSON even if the suite fails. Run the three commands
-separately so an existing failure doesn't skip the comparison:
+A completed run writes JSON even when tests fail. A rejected suite, such as
+one with changed URL variants, leaves any previous report untouched. Use a
+fresh directory for each pair and stop if either runner exits above 1:
 
 ```sh
-python3 conformance/wpt.py --renderer "$BASELINE" --animation-types --report before.json
-python3 conformance/wpt.py --renderer "$CANDIDATE" --animation-types --report after.json
-python3 conformance/compare_wpt.py before.json after.json
+reports=$(mktemp -d) &&
+(python3 conformance/wpt.py --renderer "$BASELINE" --animation-types --report "$reports/before.json" || test "$?" -eq 1) &&
+(python3 conformance/wpt.py --renderer "$CANDIDATE" --animation-types --report "$reports/after.json" || test "$?" -eq 1) &&
+python3 conformance/compare_wpt.py "$reports/before.json" "$reports/after.json"
 ```
 
 The comparison exits 0 for unchanged results or recoveries, 1 for regressions
