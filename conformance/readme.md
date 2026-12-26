@@ -365,9 +365,17 @@ as the end-to-end comparison. A phase can fall below the browser clock's resolut
 On macOS with Python Playwright and its Chromium headless shell installed, run
 `python3 conformance/compare.py target/release/rv8-conformance-renderer`.
 Add `--engines chromium webkit firefox` to time all three Playwright browsers
-after installing them. Alternatively, use `--baseline /path/to/older-renderer`
-to alternate two RV8 builds for ten pairs without Playwright. Copy the older
-release binary before rebuilding and use the same build settings for both.
+after installing them. To include [Blood Browser](https://github.com/context-dot-dev/blood-browser/releases),
+put its `blood-browser` executable on `PATH` and add `blood` to the engine list.
+The runner launches it through Playwright's Chromium pipe without a listening
+port. It reads the release number from `blood-browser --version` because Blood
+advertises a Chromium compatibility version over the protocol. The [five-engine
+comparison](../docs/benchmarks.md#blood-shows-less-rss-growth-on-rows)
+covers rows, `--row-phases` and `--evaluations`.
+
+Alternatively, use `--baseline /path/to/older-renderer` to alternate two RV8
+builds for ten pairs without Playwright. Copy the older release binary before
+rebuilding and use the same build settings for both.
 Each engine creates and reads back 5,000 rows after a 500-row warmup, in five
 fresh processes. Add `--indexed` to instead read the warmup rows from a static
 NodeList 3,000 times. Each read must match the corresponding element from

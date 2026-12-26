@@ -1,6 +1,6 @@
 # RV8 renderer benchmarks
 
-RV8 still spends more time creating DOM rows and returning geometry lists than any of the three reference engines in this run. Flattened slot reads are closer, but setting up and checking the slot fixture takes much longer in RV8.
+RV8 takes longer to build and check 5,000 DOM rows than Blood, Chromium, WebKit or Firefox. Creating elements and setting text account for much of the gap. RV8's direct renderer pipe handled short, sequential script calls faster than the Playwright paths in the [same five-engine run](#blood-shows-less-rss-growth-on-rows).
 
 ## Reproduce the comparison
 
@@ -115,3 +115,30 @@ The string test writes and reads back 16,384 distinct 1,024-unit Latin-1 attribu
 | Inline wrapping | 17.19 / 115.56 | 11.60 / 26.56 | 30.00 / 55.03 | 186.00 / 239.49 |
 
 The inline page timer covers width changes and forced height reads. Host time also includes parsing, initial layout, checking word positions, cleanup and automation. RV8 beat WebKit inside the layout timer but took more than twice as long for the whole operation.
+
+## Blood shows less RSS growth on rows
+
+Build [RV8 1b8ccdd](https://github.com/softwarecorporation/rv8/commit/1b8ccdd7fe2c741e3825eefdec25884ba8903e1b) with its [Servo pin](https://github.com/softwarecorporation/servo/commit/f913dfa8e35387a22442e28e1ac0790836414f38) and the release flags above. Save that binary as `$renderer` and run the current harness. Put the verified macOS arm64 executable from [Blood 0.1.1](https://github.com/context-dot-dev/blood-browser/releases/tag/v0.1.1) on `PATH`.
+
+```sh
+blood-browser --version
+python3 conformance/compare.py "$renderer" --engines blood chromium webkit firefox
+python3 conformance/compare.py "$renderer" --row-phases --engines blood chromium webkit firefox
+python3 conformance/compare.py "$renderer" --evaluations --engines blood chromium webkit firefox
+```
+
+All 75 samples passed their output checks. Each engine reported an 800 × 600 viewport. These are medians [min, max] from five rotating rounds per workload on the M5 Pro during concurrent builds. The row test measures interleaved DOM operations. The last column times a separate workload of 200 sequential increments with each reply checked after 20 warmups.
+
+| Engine | Rows, page ms | Rows, host ms | Rows, RSS growth MiB | 200 calls, host ms |
+| --- | ---: | ---: | ---: | ---: |
+| RV8 | 30.34 [26.43, 36.15] | 30.81 [26.95, 36.86] | 45.06 [41.27, 45.30] | 24.33 [17.98, 197.06] |
+| Blood 0.1.1 | 9.20 [6.70, 10.00] | 11.30 [8.25, 12.90] | 8.19 [7.17, 9.34] | 246.01 [204.57, 372.63] |
+| Chromium 151.0.7922.34 | 5.20 [3.80, 5.50] | 7.37 [5.54, 7.66] | 33.69 [30.33, 33.88] | 342.07 [243.80, 526.57] |
+| WebKit 26.5 | 5.00 [4.00, 6.00] | 7.27 [5.95, 8.67] | unavailable | 286.35 [220.25, 415.46] |
+| Firefox 153.0 | 6.00 [6.00, 8.00] | 14.51 [8.27, 69.83] | 10.22 [9.92, 10.28] | 364.91 [334.34, 531.01] |
+
+RSS growth compares RV8's renderer with headless process trees. It excludes startup and differs from proportional memory in a multi-page crawl. The call timings include different transports: RV8's native pipe versus Playwright for every reference. They measure host latency, not JavaScript throughput or the time to finish an agent task.
+
+With `--row-phases`, element creation took 8.00 ms [6.00, 10.61] in RV8 and 1.60 ms [1.00, 1.90] in Blood. Setting text took 7.32 ms [5.62, 9.38] and 1.40 ms [0.90, 1.80], respectively. Selector time overlapped at 0.29 ms [0.23, 0.76] and 0.30 ms [0.10, 0.50]. Blood stores [nodes in an arena](https://github.com/context-dot-dev/blood-browser/blob/38f6a2459b53ebb882a5b4be82f89be4b1bbf2cf/pkg/dom/dom.blood#L1-L2) and [checks for existing wrappers](https://github.com/context-dot-dev/blood-browser/blob/38f6a2459b53ebb882a5b4be82f89be4b1bbf2cf/pkg/engine/web/node_reads.blood#L3-L28) on common reads. The comparison does not isolate the effect of either design.
+
+In a separate ten-pair run, `--replace-arguments` compared [RV8 22163cc](https://github.com/softwarecorporation/rv8/commit/22163cc8b54b1457ff13d99abc0848fbb6ccff86) with the RV8 build above. Passing strings directly from V8 reduced the time for 16,384 complete `replaceData` calls from 69.62 ms [59.45, 90.62] to 38.98 ms [34.32, 60.82]. Host medians fell from 70.41 to 39.34 ms and RSS growth from 27.95 to 5.21 MiB. The `--text-arguments` setter control showed no clear timing change.

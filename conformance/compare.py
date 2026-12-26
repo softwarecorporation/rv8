@@ -16,6 +16,7 @@ import argparse
 import filecmp
 import json
 import os
+import shutil
 import subprocess
 import time
 from contextlib import ExitStack, contextmanager
@@ -90,24 +91,26 @@ def rv8(binary, url=URL):
 
 
 @contextmanager
-def reference(engine, url=URL):
+def reference(engine, url=URL, *, blood=None):
     before = {p for p, _, _ in process_snapshot()}
-    with engine.launch(headless=True) as browser:
+    with engine.launch(headless=True, executable_path=blood, env={} if blood else None) as browser:
         page = browser.new_page(viewport={'width': 800, 'height': 600})
         page.goto(url)
         pid = None
-        if engine.name == 'chromium':
+        if blood or engine.name == 'firefox':
+            # Blood speaks CDP but returns an empty SystemInfo process list.
+            # The Playwright driver is our child; its new child is the browser.
+            snapshot = process_snapshot()
+            drivers = {p for p, parent, _ in snapshot if parent == os.getpid() and p in before}
+            pid, = [p for p, parent, _ in snapshot if parent in drivers and p not in before]
+        elif engine.name == 'chromium':
             session = browser.new_browser_cdp_session()
             processes = session.send('SystemInfo.getProcessInfo')['processInfo']
             pid = next(p['id'] for p in processes if p['type'] == 'browser')
             session.detach()
-        elif engine.name == 'firefox':
-            # The Playwright driver is our child; its new child is the browser.
-            # WebKit's macOS XPC processes are outside this tree, so omit its RSS.
-            snapshot = process_snapshot()
-            drivers = {p for p, parent, _ in snapshot if parent == os.getpid() and p in before}
-            pid, = [p for p, parent, _ in snapshot if parent in drivers and p not in before]
-        print(engine.name, browser.version)
+        # WebKit's macOS XPC processes are outside this tree, so omit its RSS.
+        if not blood:
+            print(engine.name, browser.version)
         yield pid, page.evaluate
 
 
@@ -7776,7 +7779,7 @@ if __name__ == '__main__':
                            help='read a detached image size after unrelated layout changes')
     parser.set_defaults(workload='rows')
     targets = parser.add_mutually_exclusive_group()
-    targets.add_argument('--engines', nargs='+', choices=['chromium', 'webkit', 'firefox'],
+    targets.add_argument('--engines', nargs='+', choices=['chromium', 'webkit', 'firefox', 'blood'],
                          default=['chromium'])
     targets.add_argument('--baseline', help='compare with another RV8 binary in ten alternating pairs')
     parser.add_argument('--cached-import-batches', type=int, default=1,
@@ -7804,5 +7807,14 @@ if __name__ == '__main__':
 
             driver = stack.enter_context(sync_playwright())
             for name in args.engines:
-                runners[name] = lambda engine=getattr(driver, name): reference(engine, url)
+                if name == 'blood':
+                    binary = shutil.which('blood-browser')
+                    if not binary:
+                        parser.error('--engines blood requires blood-browser on PATH')
+                    # CDP advertises a Chromium compatibility version, not the release.
+                    binary = os.path.abspath(binary)
+                    print(subprocess.check_output([binary, '--version'], env={}, text=True).strip())
+                    runners[name] = partial(reference, driver.chromium, url, blood=binary)
+                else:
+                    runners[name] = partial(reference, getattr(driver, name), url)
             compare(runners, args.workload, 5, args.cached_import_batches, font_requests)
