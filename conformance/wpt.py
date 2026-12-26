@@ -1048,6 +1048,7 @@ SMOKE_MINIMUMS = {
     'encoding/textdecoder-streaming.any.html': 32,
     'dom/nodes/DOMImplementation-createDocument.html': 434,
     'dom/nodes/Document-adoptNode.html': 4,
+    'dom/nodes/Document-adoptNode-DocumentFragment-with-host.window.html': 7,
     'dom/nodes/Node-mutation-adoptNode.html': 2,
     'dom/nodes/Node-appendChild.html': 11,
     'dom/nodes/Node-insertBefore.html': 40,
