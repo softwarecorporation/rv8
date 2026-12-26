@@ -63,19 +63,22 @@ fn renderer_reports_page_changes_without_another_command() {
             .unwrap();
         let mut url = String::new();
         let mut title = String::new();
-        let mut pixel = None;
+        let mut initial = None;
         loop {
             match events.recv().unwrap() {
                 BrowserMessage::Navigate { url: next, .. } => url = next,
                 BrowserMessage::TitleChanged { title: next, .. } => title = next,
-                BrowserMessage::FrameReady { frame, .. } => pixel = Some(frame.pixels[..4].to_vec()),
+                BrowserMessage::FrameReady { frame, .. } => {
+                    assert_eq!(frame.pixels[..4], [0, 0, 255, 255]);
+                    initial = Some(frame.id);
+                }
                 BrowserMessage::LoadComplete { .. } => break,
                 _ => (),
             }
         }
         assert_eq!(url, url::Url::parse(page).unwrap().as_str());
         assert_eq!(title, "initial");
-        assert_eq!(pixel.unwrap(), [0, 0, 255, 255]);
+        let initial = initial.unwrap();
         renderer
             .send(RendererMessage::ExecuteScript {
                 script: "setTimeout(() => requestAnimationFrame(() => {
@@ -84,15 +87,46 @@ fn renderer_reports_page_changes_without_another_command() {
                 callback_id: 18,
             })
             .unwrap();
-        let mut green = false;
-        while !green || !title.is_empty() {
+        let mut green = None;
+        while green.is_none() || !title.is_empty() {
             match events.recv().unwrap() {
                 BrowserMessage::TitleChanged { title: next, .. } => title = next,
-                BrowserMessage::FrameReady { frame, .. } => green = frame.pixels[..4] == [0, 255, 0, 255],
+                BrowserMessage::FrameReady { frame, .. } => {
+                    if frame.pixels[..4] == [0, 255, 0, 255] {
+                        green = Some(frame.id);
+                    } else {
+                        renderer.send(RendererMessage::FrameConsumed { id: frame.id }).unwrap();
+                    }
+                }
                 BrowserMessage::ScriptResult { result, .. } => { result.unwrap(); }
                 other => panic!("unexpected page event: {other:?}"),
             }
         }
+        // A stale acknowledgment must not release the current frame. Scripts
+        // and title changes still run while the browser holds the image.
+        renderer.send(RendererMessage::FrameConsumed { id: initial }).unwrap();
+        renderer.send(RendererMessage::ExecuteScript {
+            script: "document.documentElement.style.background = 'blue';
+                requestAnimationFrame(() => requestAnimationFrame(() => document.title = 'blue'))".into(),
+            callback_id: 19,
+        }).unwrap();
+        let mut replied = false;
+        while !replied || title != "blue" {
+            match events.recv().unwrap() {
+                BrowserMessage::TitleChanged { title: next, .. } => title = next,
+                BrowserMessage::ScriptResult { result, callback_id: 19, .. } => {
+                    result.unwrap();
+                    replied = true;
+                }
+                BrowserMessage::FrameReady { .. } => panic!("a stale acknowledgment released a frame"),
+                other => panic!("unexpected event while holding the frame: {other:?}"),
+            }
+        }
+        renderer.send(RendererMessage::FrameConsumed { id: green.unwrap() }).unwrap();
+        let BrowserMessage::FrameReady { frame, .. } = events.recv().unwrap() else {
+            panic!("expected the latest frame");
+        };
+        assert_eq!(frame.pixels[..4], [255, 0, 0, 255]);
         renderer.send(RendererMessage::Shutdown).unwrap();
     });
 }

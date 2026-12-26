@@ -7227,6 +7227,7 @@ dependencies = [
  "rustls",
  "rv8_browser_optimizations",
  "serde",
+ "serde_bytes",
  "serde_json",
  "servo",
  "servo-embedder-traits",

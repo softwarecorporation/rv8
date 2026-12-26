@@ -123,6 +123,8 @@ pub struct ServoEmbedder {
     wake: Arc<Notify>,
     #[cfg(feature = "servo-render")]
     next_frame: Instant,
+    #[cfg(feature = "servo-render")]
+    frame_in_flight: Option<u64>,
 }
 
 impl ServoEmbedder {
@@ -200,6 +202,8 @@ impl ServoEmbedder {
             wake,
             #[cfg(feature = "servo-render")]
             next_frame: Instant::now(),
+            #[cfg(feature = "servo-render")]
+            frame_in_flight: None,
         })
     }
 
@@ -268,6 +272,7 @@ impl ServoEmbedder {
 
     #[cfg(feature = "servo-render")]
     fn update_page(&mut self) {
+        self.frame_in_flight = None;
         self.refresh_url();
         if let Some(servo) = &self.servo {
             self.title = servo.title();
@@ -496,7 +501,9 @@ impl ServoEmbedder {
 
     #[cfg(feature = "servo-render")]
     pub(crate) async fn wait_for_work(&self) {
-        let needs_tick = self.servo.as_ref().is_some_and(|s| s.animating() || s.can_present());
+        let needs_tick = self.servo.as_ref().is_some_and(|s| {
+            s.animating() || (self.frame_in_flight.is_none() && s.can_present())
+        });
         tokio::select! {
             _ = self.wake.notified() => (),
             _ = tokio::time::sleep_until(self.next_frame), if needs_tick => (),
@@ -534,10 +541,19 @@ impl ServoEmbedder {
             return None;
         }
         self.next_frame = now + std::time::Duration::from_millis(16);
-        if self.servo.as_ref()?.can_present() {
-            self.get_render_frame()
-        } else {
-            None
+        // Keep the latest image in Servo until the browser consumes the last one.
+        if self.frame_in_flight.is_some() || !self.servo.as_ref()?.can_present() {
+            return None;
+        }
+        let frame = self.get_render_frame()?;
+        self.frame_in_flight = Some(frame.id);
+        Some(frame)
+    }
+
+    #[cfg(feature = "servo-render")]
+    pub(crate) fn frame_consumed(&mut self, id: u64) {
+        if self.frame_in_flight == Some(id) {
+            self.frame_in_flight = None;
         }
     }
 

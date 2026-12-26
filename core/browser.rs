@@ -249,7 +249,7 @@ impl Browser {
                 let tab_id = TabId(tab_id);
                 let tabs = self.tabs.read().await;
                 if let Some(tab) = tabs.get(&tab_id) {
-                    tab.lock().await.set_render_frame(frame);
+                    tab.lock().await.receive_frame(frame);
                 }
             }
             BrowserMessage::TitleChanged { tab_id, title } => {

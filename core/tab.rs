@@ -255,6 +255,15 @@ impl Tab {
         };
     }
 
+    pub(crate) fn receive_frame(&mut self, frame: RenderFrame) {
+        let id = frame.id;
+        self.set_render_frame(frame);
+        let _ = self
+            .renderer_client
+            .tx
+            .send(crate::ipc::RendererMessage::FrameConsumed { id });
+    }
+
     /// Update render frame
     pub fn set_render_frame(&mut self, frame: RenderFrame) {
         self.render_frame = Some(CachedFrame::Ready {

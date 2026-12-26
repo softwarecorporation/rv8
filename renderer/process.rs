@@ -111,6 +111,12 @@ impl RendererProcess {
             RendererMessage::InjectContentScripts { scripts } => {
                 self.embedder.inject_content_scripts(scripts).await;
             }
+            RendererMessage::FrameConsumed { id } => {
+                #[cfg(feature = "servo-render")]
+                self.embedder.frame_consumed(id);
+                #[cfg(not(feature = "servo-render"))]
+                let _ = id;
+            }
             RendererMessage::Shutdown => {
                 self.shutting_down = true;
             }

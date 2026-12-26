@@ -12,6 +12,7 @@ pub struct RenderFrame {
     /// Height in pixels
     pub height: u32,
     /// Pixel data (RGBA)
+    #[serde(with = "serde_bytes")]
     pub pixels: Vec<u8>,
     /// Scroll offset X
     pub scroll_x: f32,

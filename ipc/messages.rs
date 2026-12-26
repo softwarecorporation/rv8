@@ -76,6 +76,8 @@ pub enum RendererMessage {
     InjectContentScripts { scripts: Vec<ContentScriptInjection> },
     /// Shutdown renderer
     Shutdown,
+    /// The browser accepted the frame into the tab's cache.
+    FrameConsumed { id: u64 },
 }
 
 /// Messages to/from GPU process
