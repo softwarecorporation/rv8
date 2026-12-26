@@ -1230,6 +1230,7 @@ SMOKE_MINIMUMS = {
     'dom/nodes/CharacterData-surrogates.html': 8,
     'dom/nodes/Node-normalize.html': 4,
     'dom/nodes/Node-normalize-live-boundaries.html': 3,
+    'dom/nodes/Node-adjacent-text-ranges.window.html': 3,
     'dom/nodes/Document-createEvent-touchevent.window.html': 3,
     'touch-events/expose-legacy-touch-event-apis.html': 16,
     'touch-events/historical.html': 8,
