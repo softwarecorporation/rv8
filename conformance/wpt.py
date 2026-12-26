@@ -1694,6 +1694,8 @@ COLLECTION_MINIMUMS = {
     'dom/nodes/Node-childNodes-cache-2.html': 1,
     'dom/nodes/NodeList-Iterable.html': 8,
     'dom/nodes/NodeList-live-mutations.window.html': 4,
+    'dom/nodes/SameObject-collections.window.html': 7,
+    'dom/nodes/rv8-fieldset-upgrade.window.html': 1,
     'html/dom/documents/dom-tree-accessors/Document.getElementsByClassName-null-undef.html': 1,
     'html/dom/documents/dom-tree-accessors/Element.getElementsByClassName-null-undef.html': 1,
     'html/dom/elements/global-attributes/classlist-nonstring.html': 7,

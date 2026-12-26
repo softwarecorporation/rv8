@@ -349,12 +349,14 @@ The suite excludes whole pages rather than filtering individual subtests:
 
 ### DOM collections
 
-`--collections` runs 461 checks across 73 pages. `COLLECTION_MINIMUMS` lists
+`--collections` runs 469 checks across 75 pages. `COLLECTION_MINIMUMS` lists
 each page's minimum report size. The suite includes all testharness pages in
 `dom/collections` and `dom/lists`. It checks `classList` argument conversion,
 `blocking` tokens on link, script and style elements, live `getElementsByClassName`
 results after class and tree mutations, and `childNodes` after removal and
-replacement. The `dom/nodes` pages also run under `--dom-nodes`.
+replacement. It also checks collection identity and whether a retained
+`fieldset.elements` sees a custom element upgrade outside a form. The
+`dom/nodes` pages also run under `--dom-nodes`.
 
 The checks cover live mutations, iteration, indexed and named property
 descriptors, assignment, deletion, expandos, `DOMStringMap`, and `NamedNodeMap`.
