@@ -511,6 +511,33 @@ The wider sweep reduced the total for 32 loops in all 16 pairs (median 7.02%). T
 
 Start with the **after** build from the [detached text comparison](#reading-textcontent-from-detached-elements). Apply only the single-pass return change to its Servo checkout and rebuild. Run the [short-return commands](../conformance/readme.md#compare-synchronous-page-work) with Playwright 1.62.0. The M1 Pro ran macOS 26.5.1. The runner measures page time only, excluding process startup, navigation and validation.
 
+### Reading a short suffix with `substringData`
+
+On a shared M1 Pro, the candidate reduced the sum of five tail loops in all 12 pairs. With a known UTF-16 length, it can walk mixed text backward to the requested unit instead of decoding the entire prefix. A read starting on a low surrogate skips just the high half of that pair. An empty read still checks the offset.
+
+These are archived medians in milliseconds for 4,096 reads after 256 warmups per loop. Each session used a fresh process. A and B were `renderer1429` and `renderer1586`; C was Chromium 151.0.7922.34. The last two columns take the median of each round's difference and percentage change separately, **not** the difference or ratio of column medians.
+
+| Case | A | B | C | Paired B − A (ms) | Paired change |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `headLow` | 0.880 | 0.900 | 0.400 | +0.010 | +1.130% |
+| `midLow` | 8.995 | 7.875 | 0.400 | −1.140 | −12.567% |
+| `tailLow` | 17.000 | 0.920 | 0.400 | −16.055 | −94.574% |
+| `fiveTail` (five loops) | 85.520 | 4.600 | 2.050 | −80.870 | −94.593% |
+
+The source repeats `A🚀中` 1,024 times. `midLow` reads UTF-16 offset **2,050 of 4,096**, two units past halfway, so it takes the suffix path. At offset 2, `headLow` improved in only 5/12 pairs (−0.050 to +0.070 ms). The head effect is inconclusive. `fiveTail` sums low, high, pair, cross-boundary and zero-count reads within each session before pairing. Its paired changes ranged from −94.716% to −94.226%. This synthetic mix does not estimate page speed.
+
+Run the [benchmark](../conformance/compare_substrings.py) from the RV8 root with Playwright 1.62.0 and Chromium. Use matched release renderers differing only in Servo's `CharacterData::SubstringData` implementation. The archived binary SHA-256 prefixes are `92c404cf8f48` and `5430407b6991`; they identify the binaries, not their source provenance.
+
+```sh
+python3 conformance/compare_substrings.py ./renderer1429 ./renderer1586 > substrings.jsonl
+```
+
+The archive used `ABC BCA CAB` four times (A before B in 8/12 pairs). It sliced the ten cases at the round index without wrapping, then reversed odd rounds. The new runner uses all six engine permutations twice and rotates cases modulo ten without reversal. All engines see the same order within a round. The first two rotations repeat in rounds 11 and 12.
+
+Each session checks 819 UTF-16 results or exceptions before timing. JSON lines record raw samples; stderr reports medians and ranges. The timer includes consuming the returned string but excludes startup, navigation and the correctness preflight.
+
+A validation run with the same binaries and the new schedule on a busy M5 Pro also reduced `fiveTail` in 12/12 pairs (median paired change −94.516%). But `midLow` improved in only 3/12 pairs (+12.939% median, range −12.217% to +120.794%). The machines, load and schedule differed. Only the tail result held consistently across both runs.
+
 ### Midpoint edits reuse the nearer text boundary
 
 On the M1 Pro, the median time for 2,999 one-letter edits fell from **16.985 to 9.080 ms**. The text on each side repeated `é中🚀` 512 times. RV8 finds the nearer boundary first, then searches the remaining slice for the other boundary. The mixed text and both lone-surrogate cases improved in all 18 paired rounds. Splitting and rejoining a surrogate pair still took about 36 ms.
