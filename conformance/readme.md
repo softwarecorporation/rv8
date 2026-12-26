@@ -153,10 +153,11 @@ The comparison exits 0 for unchanged results or recoveries, 1 for regressions
 or changes to the set of tests, and 2 for unusable reports such as timeouts or
 duplicate names. An unchanged failure still fails the original suite.
 
-`--image-decode` runs 572 checks on 37 pages. They cover `img.decode()`
+`--image-decode` runs 578 checks on 41 pages. They cover `img.decode()`
 promises, attachment, cached and lazy loads, `<picture>` mutations, `srcset`
-parsing, adoption, load errors, source selection and density-corrected dimensions. They do not
-measure how much decoding happens without a request.
+parsing, adoption, replacement after a bad URL, load events, reselection on
+resize and density-corrected dimensions. They do not measure how much
+decoding happens without a request.
 
 `--lazy-images` runs 31 checks on 11 pages, including offscreen and hidden
 images, changing sources, base URLs and switching from lazy to eager loading.
