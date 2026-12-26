@@ -543,6 +543,9 @@ SMOKE_REFLECTION = {
 
 SMOKE_MINIMUMS = {
     **SMOKE_REFLECTION,
+    'html/browsers/browsing-the-web/read-text/load-text-plain.html': 3,
+    'html/browsers/browsing-the-web/read-media/pageload-image.html': 1,
+    'html/browsers/browsing-the-web/read-media/pageload-video.html': 1,
     'html/semantics/forms/the-form-element/form-autocomplete.html': 67,
     'html/semantics/tabular-data/the-table-element/table-rows.html': 5,
     'html/semantics/tabular-data/the-table-element/table-insertRow.html': 3,
