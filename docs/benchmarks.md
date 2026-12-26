@@ -142,3 +142,21 @@ RSS growth compares RV8's renderer with headless process trees. It excludes star
 With `--row-phases`, element creation took 8.00 ms [6.00, 10.61] in RV8 and 1.60 ms [1.00, 1.90] in Blood. Setting text took 7.32 ms [5.62, 9.38] and 1.40 ms [0.90, 1.80], respectively. Selector time overlapped at 0.29 ms [0.23, 0.76] and 0.30 ms [0.10, 0.50]. Blood stores [nodes in an arena](https://github.com/context-dot-dev/blood-browser/blob/38f6a2459b53ebb882a5b4be82f89be4b1bbf2cf/pkg/dom/dom.blood#L1-L2) and [checks for existing wrappers](https://github.com/context-dot-dev/blood-browser/blob/38f6a2459b53ebb882a5b4be82f89be4b1bbf2cf/pkg/engine/web/node_reads.blood#L3-L28) on common reads. The comparison does not isolate the effect of either design.
 
 In a separate ten-pair run, `--replace-arguments` compared [RV8 22163cc](https://github.com/softwarecorporation/rv8/commit/22163cc8b54b1457ff13d99abc0848fbb6ccff86) with the RV8 build above. Passing strings directly from V8 reduced the time for 16,384 complete `replaceData` calls from 69.62 ms [59.45, 90.62] to 38.98 ms [34.32, 60.82]. Host medians fell from 70.41 to 39.34 ms and RSS growth from 27.95 to 5.21 MiB. The `--text-arguments` setter control showed no clear timing change.
+
+## Disconnecting an observer no longer scans its target list repeatedly
+
+Use the [1b8ccdd renderer](https://github.com/softwarecorporation/rv8/commit/1b8ccdd7fe2c741e3825eefdec25884ba8903e1b) as `$before` and [a86383d](https://github.com/softwarecorporation/rv8/commit/a86383d9615e7f46eb21a7d2165ef2b6afd8a8c4) as `$after`. Build each with its own Servo pin. Run these commands with the later harness for ten alternating pairs per workload.
+
+```sh
+python3 conformance/compare.py "$after" --baseline "$before" --observer-disconnect
+python3 conformance/compare.py "$after" --baseline "$before" --replace-arguments
+python3 conformance/compare.py "$after" --baseline "$before" --text-arguments
+```
+
+| Page work | Before ms [min, max] | After ms [min, max] | Host median ms | RSS growth median MiB |
+| --- | ---: | ---: | ---: | ---: |
+| Disconnect from 8,192 nodes | 10.69 [7.31, 11.27] | 0.18 [0.11, 0.27] | 53.50 → 38.67 | 17.73 → 17.48 |
+| Replace all text 16,384 times | 49.14 [43.10, 67.39] | 31.98 [23.98, 42.78] | 50.38 → 32.51 | 5.19 → 5.21 |
+| Set `Text.data` directly | 32.60 [30.80, 46.38] | 32.00 [25.42, 39.51] | 33.20 → 32.59 | 5.19 → 5.21 |
+
+The first timer covers `disconnect()` alone. The host also creates and observes the nodes, checks queued records and a second observer, and reconnects the first observer. Full `replaceData` calls now use the same assignment path as the direct setter. The setter control showed no clear change. These figures come from concurrent builds on the M5 Pro.
