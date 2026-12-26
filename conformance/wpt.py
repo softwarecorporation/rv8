@@ -1435,6 +1435,7 @@ SMOKE_MINIMUMS = {
     'web-animations/interfaces/KeyframeEffect/iterationComposite.html': 1,
     'web-animations/interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html': 73,
     'web-animations/interfaces/KeyframeEffect/processing-a-keyframes-argument-002.html': 7,
+    'web-animations/interfaces/KeyframeEffect/rv8-composite-sequence.html': 4,
     'web-animations/interfaces/KeyframeEffect/rv8-percentage-offsets.html': 4,
     'web-animations/interfaces/KeyframeEffect/setKeyframes.html': 80,
     'web-animations/interfaces/KeyframeEffect/target.html': 24,
