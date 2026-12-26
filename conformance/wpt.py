@@ -1926,7 +1926,9 @@ test_driver_internal.send_keys = async (element, keys) => {
     return rv8Input(element, 'keys:' + keys);
 };
 '''
-POLL = "globalThis.__rv8_input?.command || globalThis.__rv8_wpt || 'missing'"
+# A test can navigate itself. The replacement parser may not have reached the reporter yet.
+POLL = ("globalThis.__rv8_input?.command || globalThis.__rv8_wpt || "
+        "(document.readyState === 'loading' ? 'pending' : 'missing')")
 ACK = "(() => { const job = globalThis.__rv8_input; delete globalThis.__rv8_input; job.resolve(); return 'ok'; })()"
 
 # WPT reserves testharnessreport.js for the browser vendor's reporter.
@@ -2451,7 +2453,7 @@ def run_reference(url, timeout, browser):
             page.goto(url, timeout=timeout * 1000)
             while time.monotonic() < deadline:
                 result = page.wait_for_function(
-                    f"() => globalThis.__rv8_input || globalThis.__rv8_wpt !== 'pending' ? ({POLL}) : false",
+                    f"() => {{ const result = {POLL}; return result === 'pending' ? false : result; }}",
                     timeout=max(1, (deadline - time.monotonic()) * 1000)).json_value()
                 if result.startswith('click:'):
                     page.mouse.click(*json.loads(result[6:]))
