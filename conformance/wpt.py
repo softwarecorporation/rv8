@@ -1805,7 +1805,21 @@ PAGE_MINIMUMS = {
     **JSON_MODULE_MINIMUMS,
     **CSS_MODULE_MINIMUMS,
     **IMPORT_MAP_MINIMUMS,
+    # --encoding discovers these outside smoke. Numeric ranges are checked
+    # separately, but the open-ended last slices need explicit minimums.
+    'encoding/api-invalid-label.any.html?3001-last': 421,
+    'encoding/api-replacement-encodings.any.html': 6,
+    'encoding/encodeInto.any.html': 111,
     'encoding/idlharness.any.html': 57,
+    'encoding/iso-2022-jp-decoder.any.html': 34,
+    'encoding/replacement-encodings.any.html': 12,
+    'encoding/textdecoder-byte-order-marks.any.html': 3,
+    'encoding/textdecoder-eof.any.html': 2,
+    'encoding/textdecoder-fatal-single-byte.any.html?7001-last': 168,
+    'encoding/textdecoder-fatal-streaming.any.html': 2,
+    'encoding/textdecoder-ignorebom.any.html': 4,
+    'encoding/textdecoder-labels.any.html': 222,
+    'encoding/unsupported-encodings.any.html': 14,
 }
 
 # WPT checks hit testing and supplies the in-view center in viewport coordinates.
