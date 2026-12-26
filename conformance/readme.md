@@ -156,6 +156,17 @@ detect properties at runtime, so compare matching test names across engines,
 not pass percentages. The runner requires at least 1,332 reported subtests
 across the six pages, checks each page separately and exits nonzero on failures.
 
+The smoke suite separately checks border-image width, slice and outset on five
+pages (1,162 assertions). To check composition, run the three mixed pages too:
+
+```sh
+python3 conformance/wpt.py css/css-backgrounds/animations/border-image-{width,slice,outset}-composition.html
+```
+
+On these pages, all 168 `Web Animations:` assertions pass. The 111 failures
+under `Compositing CSS Animations:` are a separate gap. The command reports
+both groups and exits nonzero while either has failures.
+
 Use `--report` to compare two runs of the same suite by page and subtest name.
 Each run writes its JSON even if the suite fails. Run the three commands
 separately so an existing failure doesn't skip the comparison:
