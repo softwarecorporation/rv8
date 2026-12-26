@@ -574,6 +574,7 @@ SMOKE_MINIMUMS = {
     'html/browsers/browsing-the-web/navigating-across-documents/navigation-unload-same-origin-fragment.html': 1,
     'html/browsers/browsing-the-web/navigating-across-documents/empty-iframe-load-event.html': 2,
     'html/browsers/history/joint-session-history/joint-session-history-remove-iframe.html': 1,
+    'html/browsers/history/the-history-interface/replacestate-middle-entry.html': 1,
     'html/browsers/windows/nested-browsing-contexts/window-parent.html': 3,
     'html/browsers/windows/nested-browsing-contexts/window-parent-null.html': 2,
     'html/browsers/windows/nested-browsing-contexts/window-top.html': 3,
