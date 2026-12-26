@@ -2011,9 +2011,18 @@ ACK = "(() => { const job = globalThis.__rv8_input; delete globalThis.__rv8_inpu
 REPORT = b'''
 globalThis.setup({output: false});
 globalThis.__rv8_wpt = 'pending';
+// A dependency can register passing tests even when the entry script fails.
+// Ignore resource errors from scripts created by the test itself.
+if (globalThis.document?.currentScript?.hasAttribute('data-rv8-wrapper')) {
+    addEventListener('error', event => {
+        if (event.target instanceof HTMLScriptElement && event.target.hasAttribute('data-rv8-required'))
+            globalThis.__rv8_script_error = event.target.getAttribute('src');
+    }, true);
+}
 globalThis.add_completion_callback(function(tests, harness) {
     globalThis.__rv8_wpt = JSON.stringify({
         status: harness.format_status(), message: harness.message, stack: harness.stack,
+        scriptError: globalThis.__rv8_script_error,
         tests: tests.map(t => [t.format_status(), t.name, t.message])
     });
 });
@@ -2090,7 +2099,7 @@ def window_page(script):
         elif key == 'timeout' and value == 'long':
             meta.append('<meta name=timeout content=long>')
         elif key == 'script':
-            dependencies.append(f'<script src="{escape(script_dependency(script, value))}"></script>')
+            dependencies.append(f'<script data-rv8-required src="{escape(script_dependency(script, value))}"></script>')
         elif key == 'variant' and re.fullmatch(
                 r'\?(?:[1-9][0-9]*-(?:[1-9][0-9]*|last)|include=[a-z]+|exclude=\([a-z]+(?:\|[a-z]+)+\))', value):
             variants.append(value)
@@ -2099,9 +2108,9 @@ def window_page(script):
     return f'''<!doctype html><meta charset=utf-8>{''.join(meta)}
 <script>self.GLOBAL = {{isWindow: () => true, isWorker: () => false, isShadowRealm: () => false}};</script>
 <script src="/resources/testharness.js"></script>
-<script src="/resources/testharnessreport.js"></script>
+<script data-rv8-wrapper src="/resources/testharnessreport.js"></script>
 {''.join(dependencies)}
-<div id=log></div><script src="/{quote(script)}"></script>'''.encode(), variants
+<div id=log></div><script data-rv8-required src="/{quote(script)}"></script>'''.encode(), variants
 
 
 class PageTimeout(HTMLParser):
@@ -2654,6 +2663,9 @@ def report(name, result):
     if harness == 'Timeout' or counts['Timeout']:
         outcome = 'TIMEOUT'
     elif harness != 'OK' or not counts:
+        outcome = 'ERROR'
+    elif result.get('scriptError'):
+        result['message'] = f"Failed to load required script: {result['scriptError']}"
         outcome = 'ERROR'
     elif subset and len(result['tests']) != int(subset[2]) - int(subset[1]) + 1:
         print(f'Unexpected subtest count for range: {name}')

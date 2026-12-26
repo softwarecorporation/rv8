@@ -200,6 +200,9 @@ the harness, reporter and WPT `GLOBAL` helpers. It accepts title, long timeout
 and window global metadata. Local static `META: script=` dependencies load in
 declaration order, after the reporter and before the test script. Paths can be
 relative to the test or start at the WPT root (`/common/sab.js`, for example).
+If a required script fails to load at runtime, the wrapper reports `ERROR`
+even when a helper registered passing tests. This check ignores resources
+loaded by the tests themselves, including intentional 404s.
 Missing files, paths outside the WPT checkout, external URLs, query strings,
 fragments, non-JavaScript files and `.sub.` substitutions are rejected, as are
 worker-only tests. Numeric subsets such as `?1-1000` and `?1001-last` and
