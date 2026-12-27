@@ -1649,7 +1649,7 @@ SMOKE_MINIMUMS = {
     'touch-events/historical.html': 8,
     'touch-events/touch-touchevent-constructor.html': 5,
     'dom/nodes/Text-constructor.html': 16,
-    'dom/nodes/Text-joined-code-units.html': 4,
+    'dom/nodes/Text-joined-code-units.html': 5,
     'dom/nodes/Text-splitText.html': 6,
     'dom/nodes/Text-wholeText.html': 1,
     'dom/nodes/query-target-in-load-event.html': 1,
