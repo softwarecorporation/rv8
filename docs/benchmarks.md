@@ -819,3 +819,28 @@ In a separate run against the **same baseline**, building the visible prefix of 
 | 1,024 elements, closed shadow root | 1,706.56 | 1,704.32 | 17.58 | 42.97 | 56.64 |
 
 Repeat the six-round comparison above with only [the prefix change](https://github.com/softwarecorporation/servo/commit/30432bf961d47da9f0d1f331a9811b105239ae2e) on the original Servo pin. The candidate hash starts with `ff0680ab1389`. Final renderer RSS differed by −0.16 to +0.34 MiB, with a median difference of zero. The 1,024-element open shadow control with **no reads** took 1.8% longer at the paired median, slower in five of six pairs. The two experiments isolate different work. Their savings cannot be added.
+
+### Large collections spend less time checking duplicate names
+
+`Reflect.ownKeys` on 3,000 children with unique IDs fell from **34.84 to 5.77 ms per call**. RV8 previously searched every string already collected for each new name. It now compares interned names, using an ordered set after the first eight distinct names. An unnamed collection still pays the cost of returning all its numeric indices.
+
+| Median µs per call on M1 Pro | Before | After |
+|---|---:|---:|
+| 8 unique IDs | 3.61 | 3.38 |
+| 8 unnamed children | 1.30 | 1.34 |
+| 3,000 unique IDs | 34,840 | 5,770 |
+| 3,000 mixed HTML and SVG children | 68,035 | 10,120 |
+| 3,000 unnamed children | 690 | 697 |
+
+The two named workloads improved in all 80 alternating pairs at 200, 750, 1,500 and 3,000 children. The eight-child unnamed control was 2.5% slower at the paired median. The macOS 26.5.1 run used ten pairs per case, with equal repetitions per side selected after warmup. It did not measure memory. Build [RV8 b79e707](https://github.com/softwarecorporation/rv8/commit/b79e70742819a267b6d340223b72731b1d96cb68) with `experimental-indexeddb` and rebuild with only [the ordered name change](https://github.com/softwarecorporation/servo/commit/1ab2bd2ec470fb83ff21ed0e0dec6d436f612332) applied to its Servo pin. Both isolated builds predate the separate correction for prototype-hidden names.
+
+Use the [collection workloads](../conformance/readme.md#compare-synchronous-page-work) for fixed-size batches. Each run checks total counts and the final key order. `--baseline` alternates two RV8 binaries; `--engines` rotates the reference browsers and RV8.
+
+```sh
+for case in small unique mixed plain; do
+    python3 conformance/compare.py "$renderer" "--collection-keys-$case" --baseline "$before"
+    python3 conformance/compare.py "$renderer" "--collection-keys-$case" --engines chromium firefox webkit
+done
+```
+
+In a separate five-round run on a busy M5 Pro, the 16-call unique-ID batch took 164.67 ms in the candidate, 7.60 ms in Chromium 151, 41 ms in Firefox 153 and 7 ms in WebKit 26.5. Median RSS growth was 7.47, 2.64 and 4.02 MiB respectively for RV8, Chromium and Firefox. The harness cannot attribute WebKit RSS on macOS. These measurements include different process trees and concurrent build load. They show a remaining timing gap, not a memory ranking or an estimate of the patch's saving.

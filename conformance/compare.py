@@ -295,6 +295,53 @@ def collection_names(evaluate):
     return page_ms, elapsed
 
 
+COLLECTION_KEYS = {
+    'collection-keys-small': (8, 'unique', 8192),
+    'collection-keys-unique': (3000, 'unique', 16),
+    'collection-keys-mixed': (3000, 'mixed', 16),
+    'collection-keys-plain': (3000, 'plain', 16),
+}
+
+
+def collection_keys(evaluate, count, mode, reads, warmup=False):
+    if warmup:
+        reads = 2
+    script = '''((n, mode, reads) => {
+        const root = document.createElement('div');
+        const id = i => 'common-prefix-' + String(i).padStart(6, '0');
+        for (let i = 0; i < n; ++i) {
+            const svg = mode === 'mixed' && i % 3 === 1;
+            const el = svg ? document.createElementNS('http://www.w3.org/2000/svg', 'svg') : document.createElement('i');
+            if (mode !== 'plain') el.id = id(i);
+            if (mode === 'mixed') el.setAttribute('name', i % 2 ? id(i + 1) : 'name-' + i);
+            root.appendChild(el);
+        }
+        const items = root.children;
+        let keys, total = 0;
+        const start = performance.now();
+        for (let i = 0; i < reads; ++i) {
+            keys = Reflect.ownKeys(items);
+            total += keys.length;
+        }
+        return JSON.stringify([performance.now() - start, total, keys]);
+    })''' + f'({count}, "{mode}", {reads})'
+    start = time.perf_counter()
+    result = evaluate(script)
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, total, keys = json.loads(result)
+    expected = list(map(str, range(count)))
+    if mode != 'plain':
+        names = {}
+        for i in range(count):
+            names[f'common-prefix-{i:06}'] = None
+            if mode == 'mixed' and i % 3 != 1:
+                names[f'common-prefix-{i+1:06}' if i % 2 else f'name-{i}'] = None
+        expected.extend(names)
+    if keys != expected or total != reads * len(expected) or (not warmup and not page_ms > 0):
+        raise RuntimeError(f'invalid {mode} HTMLCollection keys: {len(keys)} keys, {total} total, {page_ms} ms')
+    return page_ms, elapsed
+
+
 def token_reads(evaluate, warmup=False):
     count = 256 if warmup else 16384
     start = time.perf_counter()
@@ -7047,6 +7094,9 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'token-noops': ('8,192 checked forced-toggle pairs and absent replacements on 256 tokens, with mutation record controls', token_noops),
         'sparse-iterator': ('128 bidirectional SHOW_TEXT scans across 8,192 elements with 32 text nodes, checking 8,192 identities and 256 ends', sparse_iterator),
         'collection-names': ('32,768 namedItem hits and misses on 1,024 live children with 32 ID changes', collection_names),
+        **{key: (f'{reads:,} Reflect.ownKeys calls on {n:,} detached HTMLCollection children ({mode})',
+                 partial(collection_keys, count=n, mode=mode, reads=reads))
+           for key, (n, mode, reads) in COLLECTION_KEYS.items()},
         'collection-ends': ('4,096 indexed identity and length reads on a retained detached class collection, alternating inward: 0, 4095, 1, 4094, ...; bounds, reorder, removal, class and ID mutations checked outside page timing', collection_ends),
         'collection-attributes': ('4,096 data-noise writes on a nonmatching b, each followed by tail identity and length checks on a retained detached class collection of 4,096 matches; bounds, reorder, removal, class and ID mutations checked outside page timing', partial(collection_ends, attributes=True)),
         'radio-selection': ('480 selections among 12 required radios beside 128 spans, checking new and prior selection and live validity', radio_selection),
@@ -7245,6 +7295,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'sparse-iterator': 'four checked cycles on a separate tree',
               'token-reads': '256 checked iterations on a separate element',
               'token-noops': '256 checked iterations on a separate element',
+              **dict.fromkeys(COLLECTION_KEYS, 'two checked warmup calls on a separate collection of the same size'),
               'collection-ends': '32 checked inward reads and length checks on a separate detached fixture, with full bounds and mutation controls',
               'collection-attributes': '32 warmup writes with tail and length checks on a separate detached fixture, with full bounds and mutation controls',
               'radio-selection': '24 warmup selections in a separate group',
@@ -7433,6 +7484,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         page_label, host_label = 'page token reads and checks', 'host including setup and mutation controls'
     elif workload == 'sparse-iterator':
         page_label, host_label = 'page traversal and checks', 'host including tree construction'
+    elif workload in COLLECTION_KEYS:
+        page_label, host_label = 'page ownKeys and counts', 'host including setup and key transfer'
     elif workload == 'collection-ends':
         page_label, host_label = 'page inward reads and length checks (zero = below clock resolution)', 'host including setup and mutation controls'
     elif workload == 'collection-attributes':
@@ -7586,6 +7639,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                     row_phases(evaluate, 500)
                 elif workload == 'evaluations':
                     evaluations(evaluate, 20)
+                elif workload in COLLECTION_KEYS:
+                    measure(evaluate, warmup=True)
                 elif workload in ('token-noops', 'token-reads', 'sparse-iterator', 'collection-ends', 'collection-attributes', 'radio-selection', 'meter-updates', 'meter-clamped', 'table-section-rows', 'table-section-rows-retained', 'matrix-dictionary', 'slot-flatten', 'slot-wide', 'slot-bulk', 'caret-rects'):
                     measure(evaluate, warmup=True)
                 elif workload == 'manual-slots':
@@ -7837,6 +7892,9 @@ if __name__ == '__main__':
                            help='read a live childNodes list after each of 4,096 mixed text and element appends')
     workloads.add_argument('--collection-names', dest='workload', action='store_const', const='collection-names',
                            help='check namedItem hits and misses on live children while changing the last ID')
+    for key, (n, mode, reads) in COLLECTION_KEYS.items():
+        workloads.add_argument('--' + key, dest='workload', action='store_const', const=key,
+                               help=f'check {reads:,} HTMLCollection ownKeys calls on {n:,} children ({mode})')
     workloads.add_argument('--token-noops', dest='workload', action='store_const', const='token-noops',
                            help='check forced toggle and absent replace without writing a live class list')
     workloads.add_argument('--token-reads', dest='workload', action='store_const', const='token-reads',

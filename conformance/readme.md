@@ -468,7 +468,7 @@ The suite excludes whole pages rather than filtering individual subtests:
 
 ### DOM collections
 
-`--collections` runs 549 checks across 90 pages. `COLLECTION_MINIMUMS` lists
+`--collections` runs 558 checks across 93 pages. `COLLECTION_MINIMUMS` lists
 each page's minimum report size. The suite includes all testharness pages in
 `dom/collections` and `dom/lists`. It checks `classList` argument conversion,
 `blocking` tokens on link, script and style elements, live `getElementsByClassName`
@@ -485,6 +485,9 @@ Four local regressions cover prototype-hidden option names, expando precedence,
 indexed descriptors on `select.options` and numeric names on `dataset`.
 Six more check named properties and getter receivers when script replaces,
 removes or restores the prototype of `HTMLCollection` and `HTMLOptionsCollection`.
+The `ownKeys` cases check that hidden names stay hidden and that duplicate IDs
+and HTML names keep their first position after insertions and removals. An SVG
+element contributes its ID but not its `name` attribute.
 `childnodes-messagechannel-crash.html` is excluded because it has no
 testharness scripts or completion report. Running that crash-only page here
 would test a missing reporter, not whether the browser crashes.
@@ -974,6 +977,14 @@ Use `--collections` for 50 warmup and 20,000 timed `querySelectorAll` calls
 on two children. The selectors alternate. Each result must be a distinct
 one-element list containing the expected node. Compare with `--indexed`,
 which repeatedly reads an existing collection instead of creating new ones.
+
+Use `--collection-keys-small` for 8,192 `Reflect.ownKeys` calls on eight
+children with unique IDs. `--collection-keys-unique`, `--collection-keys-mixed`
+and `--collection-keys-plain` each run 16 calls on 3,000 children with unique
+IDs, mixed HTML/SVG and repeated names, or no names. All four warm up twice
+on a separate collection. Page time includes counting the keys. Host time
+also includes building the tree and returning the last key list. Python
+checks the total and exact final order independently, outside both timers.
 
 Use `--live-tags` for 80 warmup and 20,000 timed `getElementsByTagName` calls
 that alternate `i` and `b` on one detached root. Each call checks the length
