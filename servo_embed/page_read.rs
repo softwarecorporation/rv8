@@ -189,7 +189,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
     var sensitive = false;
     if (!shadow) {
       var tag = element.tagName.toLowerCase();
-      sensitive = naming && (tag === 'textarea' || tag === 'datalist' || editor(element));
+      sensitive = naming && (tag === 'textarea' || tag === 'datalist' || tag === 'option' || editor(element));
       var role = roleOf(element, tag);
       var item = role && addItem(element, tag, role);
       if (item && item.name === undefined) naming = true;
@@ -213,7 +213,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
       }
       if (items.length < MAX) visit(root, true, false);
     }
-    // Fallback text must not include editor contents or hidden suggestions.
+    // textContent includes drafts, hidden suggestions and unshown select options.
     if (child) sensitive = true;
     if (item && item.name === undefined)
       item.name = sensitive || insideEditor(element) ? '' : textName(element, tag).toWellFormed();

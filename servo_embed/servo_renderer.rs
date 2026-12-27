@@ -2081,6 +2081,15 @@ mod tests {
         let roles: Vec<_> = read.items.iter().map(|item| item.role.as_str()).collect();
         assert_eq!(roles, ["combobox", "listbox", "listbox", "combobox"]);
         renderer.navigate(concat!(
+            "data:text/html,<!doctype html><h2>Area<select multiple>",
+            "<option>Open</option><optgroup hidden><option>Private</option></optgroup></select></h2>",
+            "<h2>Trip<select aria-label='Routes'><option hidden>Unshown</option></select></h2>",
+            "<h2>Empty<select></select></h2>"
+        ))?;
+        let read = renderer.read_page()?;
+        let names: Vec<_> = read.items.iter().map(|item| item.name.as_str()).collect();
+        assert_eq!(names, ["", "", "", "Routes", "Empty", ""]);
+        renderer.navigate(concat!(
             "data:text/html,<!doctype html><input type=search list=cities placeholder=City>",
             "<input type=password list=cities aria-label=Password>",
             "<input type=unknown list=cities role=searchbox>",
