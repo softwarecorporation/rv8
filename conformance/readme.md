@@ -473,7 +473,7 @@ The suite excludes whole pages rather than filtering individual subtests:
 
 ### DOM collections
 
-`--collections` runs 558 checks across 93 pages. `COLLECTION_MINIMUMS` lists
+`--collections` runs 574 checks across 99 pages. `COLLECTION_MINIMUMS` lists
 each page's minimum report size. The suite includes all testharness pages in
 `dom/collections` and `dom/lists`. It checks `classList` argument conversion,
 `blocking` tokens on link, script and style elements, live `getElementsByClassName`
@@ -484,8 +484,11 @@ upgrade outside a form. The `dom/nodes` pages also run under `--dom-nodes`.
 
 The checks cover live mutations, iteration, indexed and named property
 descriptors, assignment, deletion, expandos, `DOMStringMap`, and `NamedNodeMap`.
-They include selection changes in `<select>`, named options and the WebIDL
-legacy platform object tests for `DefineOwnProperty`, `GetOwnProperty` and `Set`.
+The select cases follow wrapped options through moves, removal and indexed
+replacement. They check that a nested select keeps its own options and that
+disabled groups affect the right descendants. The suite also covers named
+options and the WebIDL legacy platform object tests for `DefineOwnProperty`,
+`GetOwnProperty` and `Set`.
 Four local regressions cover prototype-hidden option names, expando precedence,
 indexed descriptors on `select.options` and numeric names on `dataset`.
 Six more check named properties and getter receivers when script replaces,
