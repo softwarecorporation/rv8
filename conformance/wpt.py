@@ -1077,6 +1077,8 @@ SMOKE_MINIMUMS = {
     'dom/nodes/moveBefore/throws-exception.html': 1,
     'dom/nodes/moveBefore/moveBefore-scroll-offset-preserve.html': 2,
     'dom/nodes/moveBefore/moveBefore-parent-slot-changed-detach.html': 3,
+    'css/geometry/DOMMatrix-001.html': 138,
+    'css/geometry/DOMMatrix-typed-views.html': 44,
     'css/cssom-view/DOMRectList.html': 2,
     'css/cssom-view/cssom-getClientRects.html': 1,
     'css/cssom-view/instant-scroll-results.html': 7,
