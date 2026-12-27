@@ -2276,7 +2276,7 @@ COLLECTION_MINIMUMS = {
     'html/semantics/forms/the-select-element/customizable-select/option-form-ancestor-select.html': 2,
     'html/semantics/forms/the-select-element/customizable-select/option-disabled-invalid-nesting.html': 1,
     'html/semantics/forms/the-select-element/customizable-select/option-disabled-optgroup-wrapper.html': 3,
-    'html/semantics/forms/the-select-element/customizable-select/option-tree-mutations.html': 7,
+    'html/semantics/forms/the-select-element/customizable-select/option-tree-mutations.html': 8,
     'html/semantics/forms/the-select-element/select-named-getter.html': 4,
     'html/semantics/forms/the-select-element/rv8/selected-options.html': 2,
     'html/semantics/forms/the-select-element/select-selectedOptions.html': 8,

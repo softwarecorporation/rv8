@@ -476,7 +476,7 @@ The suite excludes whole pages rather than filtering individual subtests:
 
 ### DOM collections
 
-`--collections` runs 956 checks across 127 pages. It covers named option lookup,
+`--collections` runs 957 checks across 127 pages. It covers named option lookup,
 indexed attribute writes without legacy mutation events, and tag lookups after
 caption changes, across shadow boundaries and in parsed SVG and MathML.
 On the 12 added upstream pages, RV8 and Firefox 153 passed all 147 checks.
@@ -1351,6 +1351,17 @@ The page clock excludes those checks. Warmup uses a separate 32-option select.
 ```sh
 python3 conformance/compare.py "$after" --selected-index --baseline "$before"
 python3 conformance/compare.py "$after" --selected-index --engines chromium webkit firefox
+```
+
+`--option-index` measures each option's own position. Eight forward and reverse
+walks check 16,384 positions in a detached select with 1,024 options, alternating
+16 direct children and 16 inside a group. The host clock includes setup and
+checks after moving options within a group, between selects and out of the tree.
+Warmup uses two walks in each direction on a separate 64-option select.
+
+```sh
+python3 conformance/compare.py "$after" --option-index --baseline "$before"
+python3 conformance/compare.py "$after" --option-index --engines chromium webkit firefox
 ```
 
 `--textarea-values` assigns the same 64 KiB multiline string to a detached

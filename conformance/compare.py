@@ -821,6 +821,46 @@ def cell_index(evaluate, warmup=False):
     return page_ms, elapsed
 
 
+def option_index(evaluate, warmup=False):
+    width, passes = (64, 2) if warmup else (1024, 8)
+    start = time.perf_counter()
+    result = evaluate('''((width, passes) => {
+        const select = document.createElement('select');
+        const options = [];
+        let parent = select;
+        for (let i = 0; i < width; ++i) {
+            if (i % 32 === 0) parent = select;
+            if (i % 32 === 16) parent = select.appendChild(document.createElement('optgroup'));
+            options.push(parent.appendChild(document.createElement('option')));
+        }
+        let matches = 0;
+        const start = performance.now();
+        for (let p = 0; p < passes; ++p) {
+            for (let i = 0; i < width; ++i) matches += options[i].index === i;
+            for (let i = width - 1; i >= 0; --i) matches += options[i].index === i;
+        }
+        const elapsed = performance.now() - start;
+        const head = options[0], firstGrouped = options[16], tail = options[width - 1];
+        const indices = [firstGrouped.index, firstGrouped.index];
+        select.insertBefore(tail, head);
+        indices.push(tail.index, head.index, firstGrouped.index);
+        firstGrouped.parentNode.insertBefore(head, firstGrouped);
+        indices.push(options[1].index, head.index, firstGrouped.index);
+        const other = document.createElement('select');
+        other.appendChild(document.createElement('option'));
+        other.appendChild(head);
+        indices.push(head.index, firstGrouped.index, firstGrouped.index);
+        head.remove();
+        indices.push(head.index);
+        return JSON.stringify([elapsed, matches, indices]);
+    })(''' + f'{width}, {passes})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, matches, indices = json.loads(result)
+    if matches != 2 * width * passes or indices != [16, 16, 0, 1, 17, 1, 16, 17, 1, 16, 16, 0] or not page_ms >= 0:
+        raise RuntimeError(f'invalid option index walk: {result}')
+    return page_ms, elapsed
+
+
 def matrix_dictionary(evaluate, warmup=False):
     count = 128 if warmup else 16384
     start = time.perf_counter()
@@ -7632,6 +7672,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'table-section-rows': ('512 repeated tbody.rows length and tail item checks on 128 detached rows, two cells per row and two spans per cell; mutation controls outside page timing', table_section_rows),
         'table-section-rows-retained': ('512 retained tbody.rows length and tail item checks on 128 detached rows, two cells per row and two spans per cell; mutation controls outside page timing', partial(table_section_rows, retained=True)),
         'cell-index': ('8 forward and reverse cellIndex walks over 1,024 retained alternating th/td cells in a detached row; mutation controls outside page timing', cell_index),
+        'option-index': ('8 forward and reverse index walks over 1,024 retained options in a detached select, alternating 16 direct and 16 grouped; controls outside page timing', option_index),
         'collapsed-ranges': ('8,192 collapsed element Range geometry reads among 512 hidden siblings', collapsed_ranges),
         'caret-rects': ('8,192 checked getClientRect reads on four saved CaretPositions, then verify relayout', caret_rects),
         'range-bounds': ('100 shrinking Range bounding boxes across 512 rendered text rows', range_bounds),
@@ -7848,6 +7889,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'table-section-rows': '128 checked iterations on a separate 32-row fixture, with full mutation controls',
               'table-section-rows-retained': '128 checked iterations on a separate 32-row fixture, with full mutation controls',
               'cell-index': '2 forward and reverse walks on a separate 64-cell row, with full mutation controls',
+              'option-index': '2 forward and reverse walks on a separate 64-option select, with full mutation controls',
               'caret-rects': '64 warmup reads on a separate fixture',
               'matrix-dictionary': '128 checked translations on a separate matrix',
               'slot-flatten': '64 checked reads plus full mutation controls on separate fixtures, removed',
@@ -8063,6 +8105,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         page_label, host_label = 'page rows reads and checks (zero = below clock resolution)', 'host including setup and mutation controls'
     elif workload == 'cell-index':
         page_label, host_label = 'page cellIndex reads and checks (zero = below clock resolution)', 'host including setup and mutation controls'
+    elif workload == 'option-index':
+        page_label, host_label = 'page option index reads and checks (zero = below clock resolution)', 'host including setup and mutation controls'
     elif workload in ('slot-flatten', 'slot-wide', 'slot-bulk'):
         page_label, host_label = 'page flattened reads and checks', 'host including setup, mutation controls and cleanup'
     elif workload == 'manual-slots':
@@ -8226,7 +8270,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                     measure(evaluate, warmup=True)
                 elif workload == 'evaluations':
                     evaluations(evaluate, 20)
-                elif workload in COLLECTION_KEYS or workload == 'selected-index':
+                elif workload in COLLECTION_KEYS or workload in ('selected-index', 'option-index'):
                     measure(evaluate, warmup=True)
                 elif workload in ('token-noops', 'token-reads', 'token-writes', 'sparse-iterator', 'collection-ends', 'collection-attributes', 'radio-selection', 'meter-updates', 'meter-clamped', 'table-section-rows', 'table-section-rows-retained', 'cell-index', 'matrix-dictionary', 'slot-flatten', 'slot-wide', 'slot-bulk', 'caret-rects'):
                     measure(evaluate, warmup=True)
@@ -8525,6 +8569,8 @@ if __name__ == '__main__':
                            help='run the table section rows comparison with one retained collection instead of repeated getters')
     workloads.add_argument('--cell-index', dest='workload', action='store_const', const='cell-index',
                            help='walk cellIndex forward and backward across a detached row of 1,024 cells')
+    workloads.add_argument('--option-index', dest='workload', action='store_const', const='option-index',
+                           help='walk index forward and backward across 1,024 retained direct and grouped options')
     workloads.add_argument('--collapsed-ranges', dest='workload', action='store_const', const='collapsed-ranges',
                            help='check collapsed range geometry among 512 hidden siblings')
     workloads.add_argument('--caret-rects', dest='workload', action='store_const', const='caret-rects',
