@@ -88,8 +88,19 @@ FORM_DATA_TESTS = {
     'has': 3, 'iteration': 3, 'set-blob': 5, 'set': 7,
 }
 FORM_DATA_WORKERS = {f'xhr/formdata/{name}.any.worker.html': n for name, n in FORM_DATA_TESTS.items()}
+DOM_EXCEPTION_TESTS = {
+    'constants': 51, 'constructor-and-prototype': 3, 'constructor-behavior': 46,
+    'custom-bindings': 15, 'is-error': 1,
+}
+DOM_EXCEPTION_WORKERS = {
+    **{f'webidl/ecmascript-binding/es-exceptions/DOMException-{name}.any.worker.html': n
+       for name, n in DOM_EXCEPTION_TESTS.items()},
+    # Only the window variant can throw an exception from document.createElement().
+    'webidl/ecmascript-binding/es-exceptions/DOMException-stack-accessor.any.worker.html': 8,
+}
 WORKER_MINIMUMS = {
     **FORM_DATA_WORKERS,
+    **DOM_EXCEPTION_WORKERS,
     'dom/abort/AbortSignal.any.worker.html': 2,
     'dom/abort/abort-signal-any.any.worker.html': 14,
     'dom/abort/event.any.worker.html': 16,
@@ -2303,11 +2314,9 @@ SMOKE_MINIMUMS = {
     'web-animations/responsive/minHeight.html': 2,
     'web-animations/responsive/to-style-change.html': 3,
     'webidl/ecmascript-binding/setter-argument.html': 17,
-    'webidl/ecmascript-binding/es-exceptions/DOMException-constants.any.html': 51,
-    'webidl/ecmascript-binding/es-exceptions/DOMException-constructor-and-prototype.any.html': 3,
-    'webidl/ecmascript-binding/es-exceptions/DOMException-constructor-behavior.any.html': 46,
-    'webidl/ecmascript-binding/es-exceptions/DOMException-custom-bindings.any.html': 15,
-    'webidl/ecmascript-binding/es-exceptions/DOMException-is-error.any.html': 1,
+    **DOM_EXCEPTION_WORKERS,
+    **{f'webidl/ecmascript-binding/es-exceptions/DOMException-{name}.any.html': n
+       for name, n in DOM_EXCEPTION_TESTS.items()},
     'webidl/ecmascript-binding/es-exceptions/DOMException-stack-accessor.any.html': 9,
     'webidl/ecmascript-binding/es-exceptions/exceptions.html': 12,
     'webidl/ecmascript-binding/interface-object-set-receiver.html': 2,
