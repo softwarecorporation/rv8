@@ -2264,6 +2264,19 @@ mod tests {
         let names: Vec<_> = read.items.iter().map(|i| i.name.as_str()).collect();
         assert_eq!(names, ["Standard", "Express", ""]);
         renderer.navigate(concat!(
+            "data:text/html,<!doctype html><label for=a>Mail</label>",
+            "<input id=a type=checkbox placeholder=Wrong value=private>",
+            "<label>Alerts <input type=checkbox checked><span>Other</span></label>",
+            "<span id=t>News</span><input type=checkbox aria-labelledby=t aria-label=Other>",
+            "<input type=checkbox aria-label=Direct>",
+            "<label hidden for=b>Hidden</label><input id=b type=checkbox>",
+            "<div contenteditable><label for=c>Draft</label></div><input id=c type=checkbox>",
+            "<input type=checkbox value=private>"
+        ))?;
+        let read = renderer.read_page()?;
+        let names: Vec<_> = read.items.iter().map(|i| i.name.as_str()).collect();
+        assert_eq!(names, ["Mail", "Alerts", "News", "Direct", "", "", ""]);
+        renderer.navigate(concat!(
             "data:text/html,<!doctype html><h2>Area<select multiple>",
             "<option>Open</option><optgroup hidden><option>Private</option></optgroup></select></h2>",
             "<h2>Trip<select aria-label='Routes'><option hidden>Unshown</option></select></h2>",

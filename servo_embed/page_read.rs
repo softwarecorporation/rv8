@@ -68,7 +68,8 @@ pub const SCRIPT: &str = r#"function (width, height) {
 
   function nameOf(element, tag) {
     // Name choices by their labels, never their values.
-    if (tag === 'select' || (tag === 'input' && element.type === 'radio')) return labelName(element, true);
+    if (tag === 'select' || (tag === 'input' && (element.type === 'radio' || element.type === 'checkbox')))
+      return labelName(element, true);
     var name = clean(element.getAttribute('aria-label'));
     if (name) return name;
     // A native gauge's children are fallback content, not the displayed label.
@@ -429,7 +430,8 @@ pub struct PageItem {
     /// A fieldset without an aria-label uses its first direct legend's visible text.
     /// An `li` with role `listitem` skips hidden text and nested lists in its fallback name.
     /// Native progress and meter controls use only their aria-label, never their value.
-    /// Output statuses and selects use direct visible aria-labelledby text, aria-label or native label text.
+    /// Output statuses, selects, radios and checkboxes use direct visible aria-labelledby text,
+    /// aria-label or native label text.
     /// Native headings prefer direct visible aria-labelledby text, then aria-label and visible contents.
     /// Navigation and main landmarks use only their aria-label, never their contents.
     pub name: String,

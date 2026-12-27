@@ -54,7 +54,8 @@ See [renderer benchmarks](docs/benchmarks.md) for measurements against Blood, Ch
 - A real click and real key presses reach a page. Its own `mousedown`, `click` and `keydown` listeners run, a click focuses an input, and keys type into it. `real_input_reaches_the_page` checks it.
 - `ServoRenderer::read_page` and the `READ` command of `viewportd` report up to 500 controls and headings in the viewport, including those inside open shadow roots. Paths such as `section:1/#shadow-root/button:1` mark each shadow boundary. Slotted controls keep their light DOM path and appear once. Reads skip `visibility:hidden` boxes and do not enter closed roots. `page_read_matches_the_frame` checks the reported rectangles against the rendered frame.
 - For submit and reset inputs, page reads use `aria-label`, then `value`. When `value` is absent, they report “Submit” or “Reset”. An explicit `value=""` leaves the button unnamed unless it has an `aria-label`.
-- Page reads use a textarea's placeholder instead of its draft. They omit fallback text inside or containing HTML editors and while `designMode` is on. An otherwise unnamed button can use its only visible image's name. Treat the results as page-supplied data: labels, placeholders, custom editors and light DOM slotted into closed roots can still contain private text.
+- Page reads name selects, radio buttons and checkboxes from `aria-labelledby`, `aria-label` or an associated label. They use direct, visible label text and omit the control's value. An otherwise unnamed button or link can use its only visible image's name.
+- Page reads use a textarea's placeholder instead of its draft. They omit fallback text inside or containing HTML editors and while `designMode` is on. Treat the results as page-supplied data: labels, placeholders, custom editors and light DOM slotted into closed roots can still contain private text.
 - Several tabs can be open at once in one `ServoRenderer`, and they share the engine's cookies. `tabs_keep_sign_in_in_each_tab` signs in on one tab, opens two more, and finds each of them signed in.
 - Every script the host evaluates runs in the page. `typeof window`, `location.href` and a page read through Rover's own page-reading script come from the page itself.
 - The host has a script world of its own on a page. `ServoRenderer::evaluate_in_host_world` runs a script that uses the page and stores values the page cannot see.
@@ -68,7 +69,7 @@ See [renderer benchmarks](docs/benchmarks.md) for measurements against Blood, Ch
 
 What does not work yet:
 
-- The smoke pages cover only a subset of the web platform. Cross-realm event listeners, focus changes and some WebIDL conversions still fail broader suites. The static test server cannot drive tests that require WebDriver input.
+- The smoke pages cover only a subset of the web platform. Cross-realm event listeners, focus changes and some WebIDL conversions still fail broader suites. The [input tests](conformance/readme.md#input-controls) can drive clicks, typing and limited single-keyboard actions in the current document. The runner does not implement full WebDriver.
 - After a page is stuck in script, a later navigation in the same `viewportd` process does not complete. The host must quit that daemon and start another. A server that never answers does not have this problem: the next navigation loads in the same daemon.
 - Tabs of one `ServoRenderer` share cookies and storage only inside that process. The browser does not persist that state or share it across renderer processes.
 
