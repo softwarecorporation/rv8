@@ -872,6 +872,13 @@ SMOKE_MINIMUMS = {
     'html/canvas/element/manual/imagebitmap/createImageBitmap-premultiplyAlpha.html': 12,
     'html/canvas/element/manual/imagebitmap/createImageBitmap-sizeOverflow.html': 7,
     'html/canvas/element/manual/imagebitmap/rv8-crop.window.html': 5,
+    'html/canvas/element/manual/line-styles/setLineDash.html': 2,
+    **{f'html/canvas/{context}/line-styles/2d.line.{test}{realm}.html': 1
+       for context, realm in (('element', ''), ('offscreen', ''), ('offscreen', '.worker'))
+       for test in (
+           'cap.butt', 'cap.closed', 'cap.invalid', 'cap.open', 'cap.round', 'cap.square', 'cap.valid',
+           'width.basic', 'width.invalid', 'width.scaledefault', 'width.transformed', 'width.valid',
+       )},
     'html/canvas/element/path-objects/2d.path.clip.winding.evenodd.1.html': 1,
     'html/canvas/element/path-objects/2d.path.clip.winding.evenodd.2.html': 1,
     'html/canvas/element/path-objects/2d.path.fill.winding.evenodd.1.html': 1,
