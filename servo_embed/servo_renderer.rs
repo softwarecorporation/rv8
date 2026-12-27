@@ -2186,7 +2186,9 @@ mod tests {
             "Private<button>Hidden</button></details></div>",
             "<details open><span>Body</span><summary>Show <span hidden>Private</span>",
             "<b>options</b></summary><summary>Other</summary><button>Shown</button>",
-            "<details><summary>Inner</summary><button>Hidden</button></details></details>"
+            "<details><summary>Inner</summary><button>Hidden</button></details></details>",
+            "<span id=account>Account settings</span>",
+            "<details><summary aria-labelledby=account aria-label=Fallback>More</summary></details>"
         ))?;
         let read = renderer.read_page()?;
         let controls: Vec<_> = read
@@ -2204,6 +2206,7 @@ mod tests {
                 ("button", "Show options"),
                 ("button", "Shown"),
                 ("button", "Inner"),
+                ("button", "Account settings"),
             ]
         );
         renderer.navigate(concat!(

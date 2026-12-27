@@ -232,6 +232,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
     var result = (tag === 'output' && role === 'status') ||
       (tag === 'progress' && role === 'progressbar') || (tag === 'meter' && role === 'meter');
     var heading = role === 'heading' && /^h[1-6]$/.test(tag);
+    var disclosure = tag === 'summary' && role === 'button';
     if ((landmark || result) && items.length + deferred.length >= MAX) return;
     if (result && (insideEditor(element) || element.closest('[hidden], [aria-hidden="true" i]'))) return;
     if (heading && element.closest('[aria-hidden="true" i]')) return;
@@ -265,7 +266,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
       // The host decodes JSON strings into UTF-8, including page-supplied labels.
       name: result ? labelName(element, true).toWellFormed() :
         landmark ? clean(element.getAttribute('aria-label')).toWellFormed() :
-        ((heading && element.hasAttribute('aria-labelledby') && labelName(element, false)) ||
+        (((heading || disclosure) && element.hasAttribute('aria-labelledby') && labelName(element, false)) ||
           nameOf(element, tag))?.toWellFormed(),
       tag: tag,
       x: x,
@@ -432,7 +433,8 @@ pub struct PageItem {
     /// An `li` with role `listitem` skips hidden text and nested lists in its fallback name.
     /// Native progress bars, meters, output statuses, selects, radios and checkboxes use
     /// direct visible aria-labelledby text, aria-label or native label text, never their value.
-    /// Native headings prefer direct visible aria-labelledby text, then aria-label and visible contents.
+    /// Native headings and disclosure summaries prefer direct visible aria-labelledby text,
+    /// then aria-label and visible contents.
     /// Navigation and main landmarks use only their aria-label, never their contents.
     pub name: String,
     /// The tag name, in lower case.
