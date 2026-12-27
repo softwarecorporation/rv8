@@ -85,6 +85,7 @@ files relative to `third_party/servo/tests/wpt/tests/`:
 cargo build --locked --release --features servo-render --bin rv8-conformance-renderer
 python3 conformance/wpt.py
 python3 conformance/wpt.py --dom-nodes --timeout 120
+python3 conformance/wpt.py --ranges --timeout 120
 python3 conformance/wpt.py --selection
 python3 conformance/wpt.py --selection --reference chromium
 python3 conformance/wpt.py --dialogs
@@ -136,9 +137,14 @@ done
 python3 conformance/wpt.py --reference chromium encoding/encodeInto.any.html
 ```
 
-`--selection` runs 10,476 checks on seven upstream pages outside the smoke
-suite. These cover adding a range, collapsing a selection, deleting text
-and converting a selection to a string. The three collapse pages exercise
+`--ranges` runs 44,500 checks on 49 pages. It includes the smoke tests under
+`dom/ranges/`, custom element constructors and insertion into shadow trees.
+
+`--selection` runs 23,584 checks on 22 upstream pages outside the smoke
+suite. The 15 numbered `addRange` pages check what happens when a script
+adds a second range. Firefox differs on 784 assertions that expect the
+second call to do nothing. RV8, Chromium and WebKit pass those assertions.
+The suite also checks deletion and conversion to a string. The collapse pages exercise
 both `collapse()` and `setPosition()`, including invalid offsets and nodes
 outside the active document. The suite skips `collapse-45.html` because
 `collapse-30.html` already runs those cases.
@@ -1399,6 +1405,17 @@ and penultimate nodes, checking the live Range end after every removal.
 Host time includes setup and checks of the surviving nodes and detached ones.
 Each workload warms up with 128 operations on a separate tree. The measured
 nodes remain reachable when the runner samples RSS.
+
+`--range-clone` copies the two middle children of a detached 2,048-child
+element with `Range.cloneContents()`. Compare **clone µs/call**. Engines run
+different numbers of calls because the batch grows until it takes at least
+30 ms or reaches the call limit. Host time includes setup and checks for
+independent copies, live offsets after insertion and partially selected text.
+
+```sh
+python3 conformance/compare.py "$after" --range-clone --baseline "$before"
+python3 conformance/compare.py "$after" --range-clone --engines chromium firefox webkit
+```
 
 `--textarea-values` assigns the same 64 KiB multiline string to a detached
 textarea 200 times. The harness checks that a backward selection survives,

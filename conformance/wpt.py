@@ -2712,9 +2712,15 @@ RANGE_MINIMUMS = {
     'dom/ranges/StaticRange-constructor.html': 17,
     'dom/ranges/Range-in-shadow-after-the-shadow-removed.html?mode=closed': 2,
     'dom/ranges/Range-in-shadow-after-the-shadow-removed.html?mode=open': 2,
+    'custom-elements/range-and-constructors.html': 2,
+    'shadow-dom/Range-prototype-insertNode.html': 1,
 }
 
 SELECTION_MINIMUMS = {
+    **{f'selection/addRange-{index:02}.html': count for index, count in {
+        0: 1624, 4: 1624, 8: 232, 12: 928, 16: 1276, 20: 928, 24: 928, 28: 1624,
+        32: 1276, 36: 1624, 40: 232, 44: 232, 48: 232, 52: 232, 56: 116,
+    }.items()},
     'selection/addRange.tentative.html': 1,
     'selection/collapse-00.html': 2655,
     'selection/collapse-15.html': 2655,
