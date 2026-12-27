@@ -2363,7 +2363,10 @@ test_driver_internal.send_keys = async (element, keys) => {
 '''
 # A test can navigate itself. The replacement parser may not have reached the reporter yet.
 POLL = ("globalThis.__rv8_input?.command || globalThis.__rv8_wpt || "
-        "(document.readyState === 'loading' ? 'pending' : 'missing')")
+        "(document.readyState === 'loading' ? 'pending' : 'missing:' + JSON.stringify({"
+        "url:location.href, state:document.readyState, title:document.title, "
+        "harness:typeof globalThis.setup === 'function' && typeof globalThis.add_completion_callback === 'function', "
+        "error:document.title === 'Error loading page' ? document.body?.textContent?.trim().slice(0,256) : null}))")
 ACK = "(() => { const job = globalThis.__rv8_input; delete globalThis.__rv8_input; job.resolve(); return 'ok'; })()"
 
 # WPT reserves testharnessreport.js for the browser vendor's reporter.
@@ -3013,6 +3016,17 @@ def request(child, **command):
     raise RuntimeError('renderer exited without a reply')
 
 
+def decode_report(result):
+    if result.startswith('missing:'):
+        details = result.removeprefix('missing:')
+        page = json.loads(details)
+        if (page.get('error') or '').startswith('Could not load the requested page:'):
+            raise RuntimeError(f'navigation: {details}')
+        stage = 'testharness reporter' if page['harness'] else 'testharness API'
+        raise RuntimeError(f'{stage} missing: {details}')
+    return json.loads(result)
+
+
 def run(url, timeout, renderer, max_rss_mib):
     with subprocess.Popen([renderer], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           env={**os.environ, 'RV8_LOAD_TIMEOUT_SECS': str(timeout)},
@@ -3067,13 +3081,11 @@ def run(url, timeout, renderer, max_rss_mib):
                             request(child, Tab=None)
                         else:
                             request(child, Type=keys)
-                elif result == 'missing':
-                    raise RuntimeError('testharness reporter did not load')
                 elif result == 'pending':
                     time.sleep(0.1)
                     continue
                 else:
-                    return json.loads(result)
+                    return decode_report(result)
                 request(child, Evaluate=ACK)
         except (RuntimeError, BrokenPipeError):
             if memory_error:
@@ -3103,7 +3115,7 @@ def run_reference(url, timeout, browser):
                 if result.startswith('click:'):
                     page.mouse.click(*json.loads(result[6:]))
                 elif not result.startswith('keys:'):
-                    return json.loads(result)
+                    return decode_report(result)
                 else:
                     for keys in re.findall(r'[ -~]+|[\ue003\ue004\ue017]', result[5:]):
                         if keys in ('\ue003', '\ue017'):
