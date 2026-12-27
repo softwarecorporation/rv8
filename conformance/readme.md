@@ -279,7 +279,7 @@ server also checks which worker scripts loaded and which returned 404. A missing
 entry script can otherwise produce the same error event as a syntax error.
 
 IndexedDB is experimental and off by default. Build a separate renderer for
-the window tests so the ordinary smoke run still exercises the default settings:
+the window and worker tests so the ordinary smoke run still exercises the default settings:
 
 ```bash
 cargo build --locked --release --features experimental-indexeddb --bin rv8-conformance-renderer
@@ -294,6 +294,8 @@ object-store cursors, updates, deletes, bulk reads, key ranges and all six
 structured clone variants. It also checks upgrade rollback, blocked deletion,
 unique constraints, multi-entry indexes, index cursors, bulk index reads,
 request event propagation and index `get`, `getKey` and `count`.
+Eight dedicated-worker variants repeat 31 checks for cursor overloads,
+direction, key ranges and key-only iteration outside a window.
 It does not establish persistence across restarts or full index support.
 Run `python3 conformance/compare.py
 target/release/rv8-indexeddb --idb-cursor --engines chromium webkit firefox`
