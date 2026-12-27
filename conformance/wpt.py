@@ -653,7 +653,7 @@ SMOKE_MINIMUMS = {
     'html/semantics/forms/the-progress-element/progress.html': 11,
     'html/semantics/forms/the-progress-element/progress-2.html': 4,
     'html/semantics/forms/the-progress-element/progress-max-setting.html': 1,
-    'html/semantics/forms/the-progress-element/progress.window.html': 2,
+    'html/semantics/forms/the-progress-element/progress.window.html': 3,
     'html/semantics/selectors/pseudo-classes/indeterminate.html': 6,
     'html/semantics/selectors/pseudo-classes/indeterminate-radio.html': 1,
     'html/semantics/selectors/pseudo-classes/indeterminate-type-change.html': 1,
