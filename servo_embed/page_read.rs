@@ -122,6 +122,33 @@ pub const SCRIPT: &str = r#"function (width, height) {
     return paths[paths.length - 1];
   }
 
+  // Cache the accumulated clip only along the active branch. null means no
+  // clip; false keeps legacy geometry where DOM ancestry is insufficient.
+  var clips = [];
+  function transformed(s) {
+    return s.transform !== 'none' || (s.scale && s.scale !== 'none') ||
+        (s.rotate && s.rotate !== 'none');
+  }
+
+  function childClip(parent, node) {
+    if (parent === false || node.nodeType !== 1 || node.assignedSlot) return false;
+    var s = getComputedStyle(node);
+    if (s.position === 'absolute' || s.position === 'fixed' || transformed(s)) return false;
+    // The walk starts at body. Check html once, without treating propagated
+    // overflow on either element as a local scrollport.
+    if (node === branch[0]) return transformed(getComputedStyle(document.documentElement)) ? false : null;
+    var cx = s.overflowX !== 'visible', cy = s.overflowY !== 'visible';
+    if ((!cx && !cy) || s.display === 'inline' || s.display === 'contents') return parent;
+    var r = node.getBoundingClientRect();
+    var l = r.left + node.clientLeft, t = r.top + node.clientTop;
+    return {
+      left: Math.max(parent ? parent.left : -Infinity, cx ? l : -Infinity),
+      top: Math.max(parent ? parent.top : -Infinity, cy ? t : -Infinity),
+      right: Math.min(parent ? parent.right : Infinity, cx ? l + node.clientWidth : Infinity),
+      bottom: Math.min(parent ? parent.bottom : Infinity, cy ? t + node.clientHeight : Infinity)
+    };
+  }
+
   function addItem(element, tag, role) {
     var rect = element.getBoundingClientRect();
     // DOMRect fields cross into the engine. Read each at most once and
@@ -136,6 +163,18 @@ pub const SCRIPT: &str = r#"function (width, height) {
     if (!(x < width && x + w > 0)) return;
     // Descendants can override inherited visibility, so check each box.
     if (!Element.prototype.checkVisibility.call(element, {visibilityProperty: true})) return;
+    for (var i = clips.length; i < branch.length - 1; ++i)
+      clips.push(childClip(clips[i - 1], branch[i]));
+    var clip = clips[clips.length - 1];
+    if (clip && (x < clip.left || y < clip.top || x + w > clip.right || y + h > clip.bottom) &&
+        !element.assignedSlot && /^(static|relative)$/.test(getComputedStyle(element).position)) {
+      var right = Math.min(x + w, clip.right), bottom = Math.min(y + h, clip.bottom);
+      x = Math.max(x, clip.left);
+      y = Math.max(y, clip.top);
+      w = right - x;
+      h = bottom - y;
+      if (!(w >= 1 && h >= 1)) return;
+    }
     items.push({
       role: role,
       // The host decodes JSON strings into UTF-8, including page-supplied labels.
@@ -190,6 +229,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
       positions.pop();
     }
     if (paths.length === branch.length) paths.pop();
+    if (clips.length === branch.length) clips.pop();
     branch.pop();
     return sensitive;
   }

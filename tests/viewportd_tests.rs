@@ -660,6 +660,49 @@ fn wait_for_title(daemon: &mut Daemon, title: &str) -> Result<(), String> {
 }
 
 #[test]
+fn page_read_clips_controls_again_after_nested_scroll() {
+    let mut daemon = Daemon::start(&[]);
+    daemon.send(concat!(
+        "NAV data:text/html,<!doctype html><title>ready</title><style>html{transform-origin:0 0}body{margin:0}",
+        "button{display:block;width:100px;height:40px;margin:0 0 16px}</style>",
+        "<div style='height:80px;overflow:hidden;border:4px solid'>",
+        "<div style='height:96px;overflow:auto'><div style='height:72px'></div>",
+        "<button onclick=\"this.parentNode.scrollTop=64;document.title='scrolled'\">A</button>",
+        "<button onclick=\"document.documentElement.style.transform='scale(1.5)';",
+        "document.title='scaled'\">B</button><button>C</button></div></div>"
+    ));
+    wait_for_title(&mut daemon, "ready").unwrap();
+    for (title, count, name, y, height) in [
+        ("ready", 1, "A", 76.0, 8.0),
+        ("scrolled", 2, "B", 68.0, 16.0),
+    ] {
+        daemon.send("READ");
+        let read = daemon
+            .wait_for(Duration::from_secs(10), |r| {
+                r.page_read.clone().filter(|page| page["title"] == title)
+            })
+            .expect("read after the last click");
+        let items = read["items"].as_array().unwrap();
+        assert_eq!(items.len(), count);
+        let item = items.last().unwrap();
+        assert_eq!(item["name"], name);
+        assert_eq!(item["y"], y);
+        assert_eq!(item["height"], height);
+        daemon.send(&format!("CLICK 54 {}", y + height / 2.0));
+    }
+    // A transformed root invalidates the client-size clip. Keep B's full box.
+    daemon.send("READ");
+    let scaled = daemon
+        .wait_for(Duration::from_secs(10), |r| {
+            r.page_read.clone().filter(|page| page["title"] == "scaled")
+        })
+        .expect("second click scaled the page");
+    assert_eq!(scaled["items"][1]["name"], "B");
+    assert_eq!(scaled["items"][1]["height"], 60.0);
+    assert_eq!(daemon.quit(), Some(0));
+}
+
+#[test]
 fn page_read_keeps_complete_characters_at_the_label_limit() {
     let mut daemon = Daemon::start(&[]);
     daemon.send(concat!(
