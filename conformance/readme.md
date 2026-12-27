@@ -1279,6 +1279,18 @@ python3 conformance/compare.py "$after" --form-checks --baseline "$before"
 python3 conformance/compare.py "$after" --form-checks --engines chromium webkit firefox
 ```
 
+`--selected-index` uses a detached multiple select with 1,024 options, half
+inside an optgroup. It alternates selecting the last option and clearing the
+selection 256 times, checking the index 16 times after each change. Separate
+phases read the last, missing and first selections 4,096 times each. Host time
+also covers setup, moving options and checking the live selected-options list.
+The page clock excludes those checks. Warmup uses a separate 32-option select.
+
+```sh
+python3 conformance/compare.py "$after" --selected-index --baseline "$before"
+python3 conformance/compare.py "$after" --selected-index --engines chromium webkit firefox
+```
+
 `--textarea-values` assigns the same 64 KiB multiline string to a detached
 textarea 200 times. The harness checks that a backward selection survives,
 that the first write sets the dirty flag, and that a changed last character

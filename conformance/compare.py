@@ -555,6 +555,63 @@ def collection_ends(evaluate, warmup=False, *, attributes=False):
     return page_ms, elapsed
 
 
+def selected_index(evaluate, warmup=False):
+    n, rounds = (32, 8) if warmup else (1024, 256)
+    start = time.perf_counter()
+    result = evaluate('''((n, rounds) => {
+        const select = document.createElement('select');
+        select.multiple = true;
+        const group = select.appendChild(document.createElement('optgroup'));
+        const options = Array.from({length: n}, (_, i) =>
+            (i < n / 2 ? group : select).appendChild(document.createElement('option')));
+        const head = options[0], tail = options[n - 1];
+        let hits = 0;
+        function read(expected, count) {
+            for (let i = 0; i < count; ++i) hits += select.selectedIndex === expected;
+        }
+        function steady(expected) {
+            read(expected, 1);
+            const start = performance.now();
+            read(expected, rounds * 16);
+            return performance.now() - start;
+        }
+        const start = performance.now();
+        for (let i = 0; i < rounds; ++i) {
+            if (i % 2) select.selectedIndex = -1;
+            else tail.selected = true;
+            read(i % 2 ? -1 : n - 1, 16);
+        }
+        const mixed = performance.now() - start;
+        const empty = steady(-1);
+        tail.selected = true;
+        const last = steady(n - 1);
+        head.selected = true;
+        const first = steady(0);
+        const live = select.selectedOptions;
+        function check(index, ...expected) {
+            if (select.selectedIndex !== index || select.length !== n ||
+                live !== select.selectedOptions || live.length !== expected.length ||
+                expected.some((option, i) => live[i] !== option || live.item(i) !== option))
+                throw Error('incorrect selection identity or order at ' + index);
+        }
+        check(0, head, tail);
+        select.insertBefore(tail, group);
+        check(0, tail, head);
+        tail.selected = false;
+        check(1, head);
+        select.appendChild(tail);
+        check(0, head);
+        select.selectedIndex = -1;
+        check(-1);
+        return JSON.stringify([hits, mixed, last, empty, first]);
+    })(''' + f'{n}, {rounds})')
+    elapsed = (time.perf_counter() - start) * 1000
+    hits, *phases = json.loads(result)
+    if hits != rounds * 64 + 3 or len(phases) != 4 or not all(t >= 0 for t in phases):
+        raise RuntimeError(f'invalid selectedIndex reads: {result}')
+    return sum(phases), elapsed, *phases
+
+
 def radio_selection(evaluate, warmup=False):
     count = 24 if warmup else 480
     start = time.perf_counter()
@@ -7497,6 +7554,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
            for key, (n, mode, reads) in COLLECTION_KEYS.items()},
         'collection-ends': ('4,096 indexed identity and length reads on a retained detached class collection, alternating inward: 0, 4095, 1, 4094, ...; bounds, reorder, removal, class and ID mutations checked outside page timing', collection_ends),
         'collection-attributes': ('4,096 data-noise writes on a nonmatching b, each followed by tail identity and length checks on a retained detached class collection of 4,096 matches; bounds, reorder, removal, class and ID mutations checked outside page timing', partial(collection_ends, attributes=True)),
+        'selected-index': ('256 alternating tail selections and clears with 16 reads each on 1,024 detached options, plus 4,096 steady reads each at tail, empty and head', selected_index),
         'radio-selection': ('480 selections among 12 required radios beside 128 spans, checking new and prior selection and live validity', radio_selection),
         'meter-updates': ('4096 connected meter writes across three regions with checked value reads', meter_updates),
         'meter-clamped': ('4096 distinct consecutive meter writes above max with checked value reads', partial(meter_updates, clamped=True)),
@@ -7709,6 +7767,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               **dict.fromkeys(COLLECTION_KEYS, 'two checked warmup calls on a separate collection of the same size'),
               'collection-ends': '32 checked inward reads and length checks on a separate detached fixture, with full bounds and mutation controls',
               'collection-attributes': '32 warmup writes with tail and length checks on a separate detached fixture, with full bounds and mutation controls',
+              'selected-index': '8 changes and steady reads on a separate 32-option select',
               'radio-selection': '24 warmup selections in a separate group',
               'meter-updates': '256 warmup writes on a separate meter',
               'meter-clamped': '256 warmup writes on a separate meter',
@@ -7917,6 +7976,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         page_label, host_label = 'page inward reads and length checks (zero = below clock resolution)', 'host including setup and mutation controls'
     elif workload == 'collection-attributes':
         page_label, host_label = 'page data-noise writes and tail and length checks (zero = below clock resolution)', 'host including setup and mutation controls'
+    elif workload == 'selected-index':
+        page_label, host_label = 'page phase sum (zero = below clock resolution)', 'host including setup and order checks'
     elif workload == 'radio-selection':
         page_label, host_label = 'page selections and checks', 'host including setup, deselection and removal'
     elif workload in ('meter-updates', 'meter-clamped'):
@@ -8084,7 +8145,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                     measure(evaluate, warmup=True)
                 elif workload == 'evaluations':
                     evaluations(evaluate, 20)
-                elif workload in COLLECTION_KEYS:
+                elif workload in COLLECTION_KEYS or workload == 'selected-index':
                     measure(evaluate, warmup=True)
                 elif workload in ('token-noops', 'token-reads', 'token-writes', 'sparse-iterator', 'collection-ends', 'collection-attributes', 'radio-selection', 'meter-updates', 'meter-clamped', 'table-section-rows', 'table-section-rows-retained', 'matrix-dictionary', 'slot-flatten', 'slot-wide', 'slot-bulk', 'caret-rects'):
                     measure(evaluate, warmup=True)
@@ -8321,6 +8382,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
     labels = [label + ' ms' for label in (page_label, host_label, *phases)]
     if workload == 'range-strings':
         labels.extend(f'{key} µs/call' for key in RANGE_BATCHES)
+    if workload == 'selected-index':
+        labels.extend(('mixed writes and reads ms', 'steady tail ms', 'steady empty ms', 'steady head ms'))
     if workload in NODE_BATCHES:
         labels.extend(f'{key} ({calls:,} calls) ms' for key, (calls, _) in NODE_BATCHES[workload].items())
     labels.extend(('warm RSS MiB', 'loaded RSS MiB', 'RSS change MiB'))
@@ -8361,6 +8424,8 @@ if __name__ == '__main__':
                            help='read 4,096 class matches from alternating ends inward, timing indexed identity and length checks; verify bounds and mutations outside page timing')
     workloads.add_argument('--collection-attributes', dest='workload', action='store_const', const='collection-attributes',
                            help='write data-noise 4,096 times on a nonmatching b, checking class collection tail identity and length after each write; verify bounds and mutations outside page timing')
+    workloads.add_argument('--selected-index', dest='workload', action='store_const', const='selected-index',
+                           help='check selectedIndex after writes and during steady tail, empty and head reads')
     workloads.add_argument('--radio-selection', dest='workload', action='store_const', const='radio-selection',
                            help='cycle through a required radio group, checking selection and validity')
     workloads.add_argument('--meter-updates', dest='workload', action='store_const', const='meter-updates',
