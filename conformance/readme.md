@@ -683,6 +683,26 @@ The host timer also includes setup, transport and checks of node order, old
 children and range endpoints. RSS covers the process tree after the checks,
 with nodes and ranges still held. It measures neither growth nor peak memory.
 
+To [compare NodeIterator removal costs](../docs/benchmarks.md#idle-nodeiterators-can-skip-removal-notifications),
+use two matched release renderers and Python Playwright with Chromium installed:
+
+```sh
+python3 conformance/compare_node_iterator.py "$before" "$after" --smoke
+python3 conformance/compare_node_iterator.py "$before" "$after" >iterators.jsonl 2>iterators.txt
+```
+
+Smoke runs one full-size ABC round without a comparison. The full run uses all
+six engine orders once, launching fresh processes for A, B and Chromium (C).
+Each process times 8,192 remove/append pairs on the last child of a detached
+fragment, first without iterators, then with the same 1,024 iterators idle,
+on the first child and reset to the root. Checks outside the timer verify the
+tree and cursor positions after each batch, then re-entry and a second reset.
+After one warmup per state, JSONL records five page times and their median in
+milliseconds. The summary gives medians across rounds, paired B/A ratios by
+launch order and the number of rounds where B was faster. No speed threshold
+determines success. Keep build flags and hardware matched and record them
+separately. The runner checks binary hashes, not build provenance.
+
 To [compare indexed NodeList checks](../docs/benchmarks.md#indexed-nodelist-checks-reuse-the-binding),
 pass two different release renderers. The third engine is Playwright Chromium:
 

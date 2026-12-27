@@ -718,6 +718,19 @@ The [fragment comparison](../conformance/readme.md#compare-synchronous-page-work
 
 **Chromium still finished the whole workload faster.** In the first case, setup, transport, moves and checks together took 131.93 ms before, 112.16 ms after and 30.11 ms in Chromium. The candidate's median paired renderer RSS change stayed within 0.3 MiB of baseline in all six cases. These are retained snapshots, not peak memory. Chromium's process tree includes its browser and helpers.
 
+### Idle NodeIterators can skip removal notifications
+
+Removing and appending a sibling 8,192 times took **about 89% less time** with 1,024 idle iterators or iterators reset to the root. Removing a descendant cannot move a cursor at the root. The candidate starts tracking when traversal reaches a descendant and keeps tracking during filter callbacks. Active cursors still need removal notifications.
+
+| Retained cursors | Before (ms) | Candidate (ms) | Median paired B/A | Candidate faster |
+|---|---:|---:|---:|---:|
+| None | 4.610 | 4.665 | 1.008 | 3/6 |
+| Idle, before the root | 42.955 | 4.585 | 0.107 | 6/6 |
+| Active, after the first child | 45.650 | 45.585 | 0.998 | 4/6 |
+| Reset, after the root | 42.835 | 4.640 | 0.108 | 6/6 |
+
+These are medians of six alternating AB/BA release pairs on an M1 Pro running macOS 26.5.1 (SHA-256 prefixes `952d9b831913` and `dcaa1468adb7`). The [comparison runner](../conformance/readme.md#compare-synchronous-page-work) uses the same page workload and adds Chromium as a reference. The table covers RV8 only. It measures steady-state edits on a detached fragment, excluding cursor creation, traversal, the reset itself and validation. It says nothing about wrapper reclamation or page load time.
+
 ### Indexed NodeList checks reuse the binding
 
 When `index in list` succeeds, RV8 now reuses the native binding it already found to read the property's flags. Successful lookups took **12.2% less time** across matched pairs. Misses took **2.3% longer**. Chromium still led in every case below.
