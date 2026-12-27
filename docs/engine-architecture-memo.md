@@ -40,4 +40,4 @@ RV8 owns the V8 integration, page execution and host API. It uses a pinned fork 
 - Run each Servo test in its own process. `test_servo_host_navigate` now checks that its child ran.
 - Find out why a navigation does not complete in the same process after a page is stuck in script. Until then the host replaces the `viewportd` process.
 - Check a full multi-process navigation on Linux. Wire up or remove the unused `single-process` feature.
-- Measure startup through the first painted frame across platforms. The current [benchmarks](benchmarks.md) start after navigation and do not measure paint.
+- Measure startup through the first painted frame across platforms. The [attribute benchmarks](benchmarks.md#creating-attribute-nodes-adds-to-the-navigation-gap) time navigation in a running renderer, but do not isolate first paint.

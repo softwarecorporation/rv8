@@ -640,7 +640,7 @@ python3 conformance/compare_numbers.py numbers.jsonl 2>numbers-replay.txt
 python3 conformance/compare_numbers.py "$after" chromium >numbers-chromium.jsonl
 ```
 
-The runner alternates launch order across 12 pairs. It checks numeric boundaries,
+The runner repeats `AB BA BA AB` three times. It checks numeric boundaries,
 receiver errors and live mutations in the page and host worlds before and after
 navigation. The Playwright references (`chromium`, `webkit`, `firefox`) run the
 page controls only. Each case warms up with 16,384 reads, then records four
@@ -661,8 +661,8 @@ Each of eight pairs uses fresh processes. The runner checks the complete text
 or box width on every iteration. The one-span fixture also tests edits, repeated
 writes and unrelated attribute changes. `--smoke` checks two pairs without a
 timing summary. Replay reports hidden line breaks separately and rejects a
-regression from an already corrected baseline. A zero-duration Chromium box
-control gets no timing comparison.
+regression from an already corrected baseline. Zero times suppress the comparison
+for Chromium `attrbox` or `samebox`. All other zero times fail validation.
 
 To [compare class token reads](../docs/benchmarks.md#small-class-lists-avoid-interning-long-queries),
 use Python 3.10 or newer. A single renderer runs the untimed checks. Use two
@@ -679,7 +679,8 @@ first in an AB, BA, BA, AB cycle. The runner checks 7,168 results per process,
 including live HTML and SVG edits, lone surrogates and calls that mutate the
 list during argument conversion. It rotates the order of 20 cases, warms up
 each with 4,000 calls and checks every result in the timed 100,000 calls.
-Replay checks the schedule and counts. Keep the binary revisions separately.
+Replay checks the schedule, timings and declared call count. Only live runs verify
+correct results. Keep the binary revisions separately.
 
 To [compare native receiver lookups](../docs/benchmarks.md#two-cached-receivers-help-when-getters-switch-between-nodes),
 use two matched release renderers and Playwright Chromium on macOS. Run the
@@ -777,8 +778,9 @@ covers rows, `--row-phases` and `--evaluations`.
 Alternatively, use `--baseline /path/to/older-renderer` to alternate two RV8
 builds for ten pairs without Playwright. Copy the older release binary before
 rebuilding and use the same build settings for both.
-Each engine creates and reads back 5,000 rows after a 500-row warmup, in five
-fresh processes. Add `--indexed` to instead read the warmup rows from a static
+Each round starts a fresh process per engine (five rounds with references, ten
+with `--baseline`). Each process creates and reads back 5,000 rows after a
+500-row warmup. Add `--indexed` to instead read the warmup rows from a static
 NodeList 3,000 times. Each read must match the corresponding element from
 the parent's children. Use `--strings` to read the attribute and text of each
 warmup row 100 times, checking all 100,000 results against expected strings.
@@ -1104,7 +1106,7 @@ after the mutations. Warmup uses a separate 1,000-element fragment with 100
 timed reads and the same mutation checks, then releases its closure without
 forcing garbage collection. Loaded RSS retains the measured fragment's 999
 remaining elements and a reference to the removed original element.
-For example, run `PLAYWRIGHT_BROWSERS_PATH="$PWD/.amp/in/engines" python3 conformance/compare.py target/release/rv8-conformance-renderer --fragment-ids --engines chromium webkit firefox`.
+For example, run `python3 conformance/compare.py target/release/rv8-conformance-renderer --fragment-ids --engines chromium webkit firefox`.
 Short page times can fall within one browser clock tick and report zero.
 
 Use `--images` for 50 warmup and 1,000 timed detached `new Image(width, height)`

@@ -500,7 +500,7 @@ The same paired run on an M5 Pro compiling several engine builds showed no consi
 
 When a Web IDL callback declares an `undefined` return, RV8 can [discard the result inside V8](https://github.com/softwarecorporation/servo/commit/6d03458adc3a54309e38b0463bedf655e848ac84). This avoids retaining native handles for objects that script returns and the browser ignores. Callbacks that use their results, including `onclick` cancellation and promises, still receive them.
 
-The [listener comparison](../conformance/readme.md#compare-synchronous-page-work) ran 12 paired release rounds on an M1 Pro with macOS 26.5.1. Each dispatch called eight functions on a detached element. A fresh object per callback took **31.44% less time** at the paired median (range 24.57–35.32%). Renderer CPU time fell 32.35%. Chromium still took less than half as long as RV8 in this case.
+The [listener comparison](../conformance/readme.md#compare-synchronous-page-work) ran 12 paired release rounds on an M1 Pro with macOS 26.5.1. In the four cases below, each dispatch called eight functions on a detached element. A fresh object per callback took **31.44% less time** at the paired median (range 24.57–35.32%). Renderer CPU time fell 32.35%. Chromium still took less than half as long as RV8 in this case.
 
 | Return value, median µs per dispatch | Before | After | Chromium 151 | Pairs faster |
 | --- | ---: | ---: | ---: | ---: |
