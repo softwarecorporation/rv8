@@ -5148,6 +5148,32 @@ mod tests {
     }
 
     #[test]
+    fn lazy_images_preserve_the_pages_observer_globals() -> Result<(), String> {
+        let mut renderer = ServoRenderer::new(800, 600)?;
+        renderer.navigate("data:text/html,<body></body>")?;
+        renderer.evaluate_script_sync(
+            r#"(() => {
+                const observer = window.IntersectionObserver;
+                const entry = window.IntersectionObserverEntry;
+                const image = new Image();
+                image.loading = 'lazy';
+                image.onload = () => window.observerCheck = [image.naturalWidth,
+                    window.IntersectionObserver === observer,
+                    window.IntersectionObserverEntry === entry].join();
+                image.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
+                document.body.appendChild(image);
+                return 'started';
+            })()"#,
+        )?;
+        wait_for_page_value(
+            &mut renderer,
+            "window.observerCheck",
+            "1,true,true",
+            "lazy image load preserves the original observer globals",
+        )
+    }
+
+    #[test]
     fn shared_image_loads_preserve_events_and_decodes() -> Result<(), String> {
         let mut renderer = ServoRenderer::new(800, 600)?;
         renderer.navigate("data:text/html,<body></body>")?;
