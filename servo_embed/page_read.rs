@@ -259,13 +259,21 @@ pub const SCRIPT: &str = r#"function (width, height) {
     var collectName = item && item.name === undefined && (row || range);
     if (collectName) collector = {row: row, text: ''};
     if (collector && (items.length >= MAX || checkOnly || sensitive || element.hasAttribute('hidden') ||
-        clean(element.getAttribute('aria-hidden')).toLowerCase() === 'true' ||
-        !Element.prototype.checkVisibility.call(element, {visibilityProperty: true}))) collector = null;
+        clean(element.getAttribute('aria-hidden')).toLowerCase() === 'true')) collector = null;
+    // A contents wrapper has no box. A hidden box suppresses its own text,
+    // but descendants can override visibility.
+    var directText = true;
+    if (collector) {
+      var style = getComputedStyle(element);
+      if (style.display !== 'contents' && (!Element.prototype.checkVisibility.call(element) ||
+          (style.display !== 'inline' && style.contentVisibility === 'hidden'))) collector = null;
+      directText = style.visibility === 'visible';
+    }
     for (var child = collector ? element.firstChild : element.firstElementChild; child && items.length < MAX;
          child = collector ? child.nextSibling : child.nextElementSibling) {
       if (checkOnly && (!naming || sensitive)) break;
       if (collector && child.nodeType !== 1) {
-        if (child.nodeType === 3 && collector.text.length <= 200)
+        if (directText && child.nodeType === 3 && collector.text.length <= 200)
           collector.text = (collector.text + child.nodeValue).replace(/\s+/g, ' ').trimStart().slice(0, 201);
         continue;
       }

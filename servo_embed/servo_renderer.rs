@@ -2130,7 +2130,8 @@ mod tests {
         renderer.navigate(concat!(
             "data:text/html,<!doctype html><ol reversed start=8>",
             "<li role=listitem>Oslo <span hidden>Cancelled</span><ul>",
-            "<li role=listitem>Berlin <button>Book</button></li></ul></li>",
+            "<li role=listitem><span style='display:contents'>Berlin </span>",
+            "<span style='visibility:hidden'>Cancelled<button disabled style='visibility:visible'>Book</button></span></li></ul></li>",
             "<li hidden value=70>Private</li><li role=listitem value=4>Rome</li>",
             "<li role=listitem>Paris<textarea>Draft</textarea></li></ol>"
         ))?;
@@ -2141,7 +2142,7 @@ mod tests {
             [
                 ("ol:1/li:1", "Oslo"),
                 ("ol:1/li:1/ul:1/li:1", "Berlin Book"),
-                ("ol:1/li:1/ul:1/li:1/button:1", "Book"),
+                ("ol:1/li:1/ul:1/li:1/span:2/button:1", "Book"),
                 ("ol:1/li:3", "Rome"),
                 ("ol:1/li:4", ""),
                 ("ol:1/li:4/textarea:1", ""),
