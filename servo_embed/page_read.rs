@@ -352,17 +352,21 @@ pub const SCRIPT: &str = r#"function (width, height) {
       /^(div|li|span|button|a)$/.test(tag);
   }
 
+  function customHeading(tag, role) {
+    return role === 'heading' && /^(div|li|span|p|section)$/.test(tag);
+  }
+
   function addItem(element, tag, role, settings) {
     var landmark = role === 'navigation' || role === 'main';
     var container = settings || commandGroup(role) || role === 'dialog' || role === 'alertdialog';
     var result = (tag === 'output' && role === 'status') ||
       (tag === 'progress' && role === 'progressbar') || (tag === 'meter' && role === 'meter');
-    var heading = role === 'heading' && /^h[1-6]$/.test(tag);
+    var heading = role === 'heading' && (/^h[1-6]$/.test(tag) || customHeading(tag, role));
     var action = (role === 'button' && (tag === 'summary' || tag === 'button' ||
       (tag === 'input' && BUTTON_TYPES[element.type]))) ||
       (role === 'link' && tag === 'a' && element.hasAttribute('href')) ||
       (role === 'switch' && /^(div|span|button)$/.test(tag)) || menuItem(tag, role);
-    var defer = landmark || result || container;
+    var defer = landmark || result || container || customHeading(tag, role);
     if (defer && items.length + deferred.length >= MAX) return;
     if (container && (Element.prototype.closest.call(element, 'dialog:not([open]),[hidden],[aria-hidden="true" i]') ||
         getComputedStyle(element).contentVisibility === 'hidden')) return;
@@ -390,7 +394,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
     };
     if (role === 'tab') (tabs ??= new WeakMap()).set(element, item);
     if (role === 'tabpanel' && element.hasAttribute('aria-labelledby')) panels.push({element, item});
-    // Containers and results should not displace controls at the read limit.
+    // Deferred items should not displace controls at the read limit.
     if (defer) deferred.push({index: items.length + deferred.length, item: item});
     else items.push(item);
     return item;
@@ -440,7 +444,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
     // Only finish the last item's own name. Ancestors must still stop at MAX.
     var finish = items.length === MAX && (item ? item.name === undefined || group : naming);
     if (finish && host) sensitive = true;
-    var heading = item && role === 'heading' && /^h[1-6]$/.test(tag);
+    var heading = item && role === 'heading' && (/^h[1-6]$/.test(tag) || customHeading(tag, role));
     var option = customChoice(tag, role) || (role === 'option' && /^(div|li|span)$/.test(tag));
     var toggle = role === 'switch' && /^(div|span|button)$/.test(tag);
     var menu = item && menuItem(tag, role);
@@ -522,7 +526,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
       item.name = sensitive || insideEditor(element) ? '' :
         (collectName ? truncate(collector?.text.trim() || '') :
           textName(element, tag, item, visibleText ? collector?.text || '' : undefined)).toWellFormed();
-    if (parentGroup && heading && !element.closest('[hidden]') && !insideEditor(element)) {
+    if (parentGroup && heading && /^h[1-6]$/.test(tag) && !element.closest('[hidden]') && !insideEditor(element)) {
       parentGroup.count++;
       parentGroup.name = item.name;
     }
@@ -576,8 +580,9 @@ pub struct PageItem {
     /// Textareas and text/search inputs with textbox or searchbox roles prefer direct
     /// visible aria-labelledby text, then aria-label, associated labels and placeholder.
     /// ARIA textboxes and searchboxes never supply their contents as fallback names.
-    /// Native headings, disclosure summaries, buttons and links prefer direct visible
-    /// aria-labelledby text over aria-label and their usual fallback names.
+    /// Native headings, headings on div, li, span, p or section, disclosure summaries,
+    /// buttons and links prefer direct visible aria-labelledby text over aria-label
+    /// and their usual fallback names.
     /// Tabs, tablists and tabpanels prefer visible aria-labelledby text, then aria-label.
     /// Panels can use a reported tab's name. Only tabs fall back to their contents.
     /// Switches on div, span and button prefer visible references, then aria-label,

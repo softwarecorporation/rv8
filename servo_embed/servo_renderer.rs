@@ -2647,6 +2647,30 @@ mod tests {
         assert_eq!(read.items[498].path, "output:499");
         assert_eq!(read.items[499].name, "Save");
 
+        // Custom section headings use visible names without crowding out actions.
+        renderer.evaluate_script_sync(r#"(() => {
+            document.body.innerHTML = `<span id=a>Markets</span><output id=b>123</output>
+                <span contenteditable id=c>Draft</span>
+                <h2 aria-labelledby='c a b' aria-label=Other>Title</h2>
+                <div role=heading aria-level=2 aria-labelledby='c a b' aria-label=Other>Title</div>
+                <span role=heading aria-level=2>Top <b>stories</b><i hidden>Draft</i></span>
+                <div aria-hidden=true><div role=heading>Mirror</div></div>
+                <div contenteditable><div role=heading>Draft</div></div>
+                <div role=heading>Price <output>123</output></div>`;
+        })()"#)?;
+        let read = renderer.read_page()?;
+        let headings: Vec<_> = read.items.iter().filter(|i| i.role == "heading")
+            .map(|i| i.name.as_str()).collect();
+        assert_eq!(headings, ["Markets", "Markets", "Top stories", "", ""]);
+        renderer.evaluate_script_sync(r#"(() => {
+            document.body.innerHTML = '<style>div,button{position:fixed;top:0;left:0}</style>' +
+                '<div role=heading aria-level=2>Section</div>'.repeat(500) + '<button>Continue</button>';
+        })()"#)?;
+        let read = renderer.read_page()?;
+        assert_eq!(read.items.len(), 500);
+        assert_eq!(read.items[498].path, "div:499");
+        assert_eq!(read.items[499].name, "Continue");
+
         // Heading references share the output budget, not its wrapping-label spacing.
         renderer.evaluate_script_sync(r#"(() => {
             document.body.innerHTML = `<style>*{margin:0;font:16px/20px sans-serif}</style>
