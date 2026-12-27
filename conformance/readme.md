@@ -237,7 +237,10 @@ checks the frame, blocker and result requests, including the control frame
 where the test supplies one. An empty result from a missing frame cannot pass.
 
 The runner serves the vendored files on `127.0.0.1` and starts a fresh RV8
-renderer per page. To distinguish engine differences from server limitations,
+renderer per page. It sets `HOST_FILE` only for these renderers so `localhost`
+connects to the IPv4 listener. Pages keep their `http://localhost` origin.
+The runner removes the temporary mapping when the suite ends.
+To distinguish engine differences from server limitations,
 use `--reference chromium`, `--reference webkit` or `--reference firefox` with
 Python Playwright and its matching browser installed. Each page gets a new
 browser context. Both paths supply the vendor hook `/resources/testharnessreport.js`

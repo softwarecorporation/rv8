@@ -18,6 +18,7 @@ from html import escape
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
@@ -3356,9 +3357,9 @@ def key_actions(command, deadline):
             time.sleep(remaining)
 
 
-def run(url, timeout, renderer, max_rss_mib):
+def run(url, timeout, renderer, max_rss_mib, hosts):
     with subprocess.Popen([renderer], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                          env={**os.environ, 'RV8_LOAD_TIMEOUT_SECS': str(timeout)},
+                          env={**os.environ, 'HOST_FILE': str(hosts), 'RV8_LOAD_TIMEOUT_SECS': str(timeout)},
                           text=True, encoding='utf-8', bufsize=0) as child:
         # Bound even a blocked Navigate or Evaluate, not just the polling loop.
         deadline = time.monotonic() + timeout
@@ -3734,6 +3735,11 @@ done();'''.encode()
             driver = stack.enter_context(sync_playwright())
             browser = stack.enter_context(getattr(driver, args.reference).launch(headless=True))
             print(args.reference, browser.version)
+        else:
+            # Keep the localhost origin but connect to the fixture's actual listener.
+            # An IPv6 attempt can connect to itself when ephemeral ports coincide.
+            hosts = Path(stack.enter_context(TemporaryDirectory())) / 'hosts'
+            hosts.write_text(f'{server.server_address[0]} localhost\n', encoding='ascii')
         server.generated = generated
         server.generated_headers = generated_headers
         server.module_keys = set()
@@ -3759,7 +3765,7 @@ done();'''.encode()
                 if args.reference:
                     result = run_reference(url, timeout, browser)
                 else:
-                    result = run(url, timeout, args.renderer, args.max_rss_mib or 768)
+                    result = run(url, timeout, args.renderer, args.max_rss_mib or 768, hosts)
                 if (preload or subgraph or expected) and result['status'] == 'OK' and result['tests'] and all(
                         status == 'Pass' for status, _, _ in result['tests']):
                     if preload:
