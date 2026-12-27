@@ -67,6 +67,10 @@ pub const SCRIPT: &str = r#"function (width, height) {
     return false;
   }
 
+  function customChoice(tag, role) {
+    return (role === 'checkbox' || role === 'radio') && /^(div|li|span)$/.test(tag);
+  }
+
   function nameOf(element, tag, role) {
     if ((role === 'textbox' || role === 'searchbox') &&
         (tag === 'textarea' || (tag === 'input' && (element.type === 'text' || element.type === 'search')))) {
@@ -77,6 +81,8 @@ pub const SCRIPT: &str = r#"function (width, height) {
       var label = labelName(element, tag === 'input' && (element.type === 'range' || element.type === 'number'));
       if (label) return label;
     }
+    if (customChoice(tag, role))
+      return labelName(element, false) || truncate(clean((element.getAttribute('aria-label') || '').slice(0, 512))) || null;
     if ((role === 'option' || role === 'group' || role === 'treeitem') && /^(div|li|span)$/.test(tag)) {
       var choice = labelName(element, false) || clean(element.getAttribute('aria-label'));
       // A group contains choices, not its own fallback label.
@@ -412,7 +418,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
     var finish = items.length === MAX && (item ? item.name === undefined || group : naming);
     if (finish && host) sensitive = true;
     var heading = item && role === 'heading' && /^h[1-6]$/.test(tag);
-    var option = role === 'option' && /^(div|li|span)$/.test(tag);
+    var option = customChoice(tag, role) || (role === 'option' && /^(div|li|span)$/.test(tag));
     var toggle = role === 'switch' && /^(div|span|button)$/.test(tag);
     var menu = item && menuItem(tag, role);
     var tree = role === 'treeitem' && /^(div|li|span)$/.test(tag);
@@ -550,8 +556,8 @@ pub struct PageItem {
     /// Menu items (including checkbox and radio items) on div, li, span, button and a
     /// use the same priority, excluding nested menus from their visible contents.
     /// Treeitems on div, li and span follow that priority, excluding nested groups.
-    /// ARIA options and groups on div, li and span prefer visible references, then
-    /// aria-label. Only options fall back to visible text within the element.
+    /// ARIA options, checkboxes, radios and groups on div, li and span prefer visible
+    /// references, then aria-label. All except groups fall back to visible text.
     /// Navigation and main landmarks prefer direct visible aria-labelledby text from
     /// non-landmarks, then aria-label. Their contents are not a fallback name.
     pub name: String,

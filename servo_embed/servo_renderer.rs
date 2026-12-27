@@ -2398,6 +2398,15 @@ mod tests {
         let names: Vec<_> = read.items.iter().map(|item| item.name.as_str()).collect();
         assert_eq!(names, ["Places", "", "South", "West", "West South", "Shown"]);
         renderer.navigate(concat!(
+            "data:text/html,<!doctype html><span id=a>News</span>",
+            "<div role=checkbox aria-labelledby=a aria-label=Other>Raw</div>",
+            "<li role=radio>Wi<b>Fi</b><i hidden>Hidden</i></li>",
+            "<span role=checkbox>Draft<b contenteditable>Private</b></span>"
+        ))?;
+        let read = renderer.read_page()?;
+        let names: Vec<_> = read.items.iter().map(|item| item.name.as_str()).collect();
+        assert_eq!(names, ["News", "WiFi", ""]);
+        renderer.navigate(concat!(
             "data:text/html,<!doctype html><span id=a>Airplane</span>",
             "<button role=switch aria-labelledby='a a' aria-label=Backup>Toggle</button>",
             "<div role=switch>Wi<b>Fi</b><span hidden>Hidden</span></div>",
