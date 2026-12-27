@@ -6499,6 +6499,53 @@ def unlink_selection(evaluate, count=2048):
     return page_ms, elapsed
 
 
+def article_edits(evaluate, count=96):
+    start = time.perf_counter()
+    result = evaluate('''(count => {
+        const article = document.body.appendChild(document.createElement('article'));
+        article.contentEditable = 'true';
+        const edits = [];
+        for (let i = 1; i <= count; ++i) {
+            const p = article.appendChild(document.createElement('p'));
+            p.textContent = `Day ${i}: At dawn, crew ${i} crossed the estuary by ferry. ` +
+                'Near the café they recorded water levels and mapped the reed beds before sunset.';
+            for (const phrase of ['reed beds', 'water levels', 'estuary', `crew ${i}`]) {
+                const offset = p.firstChild.data.indexOf(phrase);
+                edits.push([p.firstChild, offset, offset + phrase.length]);
+            }
+        }
+        article.focus();
+        const selection = getSelection();
+        const start = performance.now();
+        for (const [text, from, to] of edits) {
+            selection.setBaseAndExtent(text, from, text, to);
+            const mark = document.createElement('mark');
+            mark.appendChild(selection.getRangeAt(0).cloneContents());
+            text.splitText(to);
+            const middle = text.splitText(from);
+            text.parentNode.replaceChild(mark, middle);
+            selection.setBaseAndExtent(mark.firstChild, 0, mark.firstChild, to - from);
+        }
+        const elapsed = performance.now() - start;
+        const last = article.lastChild.querySelector('mark').firstChild;
+        const check = [elapsed, article.innerHTML, selection.rangeCount, selection.toString(),
+            selection.anchorNode === last, selection.anchorOffset, selection.focusNode === last, selection.focusOffset];
+        selection.removeAllRanges();
+        article.remove();
+        return JSON.stringify(check);
+    })(''' + str(count) + ')')
+    page_ms, html, *selection = json.loads(result)
+    expected = ''.join(
+        f'<p>Day {i}: At dawn, <mark>crew {i}</mark> crossed the <mark>estuary</mark> by ferry. '
+        'Near the café they recorded <mark>water levels</mark> and mapped the <mark>reed beds</mark> before sunset.</p>'
+        for i in range(1, count + 1))
+    phrase = f'crew {count}'
+    if (html != expected or selection != [1, phrase, True, 0, True, len(phrase)]
+            or not (page_ms > 0 or (count == 8 and page_ms == 0))):
+        raise RuntimeError(f'invalid article: markup={html == expected}, selection={selection}, ms={page_ms}')
+    return page_ms, (time.perf_counter() - start) * 1000
+
+
 def range_clone(evaluate, warmup=False):
     start = time.perf_counter()
     result = evaluate('''(warmup => {
@@ -7915,6 +7962,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'unlink-selection': ('16 checked single-link selections before 2,048 unrelated spans and an untouched link', unlink_selection),
         'editing-deletes': ('64 backward deletions after 8,192 accented letters with final layout', editing_deletes),
         'selection-font': ('64 alternating checked font queries after 1,024 unrelated spans', selection_font),
+        'article-edits': ('384 highlights in 96 editable paragraphs', article_edits),
         'range-clone': ('clone two middle children among 2,048 detached siblings; compare µs/call', range_clone),
         'range-delete': ('16 checked two-node deletions near the start of 2,048 siblings', range_delete),
         'range-tail': ('4,096 last-child removals with a live Range endpoint check each time', range_tail),
@@ -8118,6 +8166,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'unlink-selection': '16 selections before 320 unrelated spans in a separate host',
               'editing-deletes': '64 deletions after 320 accented letters in a separate host',
               'selection-font': '64 queries after 320 unrelated spans in a separate host',
+              'article-edits': '32 highlights in a separate eight-paragraph article',
               'range-clone': 'two clones and boundary checks on a separate 2,048-child tree',
               'range-delete': '16 deletions on a separate 320-node fragment',
               'range-tail': '320 checked removals from a separate fragment',
@@ -8325,6 +8374,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         page_label, host_label = 'page selections, unlinks and checks', 'host including setup, content checks and removal'
     elif workload == 'selection-font':
         page_label, host_label = 'page selections and checked font queries', 'host including setup, layout, selection check and removal'
+    elif workload == 'article-edits':
+        page_label, host_label = 'page highlights', 'host including setup, checks, transfer and removal'
     elif workload == 'editing-deletes':
         page_label, host_label = 'page deletions, events and final layout', 'host including setup, content and caret checks and removal'
     elif workload == 'range-clone':
@@ -8540,6 +8591,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                     evaluate("document.querySelector('main').textContent = ''; delete window.compareFormValues")
                 elif workload in ('range-order', 'range-delete', 'range-tail', 'editing-spaces', 'editing-deletes', 'unlink-selection', 'selection-font'):
                     measure(evaluate, 320)
+                elif workload == 'article-edits':
+                    measure(evaluate, 8)
                 elif workload == 'editable-reads':
                     measure(evaluate, 2048)
                 elif workload in ('block-depth', 'block-width'):
@@ -8951,6 +9004,8 @@ if __name__ == '__main__':
                            help='unlink individual selections at the start of a large editing host')
     workloads.add_argument('--selection-font', dest='workload', action='store_const', const='selection-font',
                            help='query the first selected font near the end of a wide editing host')
+    workloads.add_argument('--article-edits', dest='workload', action='store_const', const='article-edits',
+                           help='highlight selected phrases in a connected editable article')
     workloads.add_argument('--editing-deletes', dest='workload', action='store_const', const='editing-deletes',
                            help='delete 64 characters in a long editable run and force final layout')
     workloads.add_argument('--range-clone', dest='workload', action='store_const', const='range-clone',

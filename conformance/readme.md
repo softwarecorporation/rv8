@@ -1417,6 +1417,18 @@ python3 conformance/compare.py "$after" --range-clone --baseline "$before"
 python3 conformance/compare.py "$after" --range-clone --engines chromium firefox webkit
 ```
 
+`--article-edits` highlights four phrases in each of 96 editable paragraphs.
+The page timer covers selection, cloning, splitting text, replacing each phrase
+with a `mark` and selecting its contents. The host timer also covers setup,
+removal, transfer and checks of the full markup and final selection. Warmup uses
+eight separate paragraphs. RSS is sampled after removal, not at peak usage.
+This measures scripted edits, not keystrokes or paint.
+
+```sh
+python3 conformance/compare.py "$after" --article-edits --baseline "$before"
+python3 conformance/compare.py "$after" --article-edits --engines chromium firefox webkit
+```
+
 `--textarea-values` assigns the same 64 KiB multiline string to a detached
 textarea 200 times. The harness checks that a backward selection survives,
 that the first write sets the dirty flag, and that a changed last character
