@@ -24,6 +24,8 @@ pub const SCRIPT: &str = r#"function (width, height) {
     if (role) return String(role).trim().toLowerCase().toWellFormed();
     if (tag === 'a') return element.hasAttribute('href') ? 'link' : '';
     if (tag === 'button') return 'button';
+    if (tag === 'progress') return 'progressbar';
+    if (tag === 'meter') return 'meter';
     if (tag === 'fieldset') return 'group';
     if (tag === 'summary' && element.matches('details > summary:first-of-type')) return 'button';
     if (tag === 'textarea') return 'textbox';
@@ -59,6 +61,8 @@ pub const SCRIPT: &str = r#"function (width, height) {
   function nameOf(element, tag) {
     var name = clean(element.getAttribute('aria-label'));
     if (name) return name;
+    // A native gauge's children are fallback content, not the displayed label.
+    if (tag === 'progress' || tag === 'meter') return '';
     if (tag === 'img') return clean(element.getAttribute('alt'));
     if (tag === 'input') {
       if (element.type === 'image') {
@@ -203,14 +207,17 @@ pub const SCRIPT: &str = r#"function (width, height) {
     return items[items.length - 1];
   }
 
-  function visit(element, shadow, naming, scan, legend) {
+  function visit(element, shadow, naming, scan, collector) {
     if (scan && checked?.has(element)) return checked.get(element);
     branch.push(element);
     var sensitive = false;
     if (!shadow) {
       var tag = element.tagName.toLowerCase();
-      sensitive = naming && (tag === 'textarea' || tag === 'datalist' || tag === 'option' || editor(element));
+      sensitive = naming && (tag === 'textarea' || tag === 'datalist' || tag === 'option' ||
+          tag === 'progress' || tag === 'meter' || editor(element));
       var role = !scan && roleOf(element, tag);
+      var range = role && /^(progressbar|meter|slider|spinbutton|scrollbar)$/.test(role);
+      if (naming && range && element.firstElementChild) sensitive = true;
       var item = role && addItem(element, tag, role);
       var group = item && tag === 'fieldset' && item.name === undefined;
       if (group) item.name = '';
@@ -227,16 +234,20 @@ pub const SCRIPT: &str = r#"function (width, height) {
     // Names use DOM textContent, including unassigned children and replaced
     // fallback. Check that text separately without emitting it as controls.
     var checkOnly = scan || host || !!assigned?.length;
-    // Collect visible text during the legend's own visit, never from the fieldset.
-    if (legend && (items.length >= MAX || checkOnly || sensitive || element.hasAttribute('hidden') ||
+    // A nested list describes its own rows, not the enclosing item's label.
+    if (collector?.row && (tag === 'ol' || tag === 'ul' || role === 'list')) collector = null;
+    var row = tag === 'li' && role === 'listitem';
+    var collectName = item && item.name === undefined && (row || range);
+    if (collectName) collector = {row: row, text: ''};
+    if (collector && (items.length >= MAX || checkOnly || sensitive || element.hasAttribute('hidden') ||
         clean(element.getAttribute('aria-hidden')).toLowerCase() === 'true' ||
-        !Element.prototype.checkVisibility.call(element, {visibilityProperty: true}))) legend = null;
-    for (var child = legend ? element.firstChild : element.firstElementChild; child && items.length < MAX;
-         child = legend ? child.nextSibling : child.nextElementSibling) {
+        !Element.prototype.checkVisibility.call(element, {visibilityProperty: true}))) collector = null;
+    for (var child = collector ? element.firstChild : element.firstElementChild; child && items.length < MAX;
+         child = collector ? child.nextSibling : child.nextElementSibling) {
       if (checkOnly && (!naming || sensitive)) break;
-      if (legend && child.nodeType !== 1) {
-        if (child.nodeType === 3 && legend.text.length <= 200)
-          legend.text = (legend.text + child.nodeValue).replace(/\s+/g, ' ').trimStart().slice(0, 201);
+      if (collector && child.nodeType !== 1) {
+        if (child.nodeType === 3 && collector.text.length <= 200)
+          collector.text = (collector.text + child.nodeValue).replace(/\s+/g, ' ').trimStart().slice(0, 201);
         continue;
       }
       if (group && child.tagName === 'LEGEND') {
@@ -244,7 +255,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
         var label = insideEditor(child) ? null : {text: ''};
         if (visit(child, false, true, checkOnly, label)) sensitive = true;
         else if (label && items.length < MAX) item.name = truncate(label.text.trim()).toWellFormed();
-      } else if (visit(child, false, naming && !sensitive, checkOnly, legend)) sensitive = true;
+      } else if (visit(child, false, naming && !sensitive, checkOnly, collector)) sensitive = true;
     }
     if (host) {
       if (naming && !sensitive) {
@@ -272,7 +283,8 @@ pub const SCRIPT: &str = r#"function (width, height) {
     if (child && items.length >= MAX) sensitive = true;
     if (scan) (checked ??= new WeakMap()).set(element, sensitive);
     if (item && item.name === undefined)
-      item.name = sensitive || insideEditor(element) ? '' : textName(element, tag, role).toWellFormed();
+      item.name = sensitive || insideEditor(element) ? '' :
+        (collectName ? truncate(collector?.text.trim() || '') : textName(element, tag, role)).toWellFormed();
     if (positions.length === branch.length) {
       // Page getters can reparent a group after we've reused its path.
       var origin = projected?.get(element);
@@ -294,7 +306,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct PageItem {
     /// `link`, `button`, `textbox`, `checkbox`, `radio`, `combobox`, `listbox`,
-    /// `heading`, `group` or `img`, or the element's `role` attribute.
+    /// `heading`, `group`, `progressbar`, `meter` or `img`, or the element's `role` attribute.
     pub role: String,
     /// What a person can read as the element's name: its `aria-label`, else
     /// the text of an input button or the placeholder of another input, else
@@ -302,6 +314,8 @@ pub struct PageItem {
     /// After `aria-label`, image inputs use `alt`, `value`, `title`, then "Submit".
     /// An unnamed button or summary with a single visible image uses the image's name.
     /// A fieldset without an aria-label uses its first direct legend's visible text.
+    /// An `li` with role `listitem` skips hidden text and nested lists in its fallback name.
+    /// Native progress and meter controls use only their aria-label, never their value.
     pub name: String,
     /// The tag name, in lower case.
     pub tag: String,

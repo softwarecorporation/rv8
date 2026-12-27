@@ -2090,6 +2090,28 @@ mod tests {
             }
         }
         renderer.navigate(concat!(
+            "data:text/html,<!doctype html><progress aria-label=Upload></progress>",
+            "<progress aria-label=Upload value=0></progress><meter aria-label=Disk max=9 value=2></meter>",
+            "<meter hidden aria-label=Hidden></meter><meter role=slider aria-label=Rating></meter>",
+            "<input type=range disabled role=slider aria-label=Volume value=42>",
+            "<progress role=progressbar>Private</progress><h2>Usage<meter>Private</meter></h2>",
+            "<div role=meter aria-valuenow=12>Queue<span hidden>Private</span></div>"
+        ))?;
+        let read = renderer.read_page()?;
+        let gauges: Vec<_> = read.items.iter().map(|i| (i.role.as_str(), i.name.as_str())).collect();
+        assert_eq!(gauges, [
+            ("progressbar", "Upload"), ("progressbar", "Upload"), ("meter", "Disk"),
+            ("slider", "Rating"), ("slider", "Volume"), ("progressbar", ""),
+            ("heading", ""), ("meter", ""), ("meter", "Queue"),
+        ]);
+        renderer.evaluate_script_sync(concat!(
+            "document.querySelector('progress').value=0;document.querySelector('meter').value=7;",
+            "document.querySelector('div').setAttribute('aria-valuenow','83')"
+        ))?;
+        assert_eq!(renderer.read_page()?.items, read.items);
+        renderer.evaluate_script_sync("document.querySelector('progress').setAttribute('aria-label','Sent')")?;
+        assert_eq!(renderer.read_page()?.items[0].name, "Sent");
+        renderer.navigate(concat!(
             "data:text/html,<!doctype html><style>img{width:18px;height:18px}</style>",
             "<button> <img alt='Archive'> </button><button><img alt='Delete'></button>",
             "<button aria-label='Save'><img alt='Disk'></button>",
@@ -2105,6 +2127,26 @@ mod tests {
             .map(|item| item.name.as_str())
             .collect();
         assert_eq!(names, ["Archive", "Delete", "Save", "", "", "Pin"]);
+        renderer.navigate(concat!(
+            "data:text/html,<!doctype html><ol reversed start=8>",
+            "<li role=listitem>Oslo <span hidden>Cancelled</span><ul>",
+            "<li role=listitem>Berlin <button>Book</button></li></ul></li>",
+            "<li hidden value=70>Private</li><li role=listitem value=4>Rome</li>",
+            "<li role=listitem>Paris<textarea>Draft</textarea></li></ol>"
+        ))?;
+        let read = renderer.read_page()?;
+        let rows: Vec<_> = read.items.iter().map(|i| (i.path.as_str(), i.name.as_str())).collect();
+        assert_eq!(
+            rows,
+            [
+                ("ol:1/li:1", "Oslo"),
+                ("ol:1/li:1/ul:1/li:1", "Berlin Book"),
+                ("ol:1/li:1/ul:1/li:1/button:1", "Book"),
+                ("ol:1/li:3", "Rome"),
+                ("ol:1/li:4", ""),
+                ("ol:1/li:4/textarea:1", ""),
+            ]
+        );
         renderer.navigate(concat!(
             "data:text/html,<!doctype html><style>img{width:60px;height:20px}</style>",
             "<div role=group><details role=group><summary><img alt=Archive></summary>",
