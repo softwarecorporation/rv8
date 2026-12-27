@@ -6499,6 +6499,64 @@ def unlink_selection(evaluate, count=2048):
     return page_ms, elapsed
 
 
+def range_clone(evaluate, warmup=False):
+    start = time.perf_counter()
+    result = evaluate('''(warmup => {
+        const root = document.createElement('div');
+        for (let i = 0; i < 2048; ++i) {
+            const child = document.createElement('b');
+            child.textContent = String(i);
+            root.appendChild(child);
+        }
+        const range = document.createRange(), left = root.childNodes[1024], right = left.nextSibling;
+        range.setStart(root, 1024);
+        range.setEnd(root, 1026);
+        const saved = range.cloneRange();
+        let copy, calls = 0, batch = warmup ? 2 : 8, ms;
+        const start = performance.now();
+        do {
+            for (let i = 0; i < batch; ++i) copy = range.cloneContents();
+            calls += batch;
+            ms = performance.now() - start;
+            batch *= 2;
+        } while (!warmup && ms < 30 && calls < 1000000);
+
+        function check(offset) {
+            for (const r of [range, saved]) {
+                if (r.startContainer !== root || r.endContainer !== root ||
+                    r.startOffset !== offset || r.endOffset !== offset + 2)
+                    throw Error('wrong live clone boundaries');
+            }
+            if (root.childNodes[offset] !== left || left.nextSibling !== right ||
+                left.textContent !== '1024' || right.textContent !== '1025')
+                throw Error('clone changed source');
+        }
+        check(1024);
+        if (copy.childNodes.length !== 2 || copy.firstChild === left || copy.lastChild === right ||
+            copy.firstChild.outerHTML !== '<b>1024</b>' || copy.lastChild.outerHTML !== '<b>1025</b>')
+            throw Error('wrong clone order or identity');
+        copy.firstChild.firstChild.data = 'changed';
+        root.insertBefore(document.createElement('i'), root.firstChild);
+        check(1025);
+        const edge = right.nextSibling;
+        range.setStart(left.firstChild, 2);
+        range.setEnd(edge.firstChild, 3);
+        const box = document.createElement('div');
+        box.appendChild(range.cloneContents());
+        if (box.innerHTML !== '<b>24</b><b>1025</b><b>102</b>') throw Error('wrong partial edges');
+        range.setEnd(root, 1027);
+        box.textContent = '';
+        box.appendChild(range.cloneContents());
+        if (box.innerHTML !== '<b>24</b><b>1025</b>') throw Error('wrong partial start');
+        return JSON.stringify([ms, calls]);
+    })(''' + json.dumps(warmup) + ')')
+    elapsed = (time.perf_counter() - start) * 1000
+    ms, calls = json.loads(result)
+    if not warmup and not ms >= 30:
+        raise RuntimeError(f'invalid range clone batch: {result}')
+    return ms, elapsed, ms * 1000 / calls, calls
+
+
 def range_delete(evaluate, count=2048):
     start = time.perf_counter()
     result = evaluate('''(count => {
@@ -7857,6 +7915,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'unlink-selection': ('16 checked single-link selections before 2,048 unrelated spans and an untouched link', unlink_selection),
         'editing-deletes': ('64 backward deletions after 8,192 accented letters with final layout', editing_deletes),
         'selection-font': ('64 alternating checked font queries after 1,024 unrelated spans', selection_font),
+        'range-clone': ('clone two middle children among 2,048 detached siblings; compare µs/call', range_clone),
         'range-delete': ('16 checked two-node deletions near the start of 2,048 siblings', range_delete),
         'range-tail': ('4,096 last-child removals with a live Range endpoint check each time', range_tail),
         'range-strings': ('checked Range.toString() calls in 4,096 detached spans', range_strings),
@@ -8059,6 +8118,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'unlink-selection': '16 selections before 320 unrelated spans in a separate host',
               'editing-deletes': '64 deletions after 320 accented letters in a separate host',
               'selection-font': '64 queries after 320 unrelated spans in a separate host',
+              'range-clone': 'two clones and boundary checks on a separate 2,048-child tree',
               'range-delete': '16 deletions on a separate 320-node fragment',
               'range-tail': '320 checked removals from a separate fragment',
               'range-strings': '22 boundary checks and ten warmup calls before each adaptive batch',
@@ -8267,6 +8327,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         page_label, host_label = 'page selections and checked font queries', 'host including setup, layout, selection check and removal'
     elif workload == 'editing-deletes':
         page_label, host_label = 'page deletions, events and final layout', 'host including setup, content and caret checks and removal'
+    elif workload == 'range-clone':
+        page_label, host_label = 'adaptive clone batch (variable calls)', 'host including setup and checks'
     elif workload == 'range-delete':
         page_label, host_label = 'page deletions and checks', 'host including fragment setup and tail check'
     elif workload == 'range-tail':
@@ -8322,6 +8384,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
             with runners[name]() as (pid, evaluate, _):
                 if workload == 'row-phases':
                     row_phases(evaluate, 500)
+                elif workload == 'range-clone':
+                    measure(evaluate, warmup=True)
                 elif workload == 'range-strings':
                     if int(evaluate(RANGE_FIXTURE)) != 22:
                         raise RuntimeError('incomplete Range fixture')
@@ -8575,6 +8639,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
     phases = {'row-phases': ROW_PHASES, 'row-reflow': ('construction', 'first layout'),
               'form-checks': ('valid checks', 'invalid checks and events')}.get(workload, ())
     labels = [label + ' ms' for label in (page_label, host_label, *phases)]
+    if workload == 'range-clone':
+        labels.extend(('clone µs/call', 'calls'))
     if workload == 'range-strings':
         labels.extend(f'{key} µs/call' for key in RANGE_BATCHES)
     if workload == 'selected-index':
@@ -8887,6 +8953,8 @@ if __name__ == '__main__':
                            help='query the first selected font near the end of a wide editing host')
     workloads.add_argument('--editing-deletes', dest='workload', action='store_const', const='editing-deletes',
                            help='delete 64 characters in a long editable run and force final layout')
+    workloads.add_argument('--range-clone', dest='workload', action='store_const', const='range-clone',
+                           help='clone two middle children of a detached 2,048-child root')
     workloads.add_argument('--range-delete', dest='workload', action='store_const', const='range-delete',
                            help='delete small ranges near the start of a wide sibling list')
     workloads.add_argument('--range-tail', dest='workload', action='store_const', const='range-tail',
