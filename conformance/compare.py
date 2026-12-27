@@ -6720,6 +6720,50 @@ def range_delete(evaluate, count=2048):
     return page_ms, elapsed
 
 
+def range_delete_middle(evaluate, fragments=32):
+    start = time.perf_counter()
+    result = evaluate('''(fragments => {
+        const jobs = [], offset = 256, deletes = 320;
+        for (let f = 0; f < fragments; ++f) {
+            const parent = document.createDocumentFragment();
+            let anchor;
+            for (let i = 0; i < 1024; ++i) {
+                const node = parent.appendChild(document.createTextNode(String(i)));
+                if (i === offset - 1) anchor = node;
+            }
+            jobs.push({parent, anchor, range: document.createRange(), tail: parent.lastChild});
+        }
+        const start = performance.now();
+        for (const {parent, anchor, range} of jobs) {
+            for (let i = 1; i <= deletes; ++i) {
+                range.setStart(parent, offset);
+                range.setEnd(parent, offset + 2);
+                range.deleteContents();
+                if (!range.collapsed || range.startContainer !== parent || range.endContainer !== parent ||
+                    range.startOffset !== offset || range.endOffset !== offset ||
+                    anchor.nextSibling.data !== String(offset + 2 * i)) throw Error('wrong deletion');
+            }
+        }
+        const elapsed = performance.now() - start;
+        let total = 0;
+        for (const {parent, tail} of jobs) {
+            let n = 0;
+            for (let node = parent.firstChild; node; node = node.nextSibling, ++n) {
+                if (node.data !== String(n < offset ? n : n + 2 * deletes)) throw Error('wrong order');
+            }
+            if (n !== 384 || parent.childNodes.length !== n || parent.lastChild !== tail)
+                throw Error('wrong survivors');
+            total += n;
+        }
+        return JSON.stringify([elapsed, total]);
+    })(''' + str(fragments) + ')')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, total = json.loads(result)
+    if total != fragments * 384:
+        raise RuntimeError(f'invalid range deletion: {result}')
+    return page_ms, elapsed
+
+
 def range_tail(evaluate, count=4096):
     start = time.perf_counter()
     result = evaluate('''(count => {
@@ -8059,6 +8103,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'range-clone': ('clone two middle children among 2,048 detached siblings; compare µs/call', range_clone),
         'range-clone-rss': ('retain 8,192 two-child fragments through the RSS sample', range_clone_rss),
         'range-delete': ('16 checked two-node deletions near the start of 2,048 siblings', range_delete),
+        'range-delete-middle': ('320 two-node deletions at offset 256 in each of 32 fragments of 1,024 siblings', range_delete_middle),
         'range-tail': ('4,096 last-child removals with a live Range endpoint check each time', range_tail),
         'range-strings': ('checked Range.toString() calls in 4,096 detached spans', range_strings),
         'node-contains': ('six batches of 10,000 Node.contains queries at depth 512', node_queries),
@@ -8265,6 +8310,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'range-clone': 'two clones and boundary checks on a separate 2,048-child tree',
               'range-clone-rss': 'check and drop two clones on the same 2,048-child tree',
               'range-delete': '16 deletions on a separate 320-node fragment',
+              'range-delete-middle': '320 deletions on a separate 1,024-node fragment',
               'range-tail': '320 checked removals from a separate fragment',
               'range-strings': '22 boundary checks and ten warmup calls before each adaptive batch',
               'node-contains': '2,000 checked calls per case on the same trees',
@@ -8482,6 +8528,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         page_label, host_label = 'clone and retain', 'host excluding setup and checks'
     elif workload == 'range-delete':
         page_label, host_label = 'page deletions and checks', 'host including fragment setup and tail check'
+    elif workload == 'range-delete-middle':
+        page_label, host_label = 'page deletions and endpoint checks', 'host including fragment setup and survivor checks'
     elif workload == 'range-tail':
         page_label, host_label = 'page removals and endpoint checks', 'host including fragment setup and collapse check'
     elif workload == 'range-strings':
@@ -8691,6 +8739,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                     evaluate("document.querySelector('main').textContent = ''; delete window.compareFormValues")
                 elif workload in ('range-order', 'range-delete', 'range-tail', 'editing-spaces', 'editing-deletes', 'unlink-selection', 'selection-font'):
                     measure(evaluate, 320)
+                elif workload == 'range-delete-middle':
+                    measure(evaluate, 1)
                 elif workload == 'article-edits':
                     measure(evaluate, 8)
                 elif workload == 'editable-reads':
@@ -9118,6 +9168,8 @@ if __name__ == '__main__':
                            help='retain and check 8,192 two-child Range clones across RSS sampling')
     workloads.add_argument('--range-delete', dest='workload', action='store_const', const='range-delete',
                            help='delete small ranges near the start of a wide sibling list')
+    workloads.add_argument('--range-delete-middle', dest='workload', action='store_const', const='range-delete-middle',
+                           help='delete pairs at offset 256 in 32 independent fragments and check survivor order')
     workloads.add_argument('--range-tail', dest='workload', action='store_const', const='range-tail',
                            help='remove the last child repeatedly and check a live Range after each removal')
     workloads.add_argument('--range-strings', dest='workload', action='store_const', const='range-strings',

@@ -1460,6 +1460,19 @@ The RSS change includes allocator and garbage collector effects.
 python3 conformance/compare.py "$after" --range-clone-rss --engines chromium firefox webkit
 ```
 
+`--range-delete-middle` deletes two children at offset 256, 320 times in each
+of 32 detached fragments. The page timer includes the 10,240 deletions and
+checks of both range endpoints and the next sibling. The host timer also
+includes building the fragments and checking all 12,288 surviving nodes in
+order. The runner warms up on a separate fragment. RSS includes setup and
+can change with garbage collection. The shorter `--range-delete` control
+deletes near the front and can round to zero on browser clocks.
+
+```sh
+python3 conformance/compare.py "$after" --range-delete-middle --baseline "$before"
+python3 conformance/compare.py "$after" --range-delete-middle --engines chromium firefox webkit
+```
+
 `--article-edits` highlights four phrases in each of 96 editable paragraphs.
 The page timer covers selection, cloning, splitting text, replacing each phrase
 with a `mark` and selecting its contents. The host timer also covers setup,
