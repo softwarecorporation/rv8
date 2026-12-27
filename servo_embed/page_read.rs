@@ -124,11 +124,11 @@ pub const SCRIPT: &str = r#"function (width, height) {
   function labelName(element, nativeLabels) {
     var refs = element.getAttribute('aria-labelledby') || '';
     if (refs.length > 512) return '';
-    var ids = clean(refs).split(' ', 9);
+    var ids = refs.match(/[^ \t\n\f\r]+/g) || [];
     if (ids.length > 8) return '';
     var labels = [], text = '', left = 32;
     for (var id of ids) {
-      var ref = id && element.getRootNode().getElementById(id);
+      var ref = element.getRootNode().getElementById(id);
       if (ref && !labels.includes(ref)) labels.push(ref);
     }
     if (!labels.length) {

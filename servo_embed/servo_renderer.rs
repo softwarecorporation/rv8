@@ -2265,11 +2265,13 @@ mod tests {
             "<label>Zones <select multiple><option selected>East</option></select></label>",
             "<label hidden for=b>Private</label><select id=b><option>Value</option></select>",
             "<div contenteditable><label for=c>Draft</label></div><select id=c></select>",
-            "<span id=d>Route</span><select aria-labelledby=d aria-label=Other></select>"
+            "<span id=d>Route</span><select aria-labelledby=d aria-label=Other></select>",
+            "<span id='zone&nbsp;east'>East</span><span id=zone>West</span>",
+            "<select aria-labelledby=' zone&nbsp;east&Tab;d '></select>"
         ))?;
         let read = renderer.read_page()?;
         let names: Vec<_> = read.items.iter().map(|i| i.name.as_str()).collect();
-        assert_eq!(names, ["City", "Zones", "", "", "Route"]);
+        assert_eq!(names, ["City", "Zones", "", "", "Route", "East Route"]);
         renderer.evaluate_script_sync(concat!(
             "document.querySelector('select').selectedIndex=1;",
             "document.querySelector('label').textContent='Destination'"
