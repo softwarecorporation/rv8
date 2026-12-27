@@ -806,6 +806,7 @@ SMOKE_MINIMUMS = {
     'editing/other/exec-command-never-throw-exceptions.tentative.html': 6,
     'editing/other/recursive-exec-command-calls.tentative.html': 1,
     'editing/other/exec-command-without-editable-element.tentative.html': 222,
+    'editing/other/rv8-insert-paragraph-hr.html': 3,
     'editing/other/insert-text-code-units.html': 12,
     'editing/other/insert-text-across-links.html': 5,
     'editing/other/unlink-boundaries.html': 6,
