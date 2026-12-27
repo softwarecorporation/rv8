@@ -684,3 +684,19 @@ On lists of six or eight classes, `classList.contains()` took **15–23% less ti
 | `item()` | 17.665 | 17.705 | +0.10% [−1.65, +5.69] |
 
 The [token comparison](../conformance/readme.md#compare-synchronous-page-work) used eight release pairs on an M1 Pro running macOS 26.5.1. Build [RV8 0c8c6bb](https://github.com/softwarecorporation/rv8/commit/0c8c6bbaefa37e01337217b324dbe2b37b9d5aea) with `experimental-indexeddb`, then apply only [the token lookup change](https://github.com/softwarecorporation/servo/commit/426e55fe92d4ad327103e305ef9835875eb559ad) to its Servo pin and rebuild. The table shows separate medians for each binary and the distribution of paired changes. Short names and `item()` showed no consistent gain. The timer excludes setup, layout and navigation. This run did not measure memory.
+
+### Ordinary hyperlink origins reuse the serialized URL
+
+Reading `a.origin` took **41% less time** on ordinary links. The engine still resolves the link against the current base, then copies the canonical prefix up to the path. Links with user information and URLs with special origin rules such as `blob:` still use the URL library’s origin serializer.
+
+| Median ns per checked read | Before | After | Chromium 151 | Median paired change | Pairs faster |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Repeated, ordinary | 348 | 202 | 381 | −41.5% | 12/12 |
+| Mixed schemes, hosts and ports | 391 | 222 | 408 | −42.8% | 12/12 |
+| First read per anchor | 1,712 | 1,555 | 2,193 | −6.8% | 12/12 |
+| With user information | 344 | 350 | 386 | +2.1% | 2/12 |
+| Blob URL | 532 | 517 | 1,034 | −0.9% | 9/12 |
+
+The [origin comparison](../conformance/readme.md#compare-synchronous-page-work) ran 36 fresh renderer sessions on an M1 Pro with macOS 26.5.1. Build [RV8 0c8c6bb](https://github.com/softwarecorporation/rv8/commit/0c8c6bbaefa37e01337217b324dbe2b37b9d5aea) with `experimental-indexeddb`, then apply only [the origin change](https://github.com/softwarecorporation/servo/commit/267b935f36b52e4ac9073ce17f9b398ad93e9ae2) to its Servo pin and rebuild. Chromium was 151.0.7922.34. The ordinary case improved by 38–44% across pairs. The slower median for user information also appeared in both launch orders.
+
+**Memory did not improve.** One second after the work, median renderer RSS growth from the warm baseline was 59,656 KiB before, 59,728 KiB after and 34,920 KiB in Chromium. These samples include the retained anchors. They do not measure peak memory, the whole browser or navigation speed.

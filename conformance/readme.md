@@ -682,6 +682,24 @@ each with 4,000 calls and checks every result in the timed 100,000 calls.
 Replay checks the schedule, timings and declared call count. Only live runs verify
 correct results. Keep the binary revisions separately.
 
+To [compare hyperlink origins](../docs/benchmarks.md#ordinary-hyperlink-origins-reuse-the-serialized-url),
+use Python 3.10 or later, two release renderers and Playwright Chromium on
+Apple Silicon. Replay only needs Python:
+
+```sh
+python3 conformance/compare_anchor_origin.py --smoke "$before" "$after"
+python3 conformance/compare_anchor_origin.py "$before" "$after" >origins.jsonl 2>origins.txt
+python3 conformance/compare_anchor_origin.py origins.jsonl 2>origins-replay.txt
+```
+
+Smoke runs one round without a timing summary. The full run rotates all six
+launch orders twice. Each process checks 1,260 URL results and warms each case
+with 4,096 reads. It then checks 131,072 reads across 64 anchors per case,
+plus one read each on 32,768 fresh anchors. The timer includes the string
+comparison and checksum, but excludes construction and setting `href`.
+The report gives median [min, max] time and renderer RSS, paired changes,
+and the number of rounds in which the candidate used less time or memory.
+
 To [compare native receiver lookups](../docs/benchmarks.md#two-cached-receivers-help-when-getters-switch-between-nodes),
 use two matched release renderers and Playwright Chromium on macOS. Run the
 untimed checks first:
