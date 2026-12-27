@@ -972,6 +972,7 @@ SMOKE_MINIMUMS = {
     'css/css-box/parsing/padding-invalid.html': 10,
     'css/css-box/parsing/padding-shorthand.html': 20,
     'css/css-box/parsing/padding-valid.html': 11,
+    'css/css-content/element-replacement-dynamic-002.html': 1,
     'css/css-font-loading/historical.html': 1,
     'css/css-font-loading/nonexistent-file-url.html': 1,
     'css/css-logical/animations/margin-block-interpolation.html': 24,
