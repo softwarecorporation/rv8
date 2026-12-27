@@ -700,3 +700,20 @@ Reading `a.origin` took **41% less time** on ordinary links. The engine still re
 The [origin comparison](../conformance/readme.md#compare-synchronous-page-work) ran 36 fresh renderer sessions on an M1 Pro with macOS 26.5.1. Build [RV8 0c8c6bb](https://github.com/softwarecorporation/rv8/commit/0c8c6bbaefa37e01337217b324dbe2b37b9d5aea) with `experimental-indexeddb`, then apply only [the origin change](https://github.com/softwarecorporation/servo/commit/267b935f36b52e4ac9073ce17f9b398ad93e9ae2) to its Servo pin and rebuild. Chromium was 151.0.7922.34. The ordinary case improved by 38–44% across pairs. The slower median for user information also appeared in both launch orders.
 
 **Memory did not improve.** One second after the work, median renderer RSS growth from the warm baseline was 59,656 KiB before, 59,728 KiB after and 34,920 KiB in Chromium. These samples include the retained anchors. They do not measure peak memory, the whole browser or navigation speed.
+
+### Moving all children updates live ranges once
+
+Moving a fragment with a live range in each child took **5.78 ms instead of 28.64 ms**. Each child leaves the fragment at index zero. RV8 now resets existing range offsets on the parent once, then moves each child's endpoints to zero as it detaches. Previously each removal scanned the growing list of ranges from all earlier children.
+
+| Page work in ms, median | Before | Candidate | Chromium 151 | Candidate faster than baseline |
+| --- | ---: | ---: | ---: | ---: |
+| Append, range per incoming child | 28.64 | 5.78 | 16.40 | 12/12 |
+| Replace, range per incoming child | 34.62 | 11.79 | 32.50 | 12/12 |
+| Replace, range per outgoing child | 34.74 | 11.87 | 33.95 | 12/12 |
+| Append, ranges spanning each fragment | 55.75 | 5.61 | 11.50 | 12/12 |
+| Append, no ranges, twice as many moves | 10.93 | 10.99 | 2.60 | 5/12 |
+| Replace, no ranges, twice as many moves | 22.93 | 22.95 | 7.30 | 6/12 |
+
+The [fragment comparison](../conformance/readme.md#compare-synchronous-page-work) used 216 fresh processes on an M1 Pro with macOS 26.5.1 and Chromium 151.0.7922.34. The release builds were [RV8 0c8c6bb](https://github.com/softwarecorporation/rv8/commit/0c8c6bbaefa37e01337217b324dbe2b37b9d5aea) with `experimental-indexeddb` and the same build with only the range optimization (SHA-256 prefixes `952d9b831913` and `009c83ec2b36`). The [integrated version](https://github.com/softwarecorporation/servo/commit/5f008b0dc203a1e90fb3028794e48e7216021a13) reuses an existing offset reset helper. The table reports the isolated candidate. Both launch orders favored it in every range case.
+
+**Chromium still finished the whole workload faster.** In the first case, setup, transport, moves and checks together took 131.93 ms before, 112.16 ms after and 30.11 ms in Chromium. The candidate's median paired renderer RSS change stayed within 0.3 MiB of baseline in all six cases. These are retained snapshots, not peak memory. Chromium's process tree includes its browser and helpers.

@@ -92,9 +92,9 @@ def rv8(binary, url=URL):
 
 
 @contextmanager
-def reference(engine, url=URL, *, blood=None):
+def reference(engine, url=URL, *, blood=None, channel=None):
     before = {p for p, _, _ in process_snapshot()}
-    with engine.launch(headless=True, executable_path=blood, env={} if blood else None) as browser:
+    with engine.launch(headless=True, executable_path=blood, env={} if blood else None, channel=channel) as browser:
         page = browser.new_page(viewport={'width': 800, 'height': 600})
         page.goto(url)
         pid = None

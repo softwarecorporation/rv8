@@ -665,6 +665,22 @@ timing summary. Replay reports hidden line breaks separately and rejects a
 regression from an already corrected baseline. Zero times suppress the comparison
 for Chromium `attrbox` or `samebox`. All other zero times fail validation.
 
+To [compare fragment moves](../docs/benchmarks.md#moving-all-children-updates-live-ranges-once),
+use two different release renderers and Playwright Chromium:
+
+```sh
+python3 conformance/compare_fragments.py "$before" "$after" --smoke
+python3 conformance/compare_fragments.py "$before" "$after" >fragments.jsonl 2>fragments.txt
+```
+
+The full run rotates cases and engine order over 12 rounds, starting a fresh
+process for each sample. `--smoke` runs one round without a timing summary.
+Each batch moves 768 children from each of 32 detached fragments with live
+ranges, or 64 fragments without ranges. The page timer covers just the moves.
+The host timer also includes setup, transport and checks of node order, old
+children and range endpoints. RSS covers the process tree after the checks,
+with nodes and ranges still held. It measures neither growth nor peak memory.
+
 To [compare class token reads](../docs/benchmarks.md#small-class-lists-avoid-interning-long-queries),
 use Python 3.10 or newer. A single renderer runs the untimed checks. Use two
 release renderers for timing, or replace the second one with `chromium`:
