@@ -1672,6 +1672,41 @@ def encoding(evaluate, iterations=10000):
     return page_ms, elapsed
 
 
+def encoding_prefix(evaluate, suffix_length=262144):
+    script = r'''(n => {
+        const encoder = new TextEncoder(), buffer = new Uint8Array(20);
+        const suffix = 'x'.repeat(n);
+        const cases = [
+            ['AB', 0, 0, []], ['😀', 3, 0, []], ['AB', 1, 1, [65]],
+            ['A¢', 2, 1, [65]], ['A¢', 3, 2, [65, 194, 162]],
+            ['A€', 3, 1, [65]], ['A€', 4, 2, [65, 226, 130, 172]],
+            ['A😀', 2, 1, [65]], ['A😀', 4, 1, [65]], ['A😀', 5, 3, [65, 240, 159, 152, 128]],
+            ['A\ud800', 3, 1, [65]], ['A\ud800', 4, 2, [65, 239, 191, 189]],
+            ['A\udc00', 4, 2, [65, 239, 191, 189]], ['\0😀', 5, 3, [0, 240, 159, 152, 128]]
+        ].map(([prefix, size, read, output]) => [prefix + suffix, buffer.subarray(7, 7 + size), read, output]);
+        function check([source, view, read, output]) {
+            buffer.fill(165);
+            const result = encoder.encodeInto(source, view);
+            if (result.read !== read || result.written !== output.length ||
+                buffer.some((byte, i) => byte !== (output[i - 7] ?? 165)))
+                throw Error('incorrect encodeInto prefix or guard at capacity ' + view.length);
+            return result.written;
+        }
+        cases.forEach(check);
+        let written = 0;
+        const start = performance.now();
+        for (let i = 0; i < 10; ++i) for (const test of cases) written += check(test);
+        return JSON.stringify([performance.now() - start, written]);
+    })'''
+    start = time.perf_counter()
+    result = evaluate(f'{script}({suffix_length})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, written = json.loads(result)
+    if written != 310 or not page_ms >= 0:
+        raise RuntimeError(f'invalid TextEncoder prefix: {result}')
+    return page_ms, elapsed
+
+
 def encoder_stream(evaluate, iterations=32):
     script = '''(n => {
         window.encoderStreamResult = 'pending';
@@ -7459,6 +7494,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'html-serialization': ('16 innerHTML reads of 256 paragraphs with a changing escaped tail', html_serialization),
         'xml-serialization': ('8 XMLSerializer passes over 4,096 cloned XML children, mutating the root attribute and checking the exact escaped output on every pass', xml_serialization),
         'encoding': ('50,000 TextEncoder.encodeInto calls (offset views, UTF-8 boundaries)', encoding),
+        'encoding-prefix': ('140 checked encodeInto calls into 0–5 bytes with a 262,144-unit suffix', encoding_prefix),
         'encoder-stream': ('32 sequential TextEncoderStream writes of 8 KiB ASCII (256 KiB), every byte and close checked', encoder_stream),
         'stream-queue': ('200 default ReadableStreams x 100 integer enqueues, desiredSize and close checked; consumption and checksum after page timing', stream_queue),
         'stream-read': ('20,000 checked integer reads from 200 prefilled default ReadableStreams, through close; enqueue excluded from page timing', partial(stream_queue, time_reads=True)),
@@ -7618,6 +7654,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'detached': ('1,000 unrelated style changes and detached image size reads', detached_reads),
     }[workload]
     warmup = {'encoding': '500 encodeInto calls', 'clone': '100 structuredClone calls',
+              'encoding-prefix': 'same cases with a 32-unit suffix, one untimed pass before each batch',
               'evaluations': '20 sequential calls',
               'sparse-iterator': 'four checked cycles on a separate tree',
               'token-reads': '256 checked iterations on a separate element',
@@ -7811,6 +7848,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
     page_label, host_label = 'page', 'round trip'
     if workload == 'evaluations':
         page_label, host_label = 'page clock including automation', 'host round trips'
+    elif workload == 'encoding-prefix':
+        page_label, host_label = 'page calls and checks (zero = below clock resolution)', 'host including setup and preflight'
     elif workload in ('enum-arguments', 'enum-repeated'):
         page_label, host_label = 'page invalid writes and checks', 'host including valid controls, excluding setup'
     elif workload == 'row-reflow':
@@ -8016,6 +8055,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                     shadow_insert(evaluate, warmup=True)
                 elif workload == 'encoding':
                     encoding(evaluate, 100)
+                elif workload == 'encoding-prefix':
+                    encoding_prefix(evaluate, 32)
                 elif workload == 'encoder-stream':
                     encoder_stream(evaluate, 2)
                 elif workload in ('stream-queue', 'stream-read'):
@@ -8356,6 +8397,8 @@ if __name__ == '__main__':
                            help='measure 200 sequential host-to-page calls and validate the counter after each')
     workloads.add_argument('--encoding', dest='workload', action='store_const', const='encoding',
                            help='measure validated TextEncoder.encodeInto with offset views and UTF-8 boundaries')
+    workloads.add_argument('--encoding-prefix', dest='workload', action='store_const', const='encoding-prefix',
+                           help='encode long strings into tiny offset views, checking every count and byte')
     workloads.add_argument('--encoder-stream', dest='workload', action='store_const', const='encoder-stream',
                            help='write and consume 32 sequential 8 KiB ASCII chunks through TextEncoderStream, validating every byte and close')
     workloads.add_argument('--stream-queue', dest='workload', action='store_const', const='stream-queue',

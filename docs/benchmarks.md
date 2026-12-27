@@ -955,3 +955,28 @@ Inserting a subtree without slots leaves the outer host’s children and slot or
 python3 conformance/compare_shadow_distribution.py "$before" "$renderer" --check
 python3 conformance/compare_shadow_distribution.py "$before" "$renderer" > shadow.jsonl
 ```
+
+### Tiny encoding buffers no longer copy the unused suffix
+
+When a fixed destination holds five bytes, `TextEncoder.encodeInto` can consume at most five UTF-16 units. The native V8 path now bounds the input copy by the byte capacity. Objects that can run code during conversion and resizable buffers still take the general path.
+
+On an M1 Pro running macOS 26.5.1, 140 calls with a 262,144-unit unused suffix took **94.43 → 0.325 ms** on the page (ranges 91.27–105.19 and 0.27–0.50 ms). Host time including construction and checks fell from 105.73 to 0.66 ms. The optimized renderer used 5.25 MiB less physical memory immediately after the batch (median paired difference, 4.84–5.73 MiB less). All ten alternating release pairs agreed on direction. Short strings, full writes and near-fit views showed no consistent speedup.
+
+The comparison used isolated release binaries, SHA-256 prefixes `d90a131d1b8c` and `94b6061f9b9e`. Each call checked the exact read count, output bytes and untouched parts of the array. Each batch wrote 310 bytes. These timings measure conversion and validation, not page load.
+
+The same workload ran for five rounds on a busy M5 Pro. Times are medians with ranges. RSS is the change from warmup to the end of the batch, not peak or private memory. The runner counts a standalone RV8 renderer and whole headless reference browsers, which can double-count shared pages. It could not attribute WebKit RSS. Firefox's page timer could not resolve most batches, and host automation costs differ.
+
+| Engine | Page, ms | Host, ms | RSS change, MiB |
+| --- | ---: | ---: | ---: |
+| RV8 candidate | 0.48 [0.45, 1.49] | 2.68 [2.05, 4.09] | 0.20 [0.17, 0.30] |
+| Chromium 151 | 22.70 [20.20, 25.10] | 29.95 [27.07, 34.30] | 2.19 [2.16, 2.25] |
+| WebKit 26.5 | 79 [78, 81] | 93.51 [91.68, 97.37] | n/a |
+| Firefox 153 | Below resolution [0, 1] | 10.76 [3.66, 77.34] | 0.36 [0.06, 2.77] |
+
+Run the prefix test and the near-fit control with two release builds. The standard runner reports RSS rather than the separate macOS physical footprint measurement above.
+
+```sh
+python3 conformance/compare.py "$renderer" --encoding-prefix --baseline "$before"
+python3 conformance/compare.py "$renderer" --encoding-prefix --engines chromium webkit firefox
+python3 conformance/compare.py "$renderer" --encoding --baseline "$before"
+```

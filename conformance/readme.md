@@ -983,7 +983,16 @@ Use `--encoding` for 500 warmup and 50,000 measured `TextEncoder.encodeInto`
 calls instead of rows. Five offset views fit the entire string or truncate it
 at and inside UTF-8 scalar boundaries. Each call checks the UTF-16 units read
 and bytes written. The harness checks the resulting bytes and guards outside
-the write range before and after timing. Use `--clone` for 100 warmup and
+the write range before and after timing.
+
+Use `--encoding-prefix` to measure the cost of unused input. Fourteen cases
+write to offset views of zero to five bytes. Each prefix has a 32-unit ASCII
+suffix in warmup and a 262,144-unit suffix in the measured batch. The page
+checks every byte, including both guards, and both counts on each of 140
+calls. The batch must write 310 bytes. Host time also includes construction
+and one preflight pass. A zero page time is below the browser clock's resolution.
+
+Use `--clone` for 100 warmup and
 5,000 timed `structuredClone` calls. Each iteration checks a cycle, shared
 references, a Map, a Date and independent storage for an offset byte view.
 Use `--transfer` for eight warmup transfers on a separate buffer, followed by
