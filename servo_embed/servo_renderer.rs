@@ -2334,6 +2334,8 @@ mod tests {
             "<input type=NuMbEr placeholder=Units value=92817>",
             "<input type=number list=cities aria-label=Count value=81273>",
             "<input type=number role=slider value=19374><input type=number hidden>",
+            "<label>Origin<input list=cities value=Private></label>",
+            "<span id=to>Destination</span><input type=search list=cities aria-labelledby=to aria-label=Other>",
             "<h2>Route<datalist id=cities><option>Private suggestion</option></datalist></h2>"
         ))?;
         let read = renderer.read_page()?;
@@ -2352,6 +2354,8 @@ mod tests {
                 ("spinbutton", "Units"),
                 ("combobox", "Count"),
                 ("slider", ""),
+                ("combobox", "Origin"),
+                ("combobox", "Destination"),
                 ("heading", ""),
             ]
         );
@@ -2364,6 +2368,8 @@ mod tests {
         assert_eq!(read.items[0].name, "City");
         assert_eq!(read.items[5].role, "spinbutton");
         assert_eq!(read.items[5].name, "Count");
+        assert_eq!(read.items[7].name, "Origin");
+        assert_eq!(read.items[8].name, "Destination");
         renderer.navigate(concat!(
             "data:text/html,<!doctype html><label>Bass<input type=range value=12></label>",
             "<label for=n>Adults</label><input id=n type=number placeholder=Count value=2>",
