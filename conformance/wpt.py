@@ -2166,6 +2166,8 @@ COLLECTION_MINIMUMS = {
     'dom/nodes/SameObject-collections.window.html': 7,
     'dom/nodes/rv8-child-nodes.window.html': 1,
     'dom/nodes/rv8-fieldset-upgrade.window.html': 1,
+    'dom/nodes/rv8-getElementById-order.window.html': 2,
+    'dom/nodes/rv8-getElementsByName-utf16.window.html': 4,
     'html/dom/documents/dom-tree-accessors/Document.getElementsByClassName-null-undef.html': 1,
     'html/dom/documents/dom-tree-accessors/Element.getElementsByClassName-null-undef.html': 1,
     'html/dom/elements/global-attributes/classlist-nonstring.html': 7,
