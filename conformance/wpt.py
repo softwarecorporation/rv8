@@ -2316,7 +2316,7 @@ WINDOW_NAME_MINIMUMS = {
 RANGE_MINIMUMS = {
     **{name: count for name, count in SMOKE_MINIMUMS.items() if name.startswith('dom/ranges/')},
     **{f'dom/ranges/Range-{name}.html': count for name, count in {
-        'adopt-test': 4, 'attributes': 1, 'cloneContents': 187, 'cloneRange': 62,
+        'adopt-test': 4, 'attribute-nodes': 26, 'attributes': 1, 'cloneContents': 187, 'cloneRange': 62,
         'collapse': 186, 'commonAncestorContainer-2': 6, 'commonAncestorContainer': 63,
         'compareBoundaryPoints': 9313, 'comparePoint-2': 3, 'comparePoint': 5580,
         'constructor': 1, 'deleteContents': 125, 'detach': 1, 'extractContents-dynamic-end': 1,
