@@ -588,10 +588,13 @@ page uses a detached form, and the selection pages also cover textareas.
 The suite needs no testdriver actions, file picker, HTTPS, or dynamic fixtures.
 The two FileList pages also run in smoke, so do not add their totals twice.
 
-`--typed-inputs` runs 2,622 checks on 88 pages and variants. It covers keyboard
+`--typed-inputs` runs 2,630 checks on 92 pages and variants. It covers keyboard
 editing, whitespace, textarea line joins, composed key events, tab order around
 table captions and whether cloned controls retain validity after a user edit.
 The first mouse move fires `pointerenter` on each element it enters without bubbling.
+The pointer tests also remove, replace and reinsert elements beneath the mouse.
+A fork test checks that `:hover` follows the replacement without another move,
+even when a `pointerout` listener replaces the incoming target.
 Disabled controls still receive pointer events. Native mouse presses, releases
 and clicks stop before reaching a disabled control, even if a handler disables
 it during the sequence. Clicks on a disabled fieldset itself still propagate.
