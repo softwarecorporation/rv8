@@ -495,6 +495,25 @@ fn page_jobs_wake_an_idle_viewport_in_order() {
 }
 
 #[test]
+fn host_title_tracks_edits_and_removal_of_a_script_created_title() {
+    let mut daemon = Daemon::start(&[]);
+    daemon.send(concat!(
+        "NAV data:text/html,<!doctype html><title>Original</title><body><script>",
+        "const title=document.createElement('title');title.text='Inserted';",
+        "addEventListener('click',()=>{",
+        "if(!title.isConnected)document.head.prepend(title);",
+        "else if(title.text==='Inserted')title.firstChild.data='Edited';",
+        "else title.remove()})</script>"
+    ));
+    wait_for_title(&mut daemon, "Original").unwrap();
+    for title in ["Inserted", "Edited", "Original"] {
+        daemon.send("CLICK 30 30");
+        wait_for_title(&mut daemon, title).unwrap();
+    }
+    assert_eq!(daemon.quit(), Some(0));
+}
+
+#[test]
 fn slow_page_read_releases_only_the_latest_resize() {
     use rv8::servo_embed::viewport::ServoViewport;
 
