@@ -2094,7 +2094,8 @@ mod tests {
             "<button> <img alt='Archive'> </button><button><img alt='Delete'></button>",
             "<button aria-label='Save'><img alt='Disk'></button>",
             "<button><img aria-hidden='true' alt='Hidden'></button>",
-            "<button><img style='display:none' alt='Invisible'></button>"
+            "<button><img style='display:none' alt='Invisible'></button>",
+            "<div role=button><img alt=Pin></div>"
         ))?;
         let read = renderer.read_page()?;
         let names: Vec<_> = read
@@ -2103,7 +2104,7 @@ mod tests {
             .filter(|item| item.role == "button")
             .map(|item| item.name.as_str())
             .collect();
-        assert_eq!(names, ["Archive", "Delete", "Save", "", ""]);
+        assert_eq!(names, ["Archive", "Delete", "Save", "", "", "Pin"]);
         renderer.navigate(concat!(
             "data:text/html,<!doctype html><style>img{width:60px;height:20px}</style>",
             "<div role=group><details role=group><summary><img alt=Archive></summary>",

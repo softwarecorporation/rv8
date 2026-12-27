@@ -73,13 +73,13 @@ pub const SCRIPT: &str = r#"function (width, height) {
     return null;
   }
 
-  function textName(element, tag) {
+  function textName(element, tag, role) {
     // Skip normalizing the tail only if the prefix also settles whether
     // the 200th UTF-16 unit starts a surrogate pair.
     var raw = element.textContent;
     var text = raw && raw.length > 256 ? clean(raw.slice(0, 256)) : '';
     if (text.length <= 200) text = clean(raw);
-    if (!text && (tag === 'button' || tag === 'summary')) {
+    if (!text && (role === 'button' || tag === 'button' || tag === 'summary')) {
       var image = element.firstElementChild;
       if (image && image.tagName === 'IMG' && !image.nextElementSibling &&
           clean(image.getAttribute('aria-hidden')).toLowerCase() !== 'true' &&
@@ -272,7 +272,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
     if (child && items.length >= MAX) sensitive = true;
     if (scan) (checked ??= new WeakMap()).set(element, sensitive);
     if (item && item.name === undefined)
-      item.name = sensitive || insideEditor(element) ? '' : textName(element, tag).toWellFormed();
+      item.name = sensitive || insideEditor(element) ? '' : textName(element, tag, role).toWellFormed();
     if (positions.length === branch.length) {
       // Page getters can reparent a group after we've reused its path.
       var origin = projected?.get(element);
