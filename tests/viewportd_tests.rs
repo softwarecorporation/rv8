@@ -144,6 +144,7 @@ struct Records {
     /// The title of the last page the daemon reported.
     title: Option<String>,
     url: Option<String>,
+    hover: Option<String>,
     /// The last page read.
     page_read: Option<serde_json::Value>,
     error_before_read: Option<String>,
@@ -205,20 +206,16 @@ impl Records {
                 // A find: `u32` counts of matches and of the active one.
                 b"RV8S" => 8,
                 // A link, a page read or a failure: a `u32` byte length, then the bytes.
-                b"RV8L" => match bytes.get(position..position + 4) {
-                    Some(length) => {
-                        4 + u32::from_le_bytes(length.try_into().expect("four bytes")) as usize
-                    }
-                    None => break,
-                },
-                b"RV8J" | b"RV8E" => match bytes.get(position..position + 4) {
+                b"RV8L" | b"RV8J" | b"RV8E" => match bytes.get(position..position + 4) {
                     Some(length) => {
                         let length =
                             u32::from_le_bytes(length.try_into().expect("four bytes")) as usize;
                         let Some(text) = bytes.get(position + 4..position + 4 + length) else {
                             break;
                         };
-                        if magic == b"RV8J" {
+                        if magic == b"RV8L" {
+                            records.hover = Some(String::from_utf8_lossy(text).into_owned());
+                        } else if magic == b"RV8J" {
                             records.error_before_read = records.error.clone();
                             records.page_read = serde_json::from_slice(text).ok();
                         } else {
@@ -755,6 +752,45 @@ fn slow_click_reports_uncertainty_before_a_queued_read_and_quit() {
         error.contains("click") && error.contains("uncertain"),
         "{error}"
     );
+}
+
+#[test]
+fn hover_reports_anchor_and_area_urls_even_when_clicks_are_canceled() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("hover.html");
+    std::fs::write(&path, r#"<!doctype html><title>ready</title>
+        <style>body{margin:0}a,img{display:block;width:240px;height:100px}</style>
+        <a href='anchor.html'><span>Anchor</span></a>
+        <img usemap='#places' src='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYPgPAAEDAQAIicLsAAAAAElFTkSuQmCC'>
+        <map name=places>
+          <area shape=rect coords='0,0,79,80' href='area.html'>
+          <area shape=rect coords='80,0,159,80'>
+        </map>
+        <script>document.addEventListener('click', e => e.preventDefault())</script>"#).unwrap();
+    let url = url::Url::from_file_path(path).unwrap();
+    let mut daemon = Daemon::start(&[]);
+    daemon.send(&format!("NAV {url}"));
+    wait_for_title(&mut daemon, "ready").unwrap();
+    for (x, y, link) in [
+        (12, 10, "anchor.html"),
+        (30, 130, "area.html"),
+        (110, 130, ""),
+        (30, 130, "area.html"),
+        (210, 130, ""),
+    ] {
+        let expected = if link.is_empty() {
+            String::new()
+        } else {
+            url.join(link).unwrap().to_string()
+        };
+        daemon.send(&format!("CLICK {x} {y}"));
+        daemon
+            .wait_for(Duration::from_secs(5), |r| {
+                (r.hover.as_deref() == Some(expected.as_str())).then_some(())
+            })
+            .unwrap_or_else(|| panic!("missing RV8L {expected:?} at {x},{y}"));
+    }
+    assert_eq!(daemon.quit(), Some(0));
 }
 
 #[test]

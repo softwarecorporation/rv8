@@ -56,6 +56,8 @@ struct TabFlags {
     pending_traversal: RefCell<Option<TraversalId>>,
     url_changed: Cell<bool>,
     title_changed: Cell<bool>,
+    // The inner None clears a previously hovered link.
+    pending_hover: Cell<Option<Option<String>>>,
     hidden: Cell<bool>,
     playing: Cell<bool>,
 }
@@ -70,6 +72,7 @@ impl TabFlags {
             pending_traversal: RefCell::new(None),
             url_changed: Cell::new(false),
             title_changed: Cell::new(false),
+            pending_hover: Cell::new(None),
             hidden: Cell::new(false),
             playing: Cell::new(false),
         }
@@ -131,6 +134,10 @@ impl WebViewDelegate for TabFlags {
 
     fn notify_page_title_changed(&self, _webview: WebView, _title: Option<String>) {
         self.title_changed.set(true);
+    }
+
+    fn notify_status_text_changed(&self, _webview: WebView, status: Option<String>) {
+        self.pending_hover.set(Some(status));
     }
 
     fn notify_traversal_complete(&self, _webview: WebView, id: TraversalId) {
@@ -600,6 +607,10 @@ impl ServoRenderer {
             return None;
         }
         self.webview.as_ref()?.url()
+    }
+
+    pub(super) fn take_hover_change(&self) -> Option<Option<String>> {
+        self.delegate.pending_hover.take()
     }
 
     /// Starts loading `url` without waiting for it. Call `poll_navigation`

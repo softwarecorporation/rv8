@@ -295,6 +295,7 @@ fn viewport_thread(
                         let mut s = snap.lock().expect("snap");
                         s.url = url.clone();
                         s.title.clear();
+                        s.link_hover_url = None;
                         s.pixels = None;
                         s.loading = true;
                         pending = Some(url);
@@ -367,6 +368,14 @@ fn viewport_thread(
         if let Some(result) = pending.as_ref().and_then(|_| renderer.poll_navigation()) {
             if let Some(url) = pending.take() {
                 finish_navigation(&mut renderer, &errors, &snap, url, result);
+                changed = true;
+            }
+        }
+
+        if let Some(hover) = renderer.take_hover_change() {
+            let mut s = snap.lock().expect("snap");
+            if s.link_hover_url != hover {
+                s.link_hover_url = hover;
                 changed = true;
             }
         }
