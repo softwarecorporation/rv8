@@ -554,14 +554,15 @@ It does not cover quotas, persistence or storage events across windows.
 
 ### Input controls
 
-`--inputs` runs 1,610 checks on 48 pages and variants in the pinned WPT checkout, including
+`--inputs` runs 1,751 checks on 56 pages and variants in the pinned WPT checkout, including
 fork regressions for UTF-16 edits and default selections. `INPUT_MINIMUMS`
 lists each page and its minimum report size. The suite covers type transitions,
 `valueAsDate`, Unicode Sets patterns, empty entries in email lists,
 range and step constraints, length limits, newline sanitization, textarea child text, form reset,
 form ownership, untrusted Space events on checkable controls, text selection,
-`setRangeText()`, and empty or shared FileLists.
-The selection tests check `selectionchange` on connected and detached controls.
+`setSelectionRange()`, `setRangeText()`, and empty or shared FileLists.
+The selection tests check `selectionchange` on connected and detached controls
+and changing a value immediately after hiding the control or its parent.
 The `?week,month` variant reads the literal comma in `location.search` to test
 two input types. Encoding it as `%2C` tests one unknown type instead.
 The file tests include detached inputs. The reset integration
