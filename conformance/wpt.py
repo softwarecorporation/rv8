@@ -2108,6 +2108,7 @@ COLLECTION_MINIMUMS = {
     'html/dom/elements/global-attributes/dataset-delete.html': 9,
     'html/dom/elements/global-attributes/dataset-enumeration.html': 2,
     'html/dom/elements/global-attributes/dataset-get.html': 10,
+    'html/dom/elements/global-attributes/dataset-hyphen-neighbors.html': 7,
     'html/dom/elements/global-attributes/dataset-prototype.html': 2,
     'html/dom/elements/global-attributes/dataset-set.html': 11,
     'html/infrastructure/common-dom-interfaces/collections/htmlallcollection.html': 41,
