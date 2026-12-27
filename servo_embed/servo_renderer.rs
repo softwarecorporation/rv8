@@ -2417,6 +2417,14 @@ mod tests {
         let names: Vec<_> = read.items.iter().map(|item| item.name.as_str()).collect();
         assert_eq!(names, ["More", "Commands", "Grid", "Save"]);
         renderer.navigate(concat!(
+            "data:text/html,<!doctype html><span id=label>Main</span>",
+            "<div role=treeitem>src<span hidden>Hidden</span><div role=group>",
+            "<div role=treeitem aria-labelledby=label aria-label=Other>main.rs</div></div></div>"
+        ))?;
+        let read = renderer.read_page()?;
+        let names: Vec<_> = read.items.iter().map(|item| item.name.as_str()).collect();
+        assert_eq!(names, ["src", "", "Main"]);
+        renderer.navigate(concat!(
             "data:text/html,<!doctype html><fieldset disabled><legend>Outer <b>zone</b></legend>",
             "<fieldset role=group><legend>Inner<span hidden>Private</span></legend><button>Go</button></fieldset>",
             "<legend>Later</legend></fieldset><fieldset aria-label=Label><legend>Other</legend></fieldset>",

@@ -77,7 +77,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
       var label = labelName(element, tag === 'input' && (element.type === 'range' || element.type === 'number'));
       if (label) return label;
     }
-    if ((role === 'option' || role === 'group') && /^(div|li|span)$/.test(tag)) {
+    if ((role === 'option' || role === 'group' || role === 'treeitem') && /^(div|li|span)$/.test(tag)) {
       var choice = labelName(element, false) || clean(element.getAttribute('aria-label'));
       // A group contains choices, not its own fallback label.
       return choice || (role === 'group' ? '' : null);
@@ -406,6 +406,8 @@ pub const SCRIPT: &str = r#"function (width, height) {
     var row = tag === 'li' && role === 'listitem';
     // A submenu names its own commands, not the item that opens it.
     if (role === 'menu' && collector?.menu) collector = collector.outer;
+    // A child group names its own files, not the enclosing folder.
+    if (role === 'group' && collector?.tree) collector = collector.outer;
     // Only finish the last item's own name. Ancestors must still stop at MAX.
     var finish = items.length === MAX && (item ? item.name === undefined || group : naming);
     if (finish && host) sensitive = true;
@@ -413,13 +415,14 @@ pub const SCRIPT: &str = r#"function (width, height) {
     var option = role === 'option' && /^(div|li|span)$/.test(tag);
     var toggle = role === 'switch' && /^(div|span|button)$/.test(tag);
     var menu = item && menuItem(tag, role);
-    var collectName = item && item.name === undefined && (row || range || heading || option || toggle || menu);
+    var tree = role === 'treeitem' && /^(div|li|span)$/.test(tag);
+    var collectName = item && item.name === undefined && (row || range || heading || option || toggle || menu || tree);
     var nested = finish && item && !group && element.firstElementChild;
     var visibleText = nested || (item && (role === 'tab' || (tag === 'summary' && role === 'button')) &&
       item.name === undefined && element.firstElementChild);
     if (collectName || visibleText) collector = {
-      row: row, text: '', heading: heading, menu: menu,
-      outer: (heading && !collector?.heading) || role === 'tab' || option || toggle || menu ? collector : null
+      row: row, text: '', heading: heading, menu: menu, tree: tree,
+      outer: (heading && !collector?.heading) || role === 'tab' || option || toggle || menu || tree ? collector : null
     };
     if (collector && (checkOnly || sensitive || element.hasAttribute('hidden') ||
         clean(element.getAttribute('aria-hidden')).toLowerCase() === 'true')) collector = null;
@@ -432,7 +435,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
           (style.display !== 'inline' && style.contentVisibility === 'hidden'))) collector = null;
       directText = style.visibility === 'visible';
       // Keep the enclosing row or legend on its original visible-text path.
-      if (collector?.heading && directText && (tag === 'button' || tag === 'a')) {
+      if ((collector?.heading || collector?.tree) && directText && (tag === 'button' || tag === 'a')) {
         var labelText = clean((element.getAttribute('aria-label') || '').slice(0, 512));
         if (labelText) {
           collector.text = (clean(collector.text + ' ' + labelText) + ' ').slice(0, 201);
@@ -546,6 +549,7 @@ pub struct PageItem {
     /// then their visible contents.
     /// Menu items (including checkbox and radio items) on div, li, span, button and a
     /// use the same priority, excluding nested menus from their visible contents.
+    /// Treeitems on div, li and span follow that priority, excluding nested groups.
     /// ARIA options and groups on div, li and span prefer visible references, then
     /// aria-label. Only options fall back to visible text within the element.
     /// Navigation and main landmarks prefer direct visible aria-labelledby text from
