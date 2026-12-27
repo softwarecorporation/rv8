@@ -2467,6 +2467,23 @@ mod tests {
             ("main", "Article", "div:2"), ("button", "Menu", "nav:3"),
         ]);
         renderer.evaluate_script_sync(r#"(() => {
+            document.body.innerHTML = `<style>svg{width:16px;height:16px}</style>
+                <div role=tabpanel aria-labelledby=files>Private contents</div>
+                <div role=tablist aria-label=Sections>
+                  <button role=tab id=files>My <b hidden>private</b><span>files</span></button>
+                  <button role=tab><svg><title>Find</title><desc>Decoration</desc></svg></button>
+                </div>
+                <button>Save<svg aria-hidden=true><title>Decoration</title></svg></button>
+                <a href="/"><svg aria-label=Home><title>Other</title></svg></a>`;
+        })()"#)?;
+        let read = renderer.read_page()?;
+        let actions: Vec<_> = read.items.iter().map(|i| (i.role.as_str(), i.name.as_str())).collect();
+        assert_eq!(actions, [
+            ("tabpanel", "My files"), ("tablist", "Sections"), ("tab", "My files"),
+            ("tab", "Find"), ("button", "Save"), ("link", "Home"),
+        ]);
+
+        renderer.evaluate_script_sync(r#"(() => {
             document.body.innerHTML = '<style>nav,button{position:fixed;top:0;left:0}</style>' +
                 '<nav>Links</nav>'.repeat(500) + '<button>Save</button>';
         })()"#)?;

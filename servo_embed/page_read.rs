@@ -93,12 +93,54 @@ pub const SCRIPT: &str = r#"function (width, height) {
     return null;
   }
 
-  function textName(element, tag, item, raw = element.textContent) {
+  function svgActionName(element, svg) {
+    // Only a direct title names the icon. Leave text-bearing drawings on the old path.
+    var name = '', left = 32, label = {text: ''};
+    if (!svg.closest('[aria-hidden="true" i],[hidden]') &&
+        !/^(none|presentation)$/i.test(clean(svg.getAttribute('role'))) &&
+        visibleBox(svg, branch.length)) {
+      var title, pending = [svg];
+      while (pending.length) {
+        var parent = pending.pop();
+        for (var child = parent.firstElementChild; child; child = child.nextElementSibling) {
+          if (!left-- || child.localName === 'text' || child.localName === 'foreignObject') return;
+          if (parent === svg && child.localName === 'title' && !title) title = child;
+          if (child.firstElementChild) pending.push(child);
+        }
+      }
+      name = (svg.hasAttribute('aria-labelledby') && labelName(svg, false)) ||
+        clean((svg.getAttribute('aria-label') || '').slice(0, 512));
+      if (!name && title && !title.matches('[aria-hidden="true" i],[hidden]')) {
+        for (var part = title.firstChild; part; part = part.nextSibling) {
+          if (!left-- || part.nodeType === 1) return;
+          if (part.nodeType === 3) appendText(label, part);
+        }
+        name = label.text;
+        label.text = '';
+      }
+    }
+    for (var node = element.firstChild; node; node = node.nextSibling) {
+      if (!left--) break;
+      if (node === svg) label.text = clean(label.text + ' ' + name) + ' ';
+      else if (node.nodeType === 3) appendText(label, node);
+    }
+    return truncate(label.text.trim());
+  }
+
+  function textName(element, tag, item, raw) {
+    var link = tag === 'a' && item.role === 'link' && element.hasAttribute('href');
+    if (link || item.role === 'tab' || (tag === 'button' && item.role === 'button')) {
+      var svg = element.firstElementChild;
+      if (svg && svg.localName === 'svg' && !svg.nextElementSibling) {
+        var name = svgActionName(element, svg);
+        if (name !== undefined) return name;
+      }
+    }
+    if (raw === undefined) raw = element.textContent;
     // Skip normalizing the tail only if the prefix also settles whether
     // the 200th UTF-16 unit starts a surrogate pair.
     var text = raw && raw.length > 256 ? clean(raw.slice(0, 256)) : '';
     if (text.length <= 200) text = clean(raw);
-    var link = tag === 'a' && item.role === 'link' && element.hasAttribute('href');
     if (!text && (link || item.role === 'button' || tag === 'button' || tag === 'summary')) {
       var image = element.firstElementChild;
       if (image && image.tagName === 'IMG' && !image.nextElementSibling &&
@@ -121,7 +163,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
   }
 
   // Only direct text: a wrapping label can also contain the changing value.
-  function labelName(element, nativeLabels, landmark = false) {
+  function labelName(element, nativeLabels, landmark = false, tabRole) {
     var refs = element.getAttribute('aria-labelledby') || '';
     if (refs.length > 512) return '';
     var ids = refs.match(/[^ \t\n\f\r]+/g) || [];
@@ -142,12 +184,20 @@ pub const SCRIPT: &str = r#"function (width, height) {
       if (!label) break;
       if (landmark && (label === element || Element.prototype.matches.call(label,
           'nav,main,[role~="navigation" i],[role~="main" i]'))) continue;
+      var tab = tabRole === 'tabpanel' && tabs?.get(label);
+      if (tabRole && !tab && (label === element || Element.prototype.matches.call(label,
+          '[role~="tab" i],[role~="tablist" i],[role~="tabpanel" i]'))) continue;
       if (label.shadowRoot || Element.prototype.closest.call(label,
-          'output,input,textarea,select,button,datalist,option,progress,meter,slot,script,style,' +
+          (tab && label.tagName === 'BUTTON' ? '' : 'button,') +
+          'output,input,textarea,select,datalist,option,progress,meter,slot,script,style,' +
           '[hidden],[aria-hidden="true" i],[role~="textbox" i],[role~="searchbox" i]') ||
           insideEditor(label) ||
           !Element.prototype.checkVisibility.call(label, {visibilityProperty: true}) ||
           getComputedStyle(label).contentVisibility === 'hidden') continue;
+      if (tab) {
+        text += ' ' + tab.name;
+        continue;
+      }
       // Heading text split by comments still forms one word. Separate IDREFs.
       if (!nativeLabels) text += ' ';
       for (var node = label.firstChild; node && left; node = node.nextSibling) {
@@ -160,6 +210,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
 
   var items = [];
   var deferred = [];
+  var tabs, panels = [];
   var labelNodesLeft = 256;
   var branch = [];
   var paths = [''];
@@ -229,17 +280,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
     };
   }
 
-  function addItem(element, tag, role) {
-    var landmark = role === 'navigation' || role === 'main';
-    var result = (tag === 'output' && role === 'status') ||
-      (tag === 'progress' && role === 'progressbar') || (tag === 'meter' && role === 'meter');
-    var heading = role === 'heading' && /^h[1-6]$/.test(tag);
-    var action = (role === 'button' && (tag === 'summary' || tag === 'button' ||
-      (tag === 'input' && BUTTON_TYPES[element.type]))) ||
-      (role === 'link' && tag === 'a' && element.hasAttribute('href'));
-    if ((landmark || result) && items.length + deferred.length >= MAX) return;
-    if (result && (insideEditor(element) || element.closest('[hidden], [aria-hidden="true" i]'))) return;
-    if (heading && element.closest('[aria-hidden="true" i]')) return;
+  function visibleBox(element, depth) {
     var rect = element.getBoundingClientRect();
     // DOMRect fields cross into the engine. Read each at most once and
     // reject empty or below-viewport boxes before fetching the rest.
@@ -253,7 +294,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
     if (!(x < width && x + w > 0)) return;
     // Descendants can override inherited visibility, so check each box.
     if (!Element.prototype.checkVisibility.call(element, {visibilityProperty: true})) return;
-    for (var i = clips.length; i < branch.length - 1; ++i)
+    for (var i = clips.length; i < depth; ++i)
       clips.push(childClip(clips[i - 1], branch[i]));
     var clip = clips[clips.length - 1];
     if (clip && (x < clip.left || y < clip.top || x + w > clip.right || y + h > clip.bottom) &&
@@ -265,20 +306,42 @@ pub const SCRIPT: &str = r#"function (width, height) {
       h = bottom - y;
       if (!(w >= 1 && h >= 1)) return;
     }
-    var referenced = (heading || action || landmark) && element.hasAttribute('aria-labelledby') &&
-      labelName(element, false, landmark);
+    return {x, y, width: w, height: h};
+  }
+
+  function addItem(element, tag, role) {
+    var landmark = role === 'navigation' || role === 'main';
+    var result = (tag === 'output' && role === 'status') ||
+      (tag === 'progress' && role === 'progressbar') || (tag === 'meter' && role === 'meter');
+    var heading = role === 'heading' && /^h[1-6]$/.test(tag);
+    var action = (role === 'button' && (tag === 'summary' || tag === 'button' ||
+      (tag === 'input' && BUTTON_TYPES[element.type]))) ||
+      (role === 'link' && tag === 'a' && element.hasAttribute('href'));
+    if ((landmark || result) && items.length + deferred.length >= MAX) return;
+    if (result && (insideEditor(element) || element.closest('[hidden], [aria-hidden="true" i]'))) return;
+    if (heading && element.closest('[aria-hidden="true" i]')) return;
+    var box = visibleBox(element, branch.length - 1);
+    if (!box) return;
+    var tabRole = role === 'tab' || role === 'tablist' || role === 'tabpanel';
+    var referenced = (heading || action || landmark || (tabRole && role !== 'tabpanel')) &&
+      element.hasAttribute('aria-labelledby') && labelName(element, false, landmark, tabRole && role);
+    if (tabRole && !referenced) {
+      referenced = truncate(clean((element.getAttribute('aria-label') || '').slice(0, 512)));
+      if (!referenced && role === 'tab' && !/^(input|textarea|select|output|progress|meter|option|datalist)$/.test(tag))
+        referenced = null;
+    }
     var item = {
       role: role,
       // The host decodes JSON strings into UTF-8, including page-supplied labels.
       name: result ? labelName(element, true).toWellFormed() :
+        tabRole ? referenced?.toWellFormed() :
         (referenced || (landmark ? clean(element.getAttribute('aria-label')) : nameOf(element, tag)))?.toWellFormed(),
       tag: tag,
-      x: x,
-      y: y,
-      width: w,
-      height: h,
+      ...box,
       path: pathOf()
     };
+    if (role === 'tab') (tabs ??= new WeakMap()).set(element, item);
+    if (role === 'tabpanel' && element.hasAttribute('aria-labelledby')) panels.push({element, item});
     // Neither landmarks nor results should displace controls at the read limit.
     if (landmark || result) deferred.push({index: items.length + deferred.length, item: item});
     else items.push(item);
@@ -326,9 +389,10 @@ pub const SCRIPT: &str = r#"function (width, height) {
     var heading = item && role === 'heading' && /^h[1-6]$/.test(tag);
     var collectName = item && item.name === undefined && (row || range || heading);
     var nested = finish && item && !group && element.firstElementChild;
-    var visibleText = nested || (item && tag === 'summary' && role === 'button' && item.name === undefined && element.firstElementChild);
+    var visibleText = nested || (item && (role === 'tab' || (tag === 'summary' && role === 'button')) &&
+      item.name === undefined && element.firstElementChild);
     if (collectName || visibleText) collector = {
-      row: row, text: '', heading: heading, outer: heading && !collector?.heading ? collector : null
+      row: row, text: '', heading: heading, outer: (heading && !collector?.heading) || role === 'tab' ? collector : null
     };
     if (collector && (checkOnly || sensitive || element.hasAttribute('hidden') ||
         clean(element.getAttribute('aria-hidden')).toLowerCase() === 'true')) collector = null;
@@ -355,8 +419,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
       if (checkOnly && (!naming || sensitive)) break;
       if (collector && child.nodeType !== 1) {
         if (directText && child.nodeType === 3) {
-          appendText(collector, child);
-          if (collector.outer) appendText(collector.outer, child);
+          for (var targetText = collector; targetText; targetText = targetText.outer) appendText(targetText, child);
         }
         continue;
       }
@@ -413,6 +476,11 @@ pub const SCRIPT: &str = r#"function (width, height) {
   }
 
   visit(document.body);
+  // Resolve panels after their tabs, in either DOM order, without following IDREF chains.
+  for (var panel of panels) {
+    var name = labelName(panel.element, false, false, 'tabpanel');
+    if (name) panel.item.name = name.toWellFormed();
+  }
   for (var entry of deferred) {
     if (items.length === MAX) break;
     items.splice(entry.index, 0, entry.item);
@@ -433,12 +501,15 @@ pub struct PageItem {
     /// After `aria-label`, image inputs use `alt`, `value`, `title`, then "Submit".
     /// Submit and reset inputs default to "Submit" and "Reset" only when `value` is absent.
     /// An unnamed button, summary or native link with a single visible image uses the image's name.
+    /// Buttons, native links and tabs can also use a sole visible SVG icon's label or direct title.
     /// A fieldset without an aria-label uses its first direct legend's visible text.
     /// An `li` with role `listitem` skips hidden text and nested lists in its fallback name.
     /// Native progress bars, meters, output statuses, selects, radios and checkboxes use
     /// direct visible aria-labelledby text, aria-label or native label text, never their value.
     /// Native headings, disclosure summaries, buttons and links prefer direct visible
     /// aria-labelledby text over aria-label and their usual fallback names.
+    /// Tabs, tablists and tabpanels prefer visible aria-labelledby text, then aria-label.
+    /// Panels can use a reported tab's name. Only tabs fall back to their contents.
     /// Navigation and main landmarks prefer direct visible aria-labelledby text from
     /// non-landmarks, then aria-label. Their contents are not a fallback name.
     pub name: String,
