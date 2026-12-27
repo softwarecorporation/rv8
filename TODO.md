@@ -90,9 +90,8 @@ Page scripts use the live DOM. `third_party/servo/support/js_stub/src/bindings_b
 - [ ] Exercise these against real pages and real extensions. They are not connected to page loads through `servo-render`, which builds Servo with its own defaults (`servo_embed/servo_renderer.rs`).
 - [ ] HTTP/3 and certificate handling.
 
-## Shells and tooling
+## Tooling
 
-- [ ] `roverite` desktop shell (`chrome` feature). CI does not build it.
 - [ ] DevTools protocol and inspector panels beyond the unit-tested message handling.
 - [ ] Measure startup through the first frame across platforms. The [renderer benchmarks](docs/benchmarks.md) exclude startup and paint.
 

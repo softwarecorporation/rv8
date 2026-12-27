@@ -49,9 +49,7 @@ fn main() {
     run_browser_process(initial_url);
 }
 
-// mod ui;
-
-/// Run the main browser process (UI, coordination)
+/// Coordinate tabs and renderer processes without a desktop window.
 fn run_browser_process(initial_url: &str) {
     info!("Starting browser process...");
 
@@ -80,9 +78,6 @@ fn run_browser_process(initial_url: &str) {
         });
     });
 
-    // GPUI integration disabled due to dependency conflict (core-graphics)
-    // ui::run_app(gpui::App::new());
-    info!("GPUI disabled. Browser process running in appliance mode.");
     std::thread::park();
 
     info!("Browser process terminated");

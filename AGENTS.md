@@ -4,7 +4,7 @@ RV8 is a multi-process browser **engine** (Servo rendering + V8 JS through `js_s
 
 ## Build and test
 
-Run `git submodule update --init --recursive` to check out the pinned Servo fork. CI (`.github/workflows/ci.yml`) checks out the same revision. Cargo resolves the optional `gpui` dependency from the registry.
+Run `git submodule update --init --recursive` to check out the pinned Servo fork. CI (`.github/workflows/ci.yml`) checks out the same revision.
 
 `third_party/servo` tracks `softwarecorporation/servo` on `main` for explicit updates. For a normal build, use the recorded pin without `--remote`. Before pushing an RV8 pin, verify that the fork's remote `main` contains the tested Servo commit.
 
@@ -38,7 +38,6 @@ Limits to know when testing:
 - A test that starts Servo in a child process must check that the child ran its check. A filter that matches no test exits successfully, and `module_path!` includes the crate name while test names do not. Use `harness_test_name` in `servo_embed/servo_renderer.rs`, and have the child print a marker before it exits.
 - The `single-process` feature is declared but nothing reads it. `cargo run --bin rv8 --features single-process -- URL` starts the multi-process manager, the same as the default build.
 - Renderer subprocesses need both `--channel-id` (a dotted Mach service on macOS or a socket path on Linux) and `--tab-id` (assigned by the browser, not the process ID). `cargo test --test cli_tests` checks routing and shutdown on disconnect.
-- CI does not build the `chrome` feature or the `roverite` binary.
 
 ## Profile paths (`core/config.rs`)
 
@@ -73,7 +72,7 @@ ipc/             → ipc-channel messages
 ## Boundaries
 
 - No sync envelopes, device trust, or 2FA flows.
-- Product shells live in the Roverite apps; engine behavior and polyfills belong here in `rv8`.
+- Keep the desktop UI in [Roverite](https://github.com/softwarecorporation/roverite) and engine behavior and polyfills in RV8.
 - Never push to upstream `servo/servo`; use the `softwarecorporation/servo` fork for RV8 Servo work.
 
 ## Code style
@@ -84,5 +83,5 @@ ipc/             → ipc-channel messages
 
 ## Related repos
 
-- **roverite** — desktop app shell (previously rover)
+- **roverite** — GPUI desktop browser that embeds RV8 through `ServoHost`
 - **soliloquy** — appliance runtime; consumes this RV8 engine checkout

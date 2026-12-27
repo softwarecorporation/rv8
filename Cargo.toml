@@ -30,11 +30,6 @@ name = "rv8-conformance-renderer"
 path = "conformance/renderer/main.rs"
 required-features = ["servo-render"]
 
-[[bin]]
-name = "roverite"
-path = "src/bin/roverite.rs"
-required-features = ["chrome"]
-
 [[test]]
 name = "web_api_live"
 path = "tests/web_api_live.rs"
@@ -51,9 +46,6 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 # Async runtime
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "time", "fs", "net", "io-util", "macros", "process"] }
-
-# gpui
-gpui = { version = "=0.2.2", optional = true, default-features = false, features = ["font-kit"] }
 
 # Networking
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "cookies", "gzip", "brotli"] }
@@ -104,7 +96,6 @@ wayland-client = { version = "0.31", optional = true }
 cocoa = "0.26"
 objc2 = "0.5"
 objc2-core-foundation = { version = "0.3", optional = true }
-core-video = { version = "0.4.3", optional = true }
 core-foundation = { version = "0.10", optional = true }
 io-surface = { version = "0.16", optional = true }
 surfman = { version = "0.13.0", default-features = false, optional = true }
@@ -130,7 +121,6 @@ servo-render = [
     "dep:servo-embedder-traits",
     "dep:keyboard-types",
     "dep:objc2-core-foundation",
-    "dep:core-video",
     "dep:core-foundation",
     "dep:io-surface",
     "dep:surfman",
@@ -140,10 +130,6 @@ servo-render = [
     "dep:rusty_v8",
 ]
 rv8-v8 = ["dep:rusty_v8"]
-chrome = ["dep:gpui"]
-
-[patch.crates-io]
-serde_fmt = { path = "patches/serde_fmt" }
 
 [dev-dependencies]
 criterion = { version = "0.5", features = ["async_tokio"] }
