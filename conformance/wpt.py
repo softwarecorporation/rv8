@@ -2716,6 +2716,8 @@ TYPED_INPUT_MINIMUMS = {
     **{f'editing/other/insertparagraph-in-inline-editing-host.tentative.html?white-space={space}&display={display}&method=shift-enter': 22
        for space in ('normal', 'pre', 'pre-line', 'pre-wrap')
        for display in ('inline', 'inline-block', 'block', 'list-item', 'table-cell')},
+    **{f'editing/other/insertlinebreak-with-white-space-style.tentative.html?{space}': 138
+       for space in ('pre', 'pre-wrap', 'pre-line', 'nowrap')},
     'editing/other/shift-enter-default.html': 3,
     'editing/run/insertlinebreak.html?1-1000': 1000,
     # Body scripts still split. Include both execCommand calls before each innerHTML check.
