@@ -2221,6 +2221,7 @@ mod tests {
             "data:text/html,<!doctype html><input type=search list=cities placeholder=City>",
             "<input type=password list=cities aria-label=Password>",
             "<input type=unknown list=cities role=searchbox>",
+            "<input type=search role=textbox list=cities value=Private>",
             "<h2>Route<datalist id=cities><option>Private suggestion</option></datalist></h2>"
         ))?;
         let read = renderer.read_page()?;
@@ -2231,10 +2232,21 @@ mod tests {
             .collect();
         assert_eq!(
             controls,
-            [("combobox", "City"), ("textbox", "Password"), ("searchbox", ""), ("heading", "")]
+            [
+                ("combobox", "City"),
+                ("textbox", "Password"),
+                ("searchbox", ""),
+                ("textbox", ""),
+                ("heading", ""),
+            ]
         );
+        renderer.evaluate_script_sync("document.querySelector('option').remove()")?;
+        assert_eq!(renderer.read_page()?.items[0].role, "combobox");
+        renderer.evaluate_script_sync("document.querySelector('input').value = 'Private query'")?;
         renderer.evaluate_script_sync("document.querySelector('datalist').remove()")?;
-        assert_eq!(renderer.read_page()?.items[0].role, "textbox");
+        let read = renderer.read_page()?;
+        assert_eq!(read.items[0].role, "searchbox");
+        assert_eq!(read.items[0].name, "City");
         renderer.navigate(concat!(
             "data:text/html,<!doctype html><fieldset disabled><legend>Outer <b>zone</b></legend>",
             "<fieldset role=group><legend>Inner<span hidden>Private</span></legend><button>Go</button></fieldset>",

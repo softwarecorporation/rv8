@@ -38,7 +38,10 @@ pub const SCRIPT: &str = r#"function (width, height) {
       if (type === 'checkbox') return 'checkbox';
       if (type === 'radio') return 'radio';
       if (type === 'range') return 'slider';
-      if (TEXT_TYPES[type]) return element.list ? 'combobox' : 'textbox';
+      if (TEXT_TYPES[type]) {
+        if (element.list) return 'combobox';
+        return type === 'search' ? 'searchbox' : 'textbox';
+      }
     }
     return '';
   }
@@ -306,7 +309,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
 /// One control or piece of text that a page draws.
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct PageItem {
-    /// `link`, `button`, `textbox`, `checkbox`, `radio`, `combobox`, `listbox`,
+    /// `link`, `button`, `textbox`, `searchbox`, `checkbox`, `radio`, `combobox`, `listbox`,
     /// `heading`, `group`, `progressbar`, `meter`, `slider` or `img`, or the element's `role` attribute.
     pub role: String,
     /// What a person can read as the element's name: its `aria-label`, else
