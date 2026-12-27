@@ -1758,6 +1758,39 @@ mod tests {
                 "inert blocks focus and trusted clicks only until removed",
             )?;
         }
+
+        // Build the nested select outside the outer select's parser context.
+        expect_page_value(
+            renderer.evaluate_script_sync(
+                r#"(() => {
+                    const select = document.body.appendChild(document.createElement('select'));
+                    const wrap = document.createElement('div');
+                    wrap.innerHTML = '<option disabled>Blocked</option><optgroup disabled><option>ByGroup</option></optgroup>' +
+                        '<select><option>Beta</option></select><option>Bravo</option><option>Blue</option><option>Zulu</option>';
+                    select.appendChild(wrap);
+                    select.value = 'Zulu';
+                    window.selectLog = [];
+                    for (const type of ['keydown', 'input', 'change']) {
+                        select.addEventListener(type, e => selectLog.push([e.type, e.isTrusted, select.value].join(':')));
+                    }
+                    select.focus();
+                    return [select.length, select.selectedIndex, select.value].join('|');
+                })()"#,
+            )?,
+            "5|4|Zulu",
+            "the outer select excludes the nested option",
+        )?;
+        let mut expected = Vec::new();
+        for (from, to) in [("Zulu", "Bravo"), ("Bravo", "Blue"), ("Blue", "Bravo")] {
+            renderer.key_press_and_wait("b")?;
+            expected.push(format!("keydown:true:{from}|input:true:{to}|change:true:{to}"));
+            wait_for_page_value(
+                &mut renderer,
+                "selectLog.join('|')",
+                &expected.join("|"),
+                "trusted typeahead wraps and cycles through enabled options",
+            )?;
+        }
         Ok(())
     }
 
