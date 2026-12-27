@@ -597,6 +597,7 @@ SMOKE_MINIMUMS = {
     'resize-observer/change-layout-in-error.html': 1,
     'resize-observer/eventloop.html': 5,
     'resize-observer/callback-cross-realm-report-exception.html': 1,
+    'resize-observer/sibling-animation-frame-before-resize-observer.html': 1,
     'page-visibility/test_default_view.html': 7,
     'page-visibility/test_attributes_exist.html': 4,
     'page-visibility/test_child_document.html': 14,
