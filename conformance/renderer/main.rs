@@ -1,6 +1,6 @@
 #[path = "../protocol.rs"]
 mod protocol;
-use keyboard_types::{Code, Key, KeyState, KeyboardEvent, NamedKey};
+use keyboard_types::{Code, Key, KeyState, KeyboardEvent, Location, Modifiers, NamedKey};
 use protocol::{Reply, Request};
 use rv8::servo_embed::ServoRenderer;
 use std::io::{self, BufRead, Write};
@@ -35,6 +35,30 @@ fn execute(view: &mut ServoRenderer, request: Request) -> Reply {
         Request::Delete { backward: true } => press(view, NamedKey::Backspace, Code::Backspace)?,
         Request::Delete { backward: false } => press(view, NamedKey::Delete, Code::Delete)?,
         Request::Tab => press(view, NamedKey::Tab, Code::Tab)?,
+        Request::Key {
+            key,
+            code,
+            down,
+            shift,
+        } => {
+            let code = code.parse().map_err(|_| format!("Unknown code: {code}"))?;
+            view.key_event_and_wait(KeyboardEvent {
+                state: if down { KeyState::Down } else { KeyState::Up },
+                key: key.parse().map_err(|_| format!("Unknown key: {key}"))?,
+                code,
+                location: if code == Code::ShiftLeft {
+                    Location::Left
+                } else {
+                    Location::Standard
+                },
+                modifiers: if shift {
+                    Modifiers::SHIFT
+                } else {
+                    Modifiers::empty()
+                },
+                ..Default::default()
+            })?;
+        }
     }
     Ok(String::new())
 }

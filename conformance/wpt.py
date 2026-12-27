@@ -2247,12 +2247,19 @@ TYPED_INPUT_MINIMUMS = {
     'css/selectors/invalidation/user-valid-user-invalid.html': 1,
     'editing/other/printable-key-default.html': 8,
     'editing/other/delete-key-default.html': 10,
+    'editing/other/restyle-textcontrol-during-beforeinput.html': 2,
     **{f'editing/other/inserttext-last-mutation.html?whiteSpace={mode}': 16
        for mode in ('normal', 'pre', 'pre-wrap', 'pre-line')},
+    **{f'html/interaction/focus/tab-table-caption.html?caption-side={side}': 6
+       for side in ('top', 'bottom')},
     'html/semantics/forms/constraints/form-validation-validity-textarea-defaultValue.html': 5,
     'html/semantics/forms/the-textarea-element/change-to-empty-value.html': 1,
+    'html/semantics/forms/textfieldselection/readonly-keyboard.html': 6,
+    'html/semantics/forms/textfieldselection/selection-readonly-keyboard.tentative.html': 5,
     'html/semantics/forms/textfieldselection/textarea-line-join.html': 2,
     'html/semantics/selectors/pseudo-classes/invalid-after-clone.html': 1,
+    'inert/inert-node-is-uneditable.html': 3,
+    'uievents/keyboard/keyboardevent-composed.html': 3,
     **{f'html/semantics/forms/the-input-element/{name}.html': count for name, count in (
         ('change-to-empty-value', 1),
         ('input-disabled-fieldset-dynamic', 1),
@@ -2463,10 +2470,12 @@ PAGE_MINIMUMS = {
 # WPT checks hit testing and supplies the in-view center in viewport coordinates.
 INPUT_DRIVER = rb'''
 test_driver_internal.in_automation = true;
+// A keydown listener can start the next action before the previous keyup.
+window.__rv8_inputs = [];
 function rv8Input(element, command) {
-    if (element.ownerDocument !== document || !element.isConnected || window.__rv8_input)
-        throw Error('Expected one input target in the current document');
-    return new Promise(resolve => { window.__rv8_input = {command, resolve}; });
+    if (element.ownerDocument !== document || !element.isConnected)
+        throw Error('Expected an input target in the current document');
+    return new Promise(resolve => window.__rv8_inputs.push({command, resolve}));
 }
 test_driver_internal.click = async (element, {x, y}) => {
     if (!Number.isFinite(x) || !Number.isFinite(y)) throw Error('Invalid click coordinates');
@@ -2478,14 +2487,48 @@ test_driver_internal.send_keys = async (element, keys) => {
     if (document.activeElement !== element) throw Error('Key target did not receive focus');
     return rv8Input(element, 'keys:' + keys);
 };
+// Actions target the current focus. Validate the whole sequence before pressing a key.
+test_driver_internal.action_sequence = async (sources, context) => {
+    const ticks = sources.find(s => s.type === 'none');
+    const keyboard = sources.find(s => s.type === 'key');
+    if ((context != null && context !== window) || sources.length !== 2 || !ticks || !keyboard ||
+        !keyboard.actions.length || ticks.actions.length !== keyboard.actions.length)
+        throw Error('Expected one keyboard and its tick source in the current document');
+    const names = new Map([
+        ['\uE003', 'Backspace'], ['\uE004', 'Tab'], ['\uE006', 'Enter'], ['\uE008', 'Shift'],
+        ['\uE012', 'ArrowLeft'], ['\uE013', 'ArrowUp'], ['\uE014', 'ArrowRight'],
+        ['\uE015', 'ArrowDown'], ['\uE017', 'Delete']
+    ]);
+    const pressed = new Set();
+    const actions = keyboard.actions.map(({type, value}, i) => {
+        const tick = ticks.actions[i];
+        if (tick.type !== 'pause' || !Number.isSafeInteger(tick.duration) ||
+            tick.duration < 0 || tick.duration > 1000) throw Error('Unsupported action tick');
+        const down = type === 'keyDown';
+        if ((!down && type !== 'keyUp') || down === pressed.has(value))
+            throw Error('Expected balanced key transitions');
+        if (down) pressed.add(value); else pressed.delete(value);
+        const shift = pressed.has('\uE008');
+        let key = names.get(value), code = key === 'Shift' ? 'ShiftLeft' : key;
+        if (!key) {
+            if (shift || typeof value !== 'string' || !/^[a-z0-9 ]$/.test(value))
+                throw Error('Unsupported keyboard action');
+            key = value;
+            code = value === ' ' ? 'Space' : /[0-9]/.test(value) ? 'Digit' + value : 'Key' + value.toUpperCase();
+        }
+        return [tick.duration, {key, code, down, shift}];
+    });
+    if (pressed.size) throw Error('Keys must be released within a sequence');
+    return rv8Input(document.documentElement, 'actions:' + JSON.stringify(actions));
+};
 '''
 # A test can navigate itself. The replacement parser may not have reached the reporter yet.
-POLL = ("globalThis.__rv8_input?.command || globalThis.__rv8_wpt || "
+POLL = ("globalThis.__rv8_inputs?.[0]?.command || globalThis.__rv8_wpt || "
         "(document.readyState === 'loading' ? 'pending' : 'missing:' + JSON.stringify({"
         "url:location.href, state:document.readyState, title:document.title, "
         "harness:typeof globalThis.setup === 'function' && typeof globalThis.add_completion_callback === 'function', "
         "error:document.title === 'Error loading page' ? document.body?.textContent?.trim().slice(0,256) : null}))")
-ACK = "(() => { const job = globalThis.__rv8_input; delete globalThis.__rv8_input; job.resolve(); return 'ok'; })()"
+ACK = "(() => { globalThis.__rv8_inputs.shift().resolve(); return 'ok'; })()"
 
 # WPT reserves testharnessreport.js for the browser vendor's reporter.
 # The JSON reporter needs results, not the in-page table and a stack per assertion.
@@ -3145,6 +3188,17 @@ def decode_report(result):
     return json.loads(result)
 
 
+def key_actions(command, deadline):
+    for duration, action in json.loads(command.removeprefix('actions:')):
+        tick_end = time.monotonic() + duration / 1000
+        if tick_end > deadline:
+            raise TimeoutError('keyboard actions exceeded page budget')
+        yield action
+        remaining = tick_end - time.monotonic()
+        if remaining > 0:
+            time.sleep(remaining)
+
+
 def run(url, timeout, renderer, max_rss_mib):
     with subprocess.Popen([renderer], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           env={**os.environ, 'RV8_LOAD_TIMEOUT_SECS': str(timeout)},
@@ -3191,6 +3245,9 @@ def run(url, timeout, renderer, max_rss_mib):
                     result = 'pending'
                 if result.startswith('click:'):
                     request(child, Click=json.loads(result[6:]))
+                elif result.startswith('actions:'):
+                    for action in key_actions(result, deadline):
+                        request(child, Key=action)
                 elif result.startswith('keys:'):
                     for keys in re.findall(r'[ -~]+|[\ue003\ue004\ue017]', result[5:]):
                         if keys in ('\ue003', '\ue017'):
@@ -3232,6 +3289,10 @@ def run_reference(url, timeout, browser):
                     timeout=max(1, (deadline - time.monotonic()) * 1000)).json_value()
                 if result.startswith('click:'):
                     page.mouse.click(*json.loads(result[6:]))
+                elif result.startswith('actions:'):
+                    for action in key_actions(result, deadline):
+                        send = page.keyboard.down if action['down'] else page.keyboard.up
+                        send(action['code'])
                 elif not result.startswith('keys:'):
                     return decode_report(result)
                 else:

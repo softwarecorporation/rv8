@@ -7,7 +7,15 @@ pub enum Request {
     Click(f32, f32),
     Type(String),
     Tab,
-    Delete { backward: bool },
+    Delete {
+        backward: bool,
+    },
+    Key {
+        key: String,
+        code: String,
+        down: bool,
+        shift: bool,
+    },
 }
 
 pub type Reply = Result<String, String>;
