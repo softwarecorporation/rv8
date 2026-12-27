@@ -107,10 +107,15 @@ ENCODING_TESTS = {
     'textencoder-utf16-surrogates': 7, 'textencoder-constructor-non-utf': 79,
 }
 ENCODING_WORKERS = {f'encoding/{name}.any.worker.html': n for name, n in ENCODING_TESTS.items()}
+JSON_WORKERS = {
+    'fetch/api/response/json.any.worker.html': 2,
+    'xhr/json.any.worker.html': 2,
+}
 WORKER_MINIMUMS = {
     **FORM_DATA_WORKERS,
     **DOM_EXCEPTION_WORKERS,
     **ENCODING_WORKERS,
+    **JSON_WORKERS,
     'dom/abort/AbortSignal.any.worker.html': 2,
     'dom/abort/abort-signal-any.any.worker.html': 14,
     'dom/abort/event.any.worker.html': 16,
@@ -904,6 +909,9 @@ SMOKE_MINIMUMS = {
     'fetch/api/request/request-init-contenttype.any.html': 18,
     'fetch/api/request/request-init-stream.any.html': 23,
     'fetch/api/request/rv8-request-body-ownership.any.html': 5,
+    'fetch/api/response/json.any.html': 2,
+    'fetch/api/response/rv8-json-bom.any.html': 1,
+    **JSON_WORKERS,
     'fetch/content-encoding/gzip/bad-gzip-body.any.html': 7,
     'fetch/content-length/too-long.window.html': 1,
     'FileAPI/blob/Blob-array-buffer.any.html': 5,
@@ -2434,6 +2442,7 @@ SMOKE_MINIMUMS = {
     'xhr/getresponseheader-server-date.htm': 1,
     'xhr/getresponseheader-special-characters.htm': 1,
     'xhr/getresponseheader-unsent-opened-state.htm': 1,
+    'xhr/json.any.html': 2,
     'xhr/response-body-errors.any.html': 2,
     'xhr/response-invalid-responsetype.htm': 5,
     'xhr/responseText-status.html': 1,

@@ -276,10 +276,14 @@ Smoke includes those eight timer pages and runs `getRandomValues` in both
 environments. The offset-view check verifies the original buffer changes and
 the bytes on either side stay intact.
 
-`--workers` runs 457 checks on 45 pages. The 125 `DOMException` checks cover
+`--workers` runs 461 checks on 47 pages. The 125 `DOMException` checks cover
 construction, constants, error identity, stack access, and names with lone
 surrogates. The window suite also tests a stack from `document.createElement()`,
 which workers lack.
+
+Smoke checks JSON parsing in windows and dedicated workers. Fetch and XHR
+accept a UTF-8 byte order mark, preserve key order when a key repeats, and
+reject UTF-16 input. Fetch rejects the promise and XHR returns `null`.
 
 Smoke runs the same 98 encoding checks in a window and a dedicated worker.
 They cover default inputs, malformed UTF-16, and the difference between
