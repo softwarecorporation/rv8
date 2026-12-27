@@ -520,13 +520,16 @@ It does not cover quotas, persistence or storage events across windows.
 
 ### Input controls
 
-`--inputs` runs 1,262 checks on 41 pages in the pinned WPT checkout, including
+`--inputs` runs 1,591 checks on 46 pages and variants in the pinned WPT checkout, including
 fork regressions for UTF-16 edits and default selections. `INPUT_MINIMUMS`
 lists each page and its minimum report size. The suite covers type transitions,
 `valueAsDate`, Unicode Sets patterns, empty entries in email lists,
 range and step constraints, length limits, newline sanitization, textarea child text, form reset,
 text selection and `setRangeText()`, and empty or shared FileLists.
-The selection and file tests include detached inputs. The reset integration
+The selection tests check `selectionchange` on connected and detached controls.
+The `?week,month` variant reads the literal comma in `location.search` to test
+two input types. Encoding it as `%2C` tests one unknown type instead.
+The file tests include detached inputs. The reset integration
 page uses a detached form, and the selection pages also cover textareas.
 The suite needs no testdriver actions, file picker, HTTPS, or dynamic fixtures.
 The two FileList pages also run in smoke, so do not add their totals twice.

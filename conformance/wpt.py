@@ -2335,14 +2335,19 @@ INPUT_MINIMUMS = {
         ('the-input-element/reset', 6),
         ('resetting-a-form/reset-form-2', 1),
         ('the-input-element/selection', 42),
+        ('the-input-element/selection-weekmonth', 6),
         ('textfieldselection/defaultSelection', 6),
         ('textfieldselection/input-code-units', 7),
         ('textfieldselection/textarea-code-units', 3),
         ('textfieldselection/selection-default-value', 5),
+        ('textfieldselection/selection-not-application-textarea', 1),
         ('textfieldselection/selection-value-interactions', 14),
         ('textfieldselection/selection-start-end-extra', 11),
         ('textfieldselection/textfieldselection-setRangeText', 88),
     )},
+    'html/semantics/forms/textfieldselection/selection-not-application.html?default': 183,
+    'html/semantics/forms/textfieldselection/selection-not-application.html?week,month': 79,
+    'selection/textcontrols/selectionchange.html': 60,
     **{f'html/semantics/forms/constraints/form-validation-validity-{name}.html': count
        for name, count in {
            'badInput': 11, 'customError': 8, 'patternMismatch': 85,
@@ -3628,7 +3633,8 @@ done();'''.encode()
         threading.Thread(target=server.serve_forever, daemon=True).start()
         for page in pages:
             try:
-                url = f'http://localhost:{server.server_port}/{quote(page, safe="/?=()|")}'
+                # Variant scripts can split location.search on literal commas.
+                url = f'http://localhost:{server.server_port}/{quote(page, safe="/?=()|,")}'
                 preload = re.fullmatch(SPECULATIVE + r'generated/page-load/([^/]+)\.tentative\.html', urlsplit(page).path)
                 server.preload_log = [] if preload else None
                 subgraph = page == SCRIPT_ELEMENT + 'module/import-subgraph-404.html'
