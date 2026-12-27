@@ -876,6 +876,7 @@ SMOKE_MINIMUMS = {
     'html/canvas/element/path-objects/2d.path.clip.winding.evenodd.2.html': 1,
     'html/canvas/element/path-objects/2d.path.fill.winding.evenodd.1.html': 1,
     'html/canvas/element/path-objects/2d.path.fill.winding.evenodd.2.html': 1,
+    'html/canvas/element/path-objects/2d.path.isPointInStroke.scaleddashes.html': 1,
     'html/canvas/element/path-objects/2d.path.isPointInpath.invalid.html': 1,
     'html/canvas/element/path-objects/2d.path.isPointInpath.multi.path.html': 1,
     'html/canvas/element/path-objects/2d.path.lineTo.nonfinite.details.html': 1,
@@ -888,6 +889,8 @@ SMOKE_MINIMUMS = {
     'html/canvas/element/pixel-manipulation/2d.imageData.put.dirty.negative.html': 1,
     'html/canvas/element/pixel-manipulation/2d.imageData.put.unchanged.html': 1,
     'html/canvas/element/pixel-manipulation/rv8-put-image-data.window.html': 1,
+    'html/canvas/element/reset/2d.reset.state.line_dash.html': 1,
+    'html/canvas/element/reset/2d.reset.state.line_dash_offset.html': 1,
     'html/canvas/element/text/2d.text.drawing.style.measure.direction.html': 1,
     'html/canvas/element/text/2d.text.measure.actualBoundingBox.html': 1,
     'html/canvas/element/text/2d.text.measure.emHeights.html': 1,
@@ -896,6 +899,25 @@ SMOKE_MINIMUMS = {
     'html/canvas/element/text/2d.text.measure.fontBoundingBox.html': 1,
     'html/canvas/element/text/2d.text.measure.fontBoundingBox-reduced-ascent.html': 1,
     'html/canvas/element/text/2d.text.measure.fontBoundingBox-zero-descent.html': 1,
+    **{f'html/canvas/offscreen/{test}{realm}.html': 1 for test in (
+        'path-objects/2d.path.isPointInStroke.basic',
+        'path-objects/2d.path.isPointInStroke.scaleddashes',
+        'reset/2d.reset.state.line_dash',
+        'reset/2d.reset.state.line_dash_offset',
+    ) for realm in ('', '.worker')},
+    **{f'html/canvas/offscreen/path-objects/2d.path.{test}.worker.html': 1 for test in (
+        'beginPath', 'closePath.empty', 'closePath.nextpoint', 'lineTo.basic', 'moveTo.multiple', 'rect.closed',
+    )},
+    **{f'html/canvas/offscreen/the-canvas-state/2d.state.saverestore.{test}.worker.html': count
+       for test, count in {
+           'bitmap': 1, 'clip': 1, 'clip.2': 1, 'fillStyle': 4, 'globalAlpha': 4, 'globalCompositeOperation': 4,
+           'lineCap': 4, 'lineJoin': 4, 'lineWidth': 4, 'miterLimit': 4, 'path': 1, 'shadowBlur': 4,
+           'shadowColor': 4, 'shadowOffsetX': 4, 'shadowOffsetY': 4, 'stack': 1, 'stackdepth': 1,
+           'strokeStyle': 4, 'transformation': 1, 'underflow': 1,
+       }.items()},
+    **{f'html/canvas/offscreen/transformations/2d.transformation.{test}.worker.html': 1 for test in (
+        'order', 'rotate.direction', 'scale.negative', 'scale.zero', 'setTransform.skewed', 'transform.multiply',
+    )},
     'FileAPI/filelist-section/filelist.html': 7,
     'clipboard-apis/data-transfer-file-list-change-reference-updates.html': 1,
     'clipboard-apis/dataTransfer-clearData.html': 1,
@@ -3706,10 +3728,10 @@ def main():
     generated_headers = {}
     pages = []
     for page in args.pages:
-        if page.endswith('.any.worker.html') and page in PAGE_MINIMUMS:
+        if page.endswith('.worker.html') and page in PAGE_MINIMUMS:
             # Only pinned classic workers with static local scripts.
             worker = page.removesuffix('.html') + '.js'
-            script = page.removesuffix('.worker.html') + '.js'
+            script = page.removesuffix('.worker.html') + '.js' if page.endswith('.any.worker.html') else worker
             if not local_file(script):
                 parser.error(f'missing worker test: {script}')
             title = ''
@@ -3718,6 +3740,8 @@ def main():
                 if key == 'title':
                     title = f'<title>{escape(value)}</title>'
                     continue
+                if script == worker:
+                    parser.error(f'{script}: unsupported worker META {key}={value}')
                 if key == 'script':
                     try:
                         dependency = script_dependency(script, value)
@@ -3733,7 +3757,9 @@ def main():
 <script src="/resources/testharness.js"></script>
 <script src="/resources/testharnessreport.js"></script>
 <div id=log></div><script>fetch_tests_from_worker(new Worker("/{worker}"));</script>'''.encode()
-            generated[worker] = f'''self.GLOBAL = {{isWindow: () => false, isWorker: () => true, isShadowRealm: () => false}};
+            # Standalone .worker.js scripts import the harness and call done themselves.
+            if script != worker:
+                generated[worker] = f'''self.GLOBAL = {{isWindow: () => false, isWorker: () => true, isShadowRealm: () => false}};
 importScripts("/resources/testharness.js");
 {''.join(imports)}
 importScripts("/{script}");

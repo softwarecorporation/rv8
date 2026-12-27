@@ -273,8 +273,11 @@ the bytes on either side stay intact.
 After a fatal streaming error, the next decode starts a new stream. These tests
 check discarded input, byte order marks and stateful encodings such as ISO-2022-JP.
 
-For `.any.worker.html`, the parent collects results with `fetch_tests_from_worker`.
-The wrapper accepts `title` and `global` metadata for dedicated workers and loads
+For pinned `.worker.html` pages, the parent collects results with `fetch_tests_from_worker`.
+The offscreen canvas tests load their original `.worker.js` files, which import
+the harness and call `done()` themselves. Smoke runs the same stroke containment
+and dash reset checks in a window and a dedicated worker.
+For `.any.worker.html`, the wrapper accepts `title` and `global` metadata and loads
 static local `script` dependencies in order for tests such as `AbortSignal.any()`.
 It rejects unsupported metadata such as variants rather than silently
 running a different test. For the pinned parse and import failure pages, the
