@@ -5110,6 +5110,36 @@ def text_arguments(evaluate, warmup=False, *, mode='data'):
     return page_ms, elapsed
 
 
+def enum_arguments(evaluate, warmup=False, *, repeated=False):
+    if warmup:
+        evaluate('''(() => {
+            const xhr = new XMLHttpRequest();
+            // Keep the same flat input pool alive across both RSS snapshots in both modes.
+            const values = Array.from({length: 101000}, (_, i) =>
+                String(i).padStart(256, 'x').split('').join(''));
+            window.writeEnumArguments = (first, count, stride) => {
+                xhr.responseType = 'json';
+                if (xhr.responseType !== 'json') throw Error('valid enum ignored');
+                const start = performance.now();
+                for (let i = 0; i < count; ++i) {
+                    xhr.responseType = values[first + i * stride];
+                    if (xhr.responseType !== 'json') throw Error('invalid enum accepted at ' + i);
+                }
+                const elapsed = performance.now() - start;
+                xhr.responseType = 'text';
+                return JSON.stringify([elapsed, xhr.responseType]);
+            };
+        })()''')
+    args = '100000, 1000, 1' if warmup else f'0, 100000, {0 if repeated else 1}'
+    start = time.perf_counter()
+    result = evaluate(f'window.writeEnumArguments({args})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, selected = json.loads(result)
+    if selected != 'text' or (not warmup and not page_ms > 0):
+        raise RuntimeError(f'invalid enum arguments: {result}')
+    return page_ms, elapsed
+
+
 def text_writes(evaluate, count=15000):
     # Preallocate distinct detached nodes and Latin1 strings outside both timers.
     result = evaluate(r'''(n => {
@@ -7274,6 +7304,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'text-arguments': ('16,384 unique 1,024-unit ASCII, Latin-1 and wide data writes with numeric length checks on one detached Text node', text_arguments),
         'nullable-arguments': ('16,384 unique 1,024-unit textContent writes with checked lengths on one detached Text node', partial(text_arguments, mode='textContent')),
         'replace-arguments': ('16,384 unique 1,024-unit replaceData calls with checked lengths on one detached Text node', partial(text_arguments, mode='replaceData')),
+        'enum-arguments': ('100,000 distinct invalid 256-byte ASCII responseType writes and checked reads', enum_arguments),
+        'enum-repeated': ('100,000 invalid responseType writes of one 256-byte ASCII value and checked reads', partial(enum_arguments, repeated=True)),
         'text-writes': ('15,000 data writes on distinct preallocated detached text nodes without ranges', text_writes),
         'css-adoption': ('200 adoptedStyleSheets push/pop pairs over 64 retained sheets, identities and cascade checked after page timing', css_adoption),
         'empty-style': ('50,000 empty textContent and innerHTML writes on a connected empty style element', empty_style),
@@ -7455,6 +7487,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'text-arguments': '1,024 writes with separate values after preallocating all inputs',
               'nullable-arguments': 'null, undefined, nested conversion and 1,024 writes with separate preallocated inputs',
               'replace-arguments': 'nested index conversion and 1,024 replacements with separate preallocated inputs',
+              'enum-arguments': '1,000 disjoint writes after preallocating all inputs',
+              'enum-repeated': '1,000 disjoint writes after preallocating all inputs',
               'text-writes': '100 text writes, then release warmup detached nodes and closure',
               'css-adoption': '10 warmup pairs on the same sheets',
               'empty-style': '100 warmup writes and a real insertion and removal',
@@ -7560,6 +7594,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
     page_label, host_label = 'page', 'round trip'
     if workload == 'evaluations':
         page_label, host_label = 'page clock including automation', 'host round trips'
+    elif workload in ('enum-arguments', 'enum-repeated'):
+        page_label, host_label = 'page invalid writes and checks', 'host including valid controls, excluding setup'
     elif workload == 'row-reflow':
         page_label, host_label = 'page edits and height checks', 'host including construction, layout and cleanup'
     elif workload == 'receiver-pool':
@@ -7849,7 +7885,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                 elif workload in ('css-adoption', 'empty-style', 'rule-presence', 'css-rule-scan', 'css-style-churn', 'computed-names',
                                   'inline-css-text', 'keyframe-writes', 'style-fragments', 'slotted-style',
                                   'font-check', 'font-repeat', 'font-subsets', 'font-overlap', 'font-demand', 'font-rules', 'string-churn', 'parsed-attributes', 'attribute-names', 'text-lengths',
-                                  'text-siblings', 'text-arguments', 'nullable-arguments', 'replace-arguments', 'wide-getters', 'wide-setters'):
+                                  'text-siblings', 'text-arguments', 'nullable-arguments', 'replace-arguments', 'enum-arguments', 'enum-repeated', 'wide-getters', 'wide-setters'):
                     measure(evaluate, warmup=True)
                 elif workload == 'listeners':
                     listeners(evaluate, 100)
@@ -8181,6 +8217,10 @@ if __name__ == '__main__':
                            help='check nullable conversion and write 16,384 unique strings through Text.textContent')
     workloads.add_argument('--replace-arguments', dest='workload', action='store_const', const='replace-arguments',
                            help='replace one text node’s contents with 16,384 unique strings and check lengths')
+    workloads.add_argument('--enum-arguments', dest='workload', action='store_const', const='enum-arguments',
+                           help='check XMLHttpRequest.responseType after 100,000 distinct invalid writes')
+    workloads.add_argument('--enum-repeated', dest='workload', action='store_const', const='enum-repeated',
+                           help='repeat one invalid responseType value with the same preallocated input pool')
     workloads.add_argument('--text-writes', dest='workload', action='store_const', const='text-writes',
                            help='set data on 15,000 distinct preallocated detached text nodes without ranges, then validate values and a positive live Range')
     workloads.add_argument('--css-adoption', dest='workload', action='store_const', const='css-adoption',

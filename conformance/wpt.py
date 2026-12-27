@@ -1875,6 +1875,7 @@ SMOKE_MINIMUMS = {
     'xhr/getresponseheader-special-characters.htm': 1,
     'xhr/getresponseheader-unsent-opened-state.htm': 1,
     'xhr/response-body-errors.any.html': 2,
+    'xhr/response-invalid-responsetype.htm': 5,
     'xhr/responseText-status.html': 1,
     'xhr/responsexml-document-properties.htm': 24,
     'xhr/responsexml-get-twice.htm': 4,
