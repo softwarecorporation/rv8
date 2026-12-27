@@ -1807,6 +1807,8 @@ SMOKE_MINIMUMS = {
     'html/dom/elements/global-attributes/lang-attribute.window.html': 1,
     'html/dom/elements/global-attributes/lang-attribute-shadow.window.html': 6,
     'html/dom/elements/global-attributes/lang-attribute-document-element-replacement.html': 1,
+    **{f'html/dom/elements/global-attributes/the-lang-attribute-{i:03}.html': 1
+       for i in range(1, 11)},
     'css/css-shadow/part/all-hosts.html': 2,
     'css/css-shadow/part/both-part-and-exportparts.html': 1,
     'css/css-shadow/part/chaining-invalid-selector.html': 2,
@@ -1840,7 +1842,9 @@ SMOKE_MINIMUMS = {
     'html/semantics/document-metadata/the-base-element/base_srcdoc.html': 1,
     'html/semantics/document-metadata/the-link-element/attr-link-fetchpriority.html': 2,
     'html/semantics/document-metadata/the-link-element/link-rel-attribute-tokenization.html': 1,
+    'html/semantics/document-metadata/the-meta-element/http-equiv-and-name-2.html': 1,
     'html/semantics/document-metadata/the-meta-element/pragma-directives/http-equiv-enumerated-ascii-case-insensitive.html': 1,
+    'html/semantics/document-metadata/the-meta-element/the-lang-attribute-012.html': 1,
     'html/semantics/document-metadata/the-title-element/title-multiple-elements.html': 1,
     'html/semantics/document-metadata/the-title-element/title.text-01.html': 1,
     'html/semantics/document-metadata/the-title-element/title.text-02.xhtml': 1,
@@ -2953,7 +2957,7 @@ def static_headers(source):
             key, value = key.strip(), value.strip()
             if (not separator or key.lower() not in {
                     'cross-origin-opener-policy', 'cross-origin-embedder-policy',
-                    'content-security-policy', 'content-type', 'cache-control',
+                    'content-security-policy', 'content-type', 'content-language', 'cache-control',
                     'access-control-allow-origin', 'timing-allow-origin'}
                     or not value or '{{' in value
                     or any(ord(c) < 32 or ord(c) > 126 for c in value)):
