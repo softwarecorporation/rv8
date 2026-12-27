@@ -794,6 +794,7 @@ SMOKE_MINIMUMS = {
     'selection/onselectionchange-on-document.html': 4,
     'selection/removeAllRanges.html': 116,
     'selection/removeRange.html': 29,
+    'selection/rv8-direction.html': 4,
     'selection/rv8-text-control-stringifier.html': 3,
     'selection/selectAllChildren.html': 2242,
     'selection/selection-range-after-editinghost-removed.html': 4,
