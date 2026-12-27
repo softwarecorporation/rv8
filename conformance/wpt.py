@@ -1136,6 +1136,7 @@ SMOKE_MINIMUMS = {
     'css/geometry/DOMRect-002.html': 32,
     'css/geometry/DOMRect-nan.html': 8,
     'css/cssom-view/DOMRectList.html': 2,
+    'css/cssom-view/rectlist-snapshot.window.html': 2,
     'css/cssom-view/cssom-getClientRects.html': 1,
     'css/cssom-view/instant-scroll-results.html': 7,
     'css/cssom-view/smooth-scroll-playback.html': 5,
