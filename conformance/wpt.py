@@ -2722,7 +2722,7 @@ TYPED_INPUT_MINIMUMS = {
        for display in ('inline', 'inline-block', 'block', 'list-item', 'table-cell')},
     **{f'editing/other/insertlinebreak-with-white-space-style.tentative.html?{space}': 138
        for space in ('pre', 'pre-wrap', 'pre-line', 'nowrap')},
-    'editing/other/shift-enter-default.html': 3,
+    'editing/other/shift-enter-default.html': 5,
     'editing/run/insertlinebreak.html?1-1000': 1000,
     # Body scripts still split. Include both execCommand calls before each innerHTML check.
     'editing/run/insertparagraph.html?1007-1010': 4,
