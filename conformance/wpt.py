@@ -1508,7 +1508,7 @@ SMOKE_MINIMUMS = {
     'dom/nodes/rv8-live-element-count.html': 7,
     'dom/nodes/Element-classlist.html': 1420,
     'dom/lists/DOMTokenList-iteration.html': 6,
-    'webidl/ecmascript-binding/rv8-indexed-list.html': 4,
+    'webidl/ecmascript-binding/rv8-indexed-list.html': 5,
     'custom-elements/reactions/DOMTokenList.html': 19,
     'dom/nodes/Node-childNodes.html': 6,
     'dom/nodes/Node-cloneNode.html': 135,
