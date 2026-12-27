@@ -2368,6 +2368,20 @@ mod tests {
         let names: Vec<_> = read.items.iter().map(|item| item.name.as_str()).collect();
         assert_eq!(names, ["Bass", "Adults", "Contrast", "Pages"]);
         renderer.navigate(concat!(
+            "data:text/html,<!doctype html><label>Summary<textarea placeholder=Notes>Draft</textarea></label>",
+            "<label for=b>Origin</label><input id=b placeholder=City value=Initial>",
+            "<span id=c>Catalog</span><input type=search aria-labelledby=c aria-label=Other>",
+            "<textarea id=d>Draft</textarea><input aria-labelledby=d placeholder=Fallback>",
+            "<input hidden><textarea style='visibility:hidden'></textarea>"
+        ))?;
+        let read = renderer.read_page()?;
+        let names: Vec<_> = read.items.iter().map(|item| item.name.as_str()).collect();
+        assert_eq!(names, ["Summary", "Origin", "Catalog", "", "Fallback"]);
+        renderer.evaluate_script_sync(
+            "document.querySelectorAll('input,textarea').forEach(e => e.value = 'Edited')",
+        )?;
+        assert_eq!(renderer.read_page()?.items, read.items);
+        renderer.navigate(concat!(
             "data:text/html,<!doctype html><fieldset disabled><legend>Outer <b>zone</b></legend>",
             "<fieldset role=group><legend>Inner<span hidden>Private</span></legend><button>Go</button></fieldset>",
             "<legend>Later</legend></fieldset><fieldset aria-label=Label><legend>Other</legend></fieldset>",

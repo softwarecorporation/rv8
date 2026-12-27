@@ -67,6 +67,11 @@ pub const SCRIPT: &str = r#"function (width, height) {
   }
 
   function nameOf(element, tag, role) {
+    if ((role === 'textbox' || role === 'searchbox') &&
+        (tag === 'textarea' || (tag === 'input' && (element.type === 'text' || element.type === 'search')))) {
+      var fieldName = labelName(element, true);
+      if (fieldName) return fieldName;
+    }
     if (role === 'slider' || role === 'spinbutton') {
       var label = labelName(element, tag === 'input' && (element.type === 'range' || element.type === 'number'));
       if (label) return label;
@@ -512,6 +517,8 @@ pub struct PageItem {
     /// direct visible aria-labelledby text, aria-label or native label text, never their value.
     /// Sliders and spinbuttons prefer visible aria-labelledby text, then aria-label.
     /// Native range and number inputs also use associated labels before placeholders.
+    /// Textareas and text/search inputs with textbox or searchbox roles prefer direct
+    /// visible aria-labelledby text, then aria-label, associated labels and placeholder.
     /// Native headings, disclosure summaries, buttons and links prefer direct visible
     /// aria-labelledby text over aria-label and their usual fallback names.
     /// Tabs, tablists and tabpanels prefer visible aria-labelledby text, then aria-label.
