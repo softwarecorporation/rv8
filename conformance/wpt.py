@@ -1875,7 +1875,7 @@ SMOKE_MINIMUMS = {
     'webidl/ecmascript-binding/rv8-foreach-identity.html': 3,
     'webidl/ecmascript-binding/rv8-live-iterator.html': 3,
     'webidl/ecmascript-binding/rv8-native-primitives.html': 4,
-    'webidl/ecmascript-binding/rv8-string-arguments.html': 2,
+    'webidl/ecmascript-binding/rv8-string-arguments.html': 3,
     'webidl/ecmascript-binding/rv8-nodelist-intrinsics.html': 2,
     'webidl/ecmascript-binding/interface-object.html': 4,
     'webidl/ecmascript-binding/iterator-invalidation-foreach.html': 3,
