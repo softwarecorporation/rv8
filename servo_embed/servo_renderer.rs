@@ -2152,7 +2152,8 @@ mod tests {
             "data:text/html,<!doctype html><style>img{width:60px;height:20px}</style>",
             "<div role=group><details role=group><summary><img alt=Archive></summary>",
             "Private<button>Hidden</button></details></div>",
-            "<details open><summary>Open</summary><button>Shown</button>",
+            "<details open><span>Body</span><summary>Show <span hidden>Private</span>",
+            "<b>options</b></summary><summary>Other</summary><button>Shown</button>",
             "<details><summary>Inner</summary><button>Hidden</button></details></details>"
         ))?;
         let read = renderer.read_page()?;
@@ -2168,7 +2169,7 @@ mod tests {
                 ("group", ""),
                 ("button", "Archive"),
                 ("img", "Archive"),
-                ("button", "Open"),
+                ("button", "Show options"),
                 ("button", "Shown"),
                 ("button", "Inner"),
             ]

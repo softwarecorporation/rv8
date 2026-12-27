@@ -261,7 +261,8 @@ pub const SCRIPT: &str = r#"function (width, height) {
     if (finish && host) sensitive = true;
     var collectName = item && item.name === undefined && (row || range);
     var nested = finish && item && !group && element.firstElementChild;
-    if (collectName || nested) collector = {row: row, text: ''};
+    var visibleText = nested || (item && tag === 'summary' && role === 'button' && item.name === undefined && element.firstElementChild);
+    if (collectName || visibleText) collector = {row: row, text: ''};
     if (collector && (checkOnly || sensitive || element.hasAttribute('hidden') ||
         clean(element.getAttribute('aria-hidden')).toLowerCase() === 'true')) collector = null;
     // A contents wrapper has no box. A hidden box suppresses its own text,
@@ -319,7 +320,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
     if (item && item.name === undefined)
       item.name = sensitive || insideEditor(element) ? '' :
         (collectName ? truncate(collector?.text.trim() || '') :
-          textName(element, tag, role, nested ? collector?.text || '' : undefined)).toWellFormed();
+          textName(element, tag, role, visibleText ? collector?.text || '' : undefined)).toWellFormed();
     if (positions.length === branch.length) {
       // Page getters can reparent a group after we've reused its path.
       var origin = projected?.get(element);
