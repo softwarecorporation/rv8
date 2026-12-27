@@ -1,8 +1,49 @@
 # RV8 renderer benchmarks
 
-RV8 takes longer to build and check 5,000 DOM rows than Blood, Chromium, WebKit or Firefox. Creating elements and setting text account for much of the gap. RV8's direct renderer pipe handled short, sequential script calls faster than the Playwright paths in the [same five-engine run](#blood-shows-less-rss-growth-on-rows).
+## December 27, 2026
 
-## Reproduce the comparison
+[RV8 e2e9fa4](https://github.com/softwarecorporation/rv8/commit/e2e9fa4af18b36feacb88ba0c4bba35d02aabf82) with [Servo 69245fa](https://github.com/softwarecorporation/servo/commit/69245fa88b81d5cc20cc480c2bf61e0b20b89daf) led on article highlights and trailed all three reference engines on DOM construction and table edits. The same optimized build passed 97,893 smoke assertions on 1,870 selected WPT pages, including fork regression cases.
+
+The [comparison script](../conformance/compare.py) rotates engine order across five rounds. Each sample starts a fresh process, opens an 800 × 600 page and warms up on a smaller input. Each cell gives the median [minimum, maximum] on an Apple M5 Pro running macOS. Other builds were running, so use the ranges when comparing small differences.
+
+| Time in ms | RV8 | Chromium 151.0.7922.34 | WebKit 26.5 | Firefox 153.0 |
+| --- | ---: | ---: | ---: | ---: |
+| Highlight 384 phrases | 2.39 [2.24, 3.09] | 17.30 [16.90, 18.00] | 25.00 [24.00, 27.00] | 11.00 [10.00, 15.00] |
+| Replace 3,072 table rows | 5.35 [4.85, 12.77] | 1.20 [1.20, 1.30] | 2.00 [1.00, 3.00] | 4.00 [3.00, 5.00] |
+| Create and verify 5,000 DOM rows | 30.69 [28.58, 37.73] | 6.00 [5.40, 7.30] | 6.00 [6.00, 8.00] | 10.00 [6.00, 11.00] |
+| Host round trips for 200 script calls | 18.54 [15.64, 28.28] | 207.18 [158.47, 262.21] | 225.05 [170.56, 457.72] | 371.46 [230.93, 598.76] |
+
+The first three rows time synchronous work inside the page. They exclude startup, navigation and paint. The article test applies four highlights per editable paragraph, then verifies the complete HTML and final selection. The detached table keeps 4,096 rows as it moves forward 2,048 entries and back 1,024. The script checks both orders outside the timer. The DOM test includes checking the attributes, text, count and checksum.
+
+The last row times the host waiting for each result before issuing the next call. RV8 uses its renderer pipe. The other three engines use Playwright. Each call increments a counter and the host checks its value. The timing includes transport and automation overhead, so it cannot rank JavaScript engines.
+
+| RSS growth after warmup in MiB | RV8 renderer | Chromium process tree | Firefox process tree |
+| --- | ---: | ---: | ---: |
+| Article highlights | 3.58 [3.47, 3.66] | 12.75 [12.70, 12.89] | 1.83 [1.25, 2.09] |
+| Table edits | 22.80 [22.69, 22.86] | 13.45 [10.91, 13.59] | 9.95 [9.91, 10.28] |
+| DOM rows | 43.69 [43.59, 44.02] | 33.88 [30.17, 34.02] | 10.45 [10.03, 22.70] |
+| Script calls | 0.42 [0.41, 0.42] | 1.05 [1.03, 1.08] | 4.20 [3.73, 4.59] |
+
+RSS growth is the difference between two snapshots of resident memory, after warmup and after the workload. It includes setup and validation. Summing a process tree can count shared pages more than once. WebKit uses macOS XPC processes outside the sampled tree, so its memory is unavailable. These measurements do not capture peaks or total browser memory.
+
+To reproduce the run, use a fresh checkout of the linked RV8 revision on macOS. Run these commands from the repository root with a Python virtual environment active:
+
+```sh
+git submodule update --init --recursive
+cargo build --locked --release --features experimental-indexeddb --bin rv8-conformance-renderer
+renderer=target/release/rv8-conformance-renderer
+python3 -m pip install playwright==1.62.0
+python3 -m playwright install chromium firefox webkit
+python3 conformance/wpt.py --renderer "$renderer" --timeout 150
+python3 conformance/compare.py "$renderer" --engines chromium firefox webkit
+for workload in article-edits table-edits evaluations; do
+    python3 conformance/compare.py "$renderer" --"$workload" --engines chromium firefox webkit
+done
+```
+
+The [five-engine run with Blood](#blood-shows-less-rss-growth-on-rows) used an earlier RV8 revision. Compare results within a run.
+
+## Reproduce the earlier comparison on RV8 482338d
 
 Use macOS with the [RV8 build prerequisites](../AGENTS.md#build-and-test). For the numbers below, use [RV8 482338d](https://github.com/softwarecorporation/rv8/commit/482338d271fedbb78d139de4ee4a97c79a02a1b1) and its pinned [Servo fork](https://github.com/softwarecorporation/servo/commit/065016c5857076156ba6e65a39c535a8f42b7f90). Run from the RV8 root in a Python virtual environment.
 

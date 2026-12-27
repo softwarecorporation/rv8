@@ -1,182 +1,88 @@
 # RV8
 
-A standalone browser-engine repo for Soliloquy and Roverite, combining Servo rendering with V8 JavaScript execution.
+RV8 is an independent browser engine written in Rust. It runs JavaScript in V8 against a live Servo DOM. Stylo resolves CSS, Servo lays out the page, and WebRender paints it.
 
-## Related repos
+You can embed RV8 in a Rust app, run it in a separate process, or drive it from a browser agent. For a desktop browser with tabs and an address bar, see [Roverite](https://github.com/softwarecorporation/roverite).
 
-| Repo | Role |
-|------|------|
-| **this repo** (`softwarecorporation/rv8`) | Canonical browser engine: multi-process IPC, Servo embed, V8, storage, extensions, `viewportd` |
-| [`atechnology-company/soliloquy`](https://github.com/atechnology-company/soliloquy) | Appliance runtime; in-tree `src/rv8` stays aligned with this repo |
-| `roverite` | Desktop app shell (`src/bin/roverite.rs`) |
+## Speed and memory
 
-`atechnology-company/rover` is archived (single-process engine + `rover-proto` contracts); its useful ideas are covered by the RV8 engine + `ipc/messages.rs`.
+RV8 applied 384 highlights to an editable article in **2.39 ms**, faster than the three reference engines. It took **30.69 ms** to build and check 5,000 DOM rows, slower than all three.
+
+| Workload | RV8 | Chromium 151 | WebKit 26.5 | Firefox 153 |
+| --- | ---: | ---: | ---: | ---: |
+| Highlight 384 phrases in 96 paragraphs | 2.39 ms | 17.30 ms | 25.00 ms | 11.00 ms |
+| Replace 3,072 rows in a detached 4,096-row table | 5.35 ms | 1.20 ms | 2.00 ms | 4.00 ms |
+| Create and verify 5,000 DOM rows | 30.69 ms | 6.00 ms | 6.00 ms | 10.00 ms |
+| Resident memory growth for those 5,000 rows | 43.69 MiB | 33.88 MiB | Unavailable | 10.45 MiB |
+| Make 200 sequential script calls from the host | 18.54 ms | 207.18 ms | 225.05 ms | 371.46 ms |
+
+These are medians from five rotating rounds on an Apple M5 Pro running macOS, using the [December 27 release build](https://github.com/softwarecorporation/rv8/commit/e2e9fa4af18b36feacb88ba0c4bba35d02aabf82). The first three rows time work inside the page, excluding startup, navigation and paint. The last row compares RV8's direct pipe with Playwright, so it includes automation overhead.
+
+Memory is the change after warmup for one RV8 renderer or the visible browser process tree. WebKit's macOS processes fall outside that tree. The [benchmark report](docs/benchmarks.md#december-27-2026) includes ranges, reproduction commands and an earlier comparison with Blood.
 
 ## Architecture
 
-RV8 uses a Chrome-like multi-process architecture:
-
-```
-┌─────────────────────────────────────────────────────────┐
-│                   Browser Process                       │
-│  • Tab Management    • Navigation    • Process Control  │
-│  • Extension Runtime   • WebExtensions API adapter      │
-├─────────────────────────────────────────────────────────┤
-│                    IPC Channels                         │
-├─────────────────────────────────────────────────────────┤
-│  ┌──────────────────┐  ┌──────────────────────────────┐│
-│  │ Renderer Process │  │           GPU Process        ││
-│  │ (per tab)        │  │         (Compositor)         ││
-│  │ • HTML/CSS Parse │  │  • Layer Compositing         ││
-│  │ • Layout         │  │  • Hardware Acceleration     ││
-│  │ • V8 JavaScript  │  └──────────────────────────────┘│
-│  └──────────────────┘                                   │
-│  ┌──────────────────────────────────────────────────┐  │
-│  │              Network Process                      │  │
-│  │         • HTTP/HTTPS • Caching • Cookies          │  │
-│  └──────────────────────────────────────────────────┘  │
-└─────────────────────────────────────────────────────────┘
+```mermaid
+flowchart TD
+    browser["rv8 · tabs and navigation"] <-->|IPC| child["Renderer process · ServoEmbedder"]
+    app["Roverite or Rust app"] --> host["ServoHost · render thread"]
+    client["External host"] <-->|stdin and stdout| daemon["viewportd · ServoViewport"]
+    child --> renderer["ServoRenderer"]
+    host --> renderer
+    daemon --> renderer
+    tests["WPT and automation renderer"] --> renderer
+    renderer --> view["Servo WebView"]
+    view --> dom["HTML parser and live DOM"]
+    v8["V8 · page and host scripts"] <-->|WebIDL bindings| dom
+    dom --> layout["Stylo and Servo layout"]
+    layout --> paint["WebRender · frames and native surfaces"]
 ```
 
-## Status
+The [browser process](core/browser.rs) owns tab IDs and renderer lifetimes. [Roverite](https://github.com/softwarecorporation/roverite) links `ServoHost` directly. Hosts that need a process boundary can use [the viewport daemon](docs/viewportd.md) instead. These are alternative ways to reach the same [renderer](servo_embed/servo_renderer.rs).
 
-What works today, checked on macOS:
+RV8 maintains [a fork of Servo](https://github.com/softwarecorporation/servo) and pins it in `third_party/servo`. The fork connects V8 to generated DOM bindings through `js_stub`. Some bindings still use the JSAPI calling convention. See the [engine design](docs/engine-architecture-memo.md) and [how to review upstream changes](conformance/readme.md#review-upstream-servo-changes).
 
-RV8 passes the [eight Rover integration gates](docs/rover-gates.md). These checks cover browser automation. The [Web Platform Tests runner](conformance/readme.md#run-static-web-platform-tests) checks web APIs independently.
+## What the engine supports
 
-See [renderer benchmarks](docs/benchmarks.md) for measurements against Blood, Chromium, WebKit and Firefox. The comparisons separate page time from the host round trip and report memory growth where the process tree is visible.
+| Area | Behavior |
+| --- | --- |
+| Rendering | Load local and remote pages, inspect live layout, resize, scroll and capture frames. Static pages do not stream duplicate frames. |
+| JavaScript | Run classic scripts, modules and dedicated workers. V8 calls the live DOM through WebIDL bindings. |
+| Web APIs | Handle events, timers, Fetch, Web Storage, forms, ranges and selections. The `experimental-indexeddb` feature adds IndexedDB coverage. |
+| Navigation | Replace a pending load, report timeouts and open another page after a failed request. Tabs in one renderer share in-memory cookies and storage. |
+| Input and editing | Deliver mouse and keyboard input to page listeners. Read back focus, selection and edited text after the page handles the input. |
+| Browser agents | Read up to 500 visible controls and headings with names, roles, DOM paths and bounds, including open shadow roots. Host scripts can keep their own state while using the live DOM. |
+| Browser services | The [storage layer](storage/) manages profiles, cookies and session snapshots. The [WebExtensions adapter](extensions/) handles manifests, permissions, tabs, scripting, messaging and extension storage. |
 
-- Servo parses, lays out and paints static pages through the `servo-render` feature. `viewportd` returns frames and page metadata for local and remote pages.
-- V8 compiles classic scripts and links static JavaScript modules in the page realm. Servo fetches dependencies. Dynamic imports, import attributes and `import.meta` remain incomplete. Generated DOM bindings still use the fork's JSAPI calling convention. Run `cargo test --features servo-render servo_v8_linking_smoke` to check page execution, an inline module and native event dispatch. See [conformance](conformance/readme.md) for Web Platform Tests and DOM benchmarks.
-- A page script can create an element and attach it to the document, and the element appears in the rendered frame. `page_script_created_element_renders` checks it.
-- The host can read live state from a page. An element's size and text come from the page's own script context and follow its current layout. `embedder_reads_live_dom` checks that a size read from the host matches the frame before and after the host changes the page's style.
-- `navigate` returns an error when a page load never finishes, and the first frame follows the load without a fixed wait. A page can be loaded after a failed navigation. `navigation_reports_failure_and_frames_arrive_quickly` checks all three.
-- A real click and real key presses reach a page. Its own `mousedown`, `click` and `keydown` listeners run, a click focuses an input, and keys type into it. `real_input_reaches_the_page` checks it.
-- `ServoRenderer::read_page` and the `READ` command of `viewportd` report up to 500 controls and headings in the viewport, including those inside open shadow roots. Paths such as `section:1/#shadow-root/button:1` mark each shadow boundary. Slotted controls keep their light DOM path and appear once. Reads skip `visibility:hidden` boxes and do not enter closed roots. `page_read_matches_the_frame` checks the reported rectangles against the rendered frame.
-- For submit and reset inputs, page reads use `aria-label`, then `value`. When `value` is absent, they report “Submit” or “Reset”. An explicit `value=""` leaves the button unnamed unless it has an `aria-label`.
-- Page reads name selects, radio buttons and checkboxes from `aria-labelledby`, `aria-label` or an associated label. They use direct, visible label text and omit the control's value. An otherwise unnamed button or link can use its only visible image's name.
-- Page reads use a textarea's placeholder instead of its draft. They omit fallback text inside or containing HTML editors and while `designMode` is on. Treat the results as page-supplied data: labels, placeholders, custom editors and light DOM slotted into closed roots can still contain private text.
-- Several tabs can be open at once in one `ServoRenderer`, and they share the engine's cookies. `tabs_keep_sign_in_in_each_tab` signs in on one tab, opens two more, and finds each of them signed in.
-- Every script the host evaluates runs in the page. `typeof window`, `location.href` and a page read through Rover's own page-reading script come from the page itself.
-- The host has a script world of its own on a page. `ServoRenderer::evaluate_in_host_world` runs a script that uses the page and stores values the page cannot see.
-- A script that fails tells the host its reason, and a page that holds an iframe is read as itself.
-- The [automation runner](conformance/readme.md#run) runs the tests in the adjacent Rover checkout plus RV8's own focus check. If clicking a field moves focus elsewhere, the other field receives no text.
-- A new navigation takes the place of one that is still pending, in the same webview. `a_new_navigation_replaces_a_pending_one` checks that a page loads while a navigation to a server that never answers is pending.
-- A key or a click is answered after the page has handled it, so the page can be read right after a key and shows its effect. A choice takes a letter typed into it, and an event handler written in a page, such as the `onclick` of a button, runs.
-- A crashed or hung page does not take the host down. `viewportd` runs the engine in a process of its own. It reports a load that does not finish, keeps answering other commands while a load is pending, and a crashed engine ends only that process. `tests/viewportd_tests.rs` checks a server that never answers, a page stuck in script, and a crash.
-- Storage, cookies, IndexedDB, networking, extensions and the optimization modules have unit tests, and `cargo test` passes with the default features.
-- The [Web Platform Tests runner](conformance/readme.md) exercises page scripts against DOM, events, Web Storage, Fetch Response and other selected suites. The renderer also checks that a real click activates the page and a synthetic click does not.
+The renderer uses Servo's networking and storage. RV8's separate browser profile database does not persist renderer sessions across processes. The extension adapter and standalone network manager have unit coverage, but their integration with live page loads is incomplete.
 
-What does not work yet:
+## Run a page without a desktop window
 
-- The smoke pages cover only a subset of the web platform. Cross-realm event listeners, focus changes and some WebIDL conversions still fail broader suites. The [input tests](conformance/readme.md#input-controls) can drive clicks, typing and limited single-keyboard actions in the current document. The runner does not implement full WebDriver.
-- After a page is stuck in script, a later navigation in the same `viewportd` process does not complete. The host must quit that daemon and start another. A server that never answers does not have this problem: the next navigation loads in the same daemon.
-- Tabs of one `ServoRenderer` share cookies and storage only inside that process. The browser does not persist that state or share it across renderer processes.
+Use a recent stable Rust toolchain and the [native build prerequisites](.github/workflows/ci.yml). On macOS, select Xcode with its macOS SDK. From the repository root:
 
-## `viewportd` (host embed protocol)
-
-Roverite and other GPUI shells spawn `viewportd` as a subprocess to avoid linking Servo into the UI crate.
-
-```bash
-cargo build -p rv8 --bin viewportd
-RV8_VIEWPORT_WIDTH=1280 RV8_VIEWPORT_HEIGHT=800 ./target/debug/viewportd
+```sh
+git submodule update --init --recursive
+cargo build --locked --features servo-render --bin rv8-conformance-renderer
+./target/debug/rv8-conformance-renderer <<'EOF'
+{"Navigate":"data:text/html,<title>RV8</title><button>Ready</button>"}
+{"Evaluate":"document.title + ': ' + document.querySelector('button').textContent"}
+EOF
 ```
 
-**Stdin (line-based):**
+The last reply is `RV8:{"Ok":"RV8: Ready"}`. The default build omits Servo rendering. To run the multi-process browser, set [writable profile paths](AGENTS.md#build-and-test) and run `cargo run --locked --features servo-render --bin rv8 -- https://example.com`.
 
-| Command | Example |
-|---------|---------|
-| Navigate | `NAV https://example.com/` |
-| Resize | `SIZE 1280 800` |
-| Scroll | `SCROLL 0.0 120.0` (device pixels; positive `y` reveals content below) |
-| Click | `CLICK 120 80` (device pixels from the top left) |
-| Read the page | `READ` (waits for a pending load first) |
-| End as a crashed page does | `CRASH` (exit code 1) |
-| Quit | `QUIT` |
+## Compatibility and tests
 
-`CLICK` waits up to three seconds for the page to acknowledge mouse-up. If the
-wait expires, the daemon sends `RV8E` before answering a queued `READ`. The
-click can still take effect. Check the page before deciding whether to repeat it.
+The same release build passed **97,893 assertions on 1,870 selected Web Platform Test pages** on two Macs. This count includes fork regression cases. It measures a subset of WPT, not the percentage of the web that works. The [Rover integration checks](docs/rover-gates.md) cover browser automation separately.
 
-`SIZE` waits up to 250 ms for a visible, loaded page to paint the new layout.
-On timeout, the daemon reports `RV8E` and accepts the next command. It withholds
-pixels from the previous layout. A busy page can combine several pending resize
-events. Repeating the current size does not request another frame.
-
-**Stdout:** `RV8M` metadata (title/url) and `RV8F` frames arrive independently. A frame has a 24-byte header, `RV8F`, a `u64` generation, `u32` width, `u32` height and `u32` byte length, all little-endian, followed by the pixels. Pixel bytes are in BGRA order on macOS: a page colour of `#0b5fff` comes back as `(255, 95, 11, 255)`. A failure, such as a load that did not finish within its limit, is `RV8E`, a `u32` byte length and UTF-8 text. A load has 60 seconds to finish unless `RV8_LOAD_TIMEOUT_SECS` says otherwise. A page read, which answers `READ`, is `RV8J`, a `u32` byte length and UTF-8 JSON: the title, the viewport and a list of the controls and headings drawn in it, each with a `role`, a `name`, a `tag`, a rectangle `x`, `y`, `width` and `height` in CSS pixels, and a `path` from the body to the element.
-
-The daemon can publish the first document frame while images are still loading. Static pages do not send periodic frames. Keep reading stdout, because the daemon blocks when its output is not drained. Page dialogs use the embedder's dialog channel, so `alert()` text never interrupts a binary record. See `src/bin/viewportd.rs` and `servo_embed/viewport.rs`.
-
-Product-side clients should stay thin (`roverite`); engine behavior, extensions, and polyfills belong here in `rv8`.
-
-## Quick Start
-
-Initialize the Servo submodule with `git submodule update --init --recursive`. On a developer machine, point the `SOLILOQUY_*` data directories at writable folders as described in [AGENTS.md](AGENTS.md).
-
-```bash
-# Build
-cargo build
-
-# Build with Servo rendering
-cargo build --features servo-render
-
-# Run the multi-process browser with Servo rendering.
-cargo run --bin rv8 --features servo-render -- https://example.com
+```sh
+cargo test --locked
+cargo test --locked --features servo-render --lib servo_v8_linking_smoke
+python3 conformance/wpt.py --renderer target/debug/rv8-conformance-renderer --timeout 150
 ```
 
-On macOS the browser opens a tab in a separate renderer process. The renderer sends replies to the browser's tab ID and exits if the browser disconnects. `--features single-process` currently has no effect.
+Run tests that start Servo in separate processes. See [the conformance guide](conformance/readme.md#run-static-web-platform-tests) for focused suites and reference browsers.
 
-## Structure
+The wider suites still expose differences in module error ordering, CSS animation composition and some WebIDL conversions. The input driver implements only a subset of WebDriver. Site isolation and renderer sandboxing are unfinished. A host must restart `viewportd` if a page gets stuck in JavaScript. See [open work](TODO.md).
 
-```
-.
-├── lib.rs              # Library entry
-├── main.rs             # Binary entry (multi-process)
-├── core/               # Browser process
-│   ├── browser.rs      # Main browser coordinator
-│   ├── tab.rs          # Tab management
-│   ├── config.rs       # Configuration
-│   └── process_manager.rs # Child process spawning
-├── extensions/         # WebExtensions API adapter
-├── renderer/           # Renderer process (Servo-based)
-├── js/                 # JavaScript engine (V8)
-├── compositor/         # GPU compositing
-├── networking/         # Network stack
-├── storage/            # sled persistence (cookies, session, profile)
-├── ipc/                # Inter-process communication
-└── optimizations/      # Performance tuning
-    ├── flags.rs        # Chrome-like optimization flags
-    ├── monitor.rs      # Performance monitoring
-    └── preload.rs      # Resource prefetching
-```
-
-## Storage
-
-Persistent browser state lives under the profile directory in `storage.sled` (sled-backed). Incognito mode uses in-memory stores only.
-
-| Subsystem | Module | Notes |
-|-----------|--------|-------|
-| Profile metadata | `storage/profile.rs` | Profile id and meta tree |
-| Cookies | `storage/cookie.rs` | `CookieJar` with insert/get/replace |
-| Session | `storage/session.rs` | Tab snapshots per profile |
-
-Profile paths are defined in `core/config.rs` (`BrowserDataDirs`); see [AGENTS.md](./AGENTS.md) for env vars and defaults.
-
-```rust
-use rv8::StorageManager;
-use std::path::Path;
-
-let storage = StorageManager::open(Path::new("/var/lib/soliloquy/browser/profiles/default"), false)?;
-storage.cookies.insert(cookie)?;
-storage.flush().await;
-```
-
-Product adapters and sync protocols live outside this engine repo; the RV8 engine exposes the extension and browser APIs consumed by Roverite and Soliloquy.
-
-## Integrates with the Plates ecosystem (optional)
-
-## 4 different views
-- Arc
-- Chrome/Standard
-- Minimal
-- and our own take on the browser
+RV8 is licensed under the [Mozilla Public License 2.0](LICENSE).

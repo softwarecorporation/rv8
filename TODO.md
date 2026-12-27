@@ -2,7 +2,7 @@
 
 ## Overview
 
-**RV8** (Roverate V8) is a standalone browser engine that combines Servo's rendering with V8's JavaScript execution, in a Chrome-like multi-process architecture.
+The [architecture diagram](readme.md#architecture) shows how RV8 connects V8, Servo and its hosts.
 
 This list tracks what is verified to work, what exists but is not exercised end to end, and what is missing. "Verified" means it was run on macOS in December 2026.
 
@@ -63,7 +63,7 @@ Page scripts use the live DOM. `third_party/servo/support/js_stub/src/bindings_b
 - [ ] Find out why a navigation does not complete in the same process after a page is stuck in script. Today the host quits that daemon and starts another.
 - [x] Decide how long a load may take before it is reported. The owner set 60 seconds, because a person waiting at the bar should not wait three minutes to learn that a page will not come. `RV8_LOAD_TIMEOUT_SECS` changes it for a task that reads slow pages.
 - [ ] Check the effect of the resize, scroll and find in page commands. `viewportd` accepts them, but their output was not verified.
-- [x] Document the macOS BGRA frame order in the [host protocol](readme.md#viewportd-host-embed-protocol).
+- [x] Document the macOS BGRA frame order in the [host protocol](docs/viewportd.md#output-records).
 - [x] Keep page dialogs off the frame channel. `test_viewportd_command_parsing` opens an alert, checks the page after it returns and rejects unexpected bytes between records.
 - [x] Remove the fixed 3.5 second settle before the first frame. The first frame of a first page now arrives in under a second in a test on this Mac. `navigation_reports_failure_and_frames_arrive_quickly` checks that it takes under three.
 
@@ -113,34 +113,7 @@ cargo test
 cargo test --features servo-render servo_v8_linking_smoke
 
 # Run the browser process. Point the SOLILOQUY_* data directories at a writable folder first.
-cargo run --bin rv8 -- https://example.com
-```
-
-## Architecture
-
-```
-┌─────────────────────────────────────────────────────────┐
-│                   RV8 Browser Process                   │
-│  ┌──────────────┐  ┌─────────────┐  ┌────────────────┐ │
-│  │  Tab Manager │  │ Navigation  │  │ Process Mgr    │ │
-│  └──────────────┘  └─────────────┘  └────────────────┘ │
-├─────────────────────────────────────────────────────────┤
-│                    IPC Channels                         │
-├─────────────────────────────────────────────────────────┤
-│  ┌─────────────────────────────────────────────────┐   │
-│  │              Renderer Process (per tab)          │   │
-│  │  ┌─────────┐  ┌────────────┐  ┌──────────────┐  │   │
-│  │  │ HTML/CSS│  │  Layout    │  │    V8 JS     │  │   │
-│  │  │ (Servo) │  │  (Servo)   │  │  (js_stub)   │  │   │
-│  │  └─────────┘  └────────────┘  └──────────────┘  │   │
-│  └─────────────────────────────────────────────────┘   │
-├─────────────────────────────────────────────────────────┤
-│  ┌────────────────┐  ┌────────────────────────────┐    │
-│  │  GPU Process   │  │     Network Process        │    │
-│  │ (placeholder)  │  │   (reqwest, not wired to   │    │
-│  └────────────────┘  │    Servo page loads)       │    │
-│                      └────────────────────────────┘    │
-└─────────────────────────────────────────────────────────┘
+cargo run --features servo-render --bin rv8 -- https://example.com
 ```
 
 ## Dependencies on other work
