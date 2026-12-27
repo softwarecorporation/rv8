@@ -628,6 +628,7 @@ SMOKE_MINIMUMS = {
     'html/browsers/browsing-the-web/read-text/load-text-plain.html': 3,
     'html/browsers/browsing-the-web/read-media/pageload-image.html': 1,
     'html/browsers/browsing-the-web/read-media/pageload-video.html': 1,
+    'html/semantics/forms/form-submission-0/form-data-set-empty-file.window.html': 4,
     'html/semantics/forms/the-button-element/button-type.html': 3,
     'html/semantics/the-button-element/command-and-commandfor/command-reflection.html': 16,
     'html/semantics/the-button-element/command-and-commandfor/button-type-reflection.html': 27,
@@ -2604,8 +2605,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.command != 'HEAD':
             self.wfile.write(body)
 
-    def xhr_content(self):
-        # The queryless fixture echoes the body and distinguishes no length from zero.
+    def echo_content(self):
+        # The queryless XHR and Fetch fixtures distinguish no length from zero.
         headers = FixtureHeaders(self.headers)
         length = headers.get(b'Content-Length')
         if length is None and self.command != 'POST':
@@ -2615,17 +2616,20 @@ class Handler(BaseHTTPRequestHandler):
             return
         else:
             body = self.rfile.read(int(length))
-        self.send_fixture([
+        response_headers = [
             (b'Content-Type', b'text/plain'),
             (b'X-Request-Method', self.command.encode('ascii')),
-            (b'X-Request-Query', b'NO'),
             (b'X-Request-Content-Length', length or b'NO'),
             (b'X-Request-Content-Type', headers.get(b'Content-Type', b'NO')),
-        ], body)
+        ]
+        if self.path == '/xhr/resources/content.py':
+            response_headers.append((b'X-Request-Query', b'NO'))
+        self.send_fixture(response_headers, body)
 
     def do_POST(self):
-        if self.command in ('POST', 'HEAD') and self.path == '/xhr/resources/content.py':
-            self.xhr_content()
+        if ((self.command in ('POST', 'HEAD') and self.path == '/xhr/resources/content.py')
+                or (self.command == 'POST' and self.path == '/fetch/api/resources/echo-content.py')):
+            self.echo_content()
             return
         if urlsplit(self.path).path != '/fetch/api/resources/inspect-headers.py':
             self.send_error(501)
@@ -2658,7 +2662,7 @@ class Handler(BaseHTTPRequestHandler):
         self.subgraph_log = self.server.subgraph_log
         self.worker_log = self.server.worker_log
         if self.path == '/xhr/resources/content.py':
-            self.xhr_content()
+            self.echo_content()
             return
         if self.path == '/xhr/resources/last-modified.py':
             # The pinned fixture returns well-formed.xml with its own file timestamp.
