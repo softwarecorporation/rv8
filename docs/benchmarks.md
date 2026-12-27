@@ -1063,3 +1063,23 @@ for workload in selected-index form-checks; do
     python3 conformance/compare.py "$renderer" "--$workload" --engines chromium webkit firefox
 done
 ```
+
+### Walking adjacent table cells takes less time on both Macs
+
+Reading `cellIndex` in order used to recount preceding cells. The [Servo change](https://github.com/softwarecorporation/servo/commit/e3839a07603ad411b07fd92f5d6a1b79d1cfbc35) reuses the last position in the row’s live collection. In ten alternating release pairs on each Mac, [RV8 03b7fef](https://github.com/softwarecorporation/rv8/commit/03b7fefc4cf5880f849c9579ec47d88ed91e083d) finished every timed walk faster than [13ce5f6](https://github.com/softwarecorporation/rv8/commit/13ce5f617ed1064a69a5759917a6d7575488e85c). The releases also differ in other bindings. RSS growth overlapped on both machines.
+
+| Mac | Earlier page ms [min, max] | Later page ms [min, max] | Host median ms | Median RSS growth MiB |
+| --- | ---: | ---: | ---: | ---: |
+| M1 Pro | 29.96 [29.35, 30.42] | 3.07 [2.95, 3.23] | 32.20 → 5.24 | 9.48 → 9.44 |
+| M5 Pro, concurrent builds | 46.89 [42.21, 110.64] | 2.70 [1.99, 4.31] | 49.46 → 5.60 | 9.52 → 4.54 |
+
+Each page checks 16,384 positions in a detached row of 1,024 alternating `th` and `td` cells. Host time also includes setup and checks after reordering, changing `colSpan`, inserting a non-cell, moving between rows and removing a cell. This measures indexed reads, not table layout or paint.
+
+In five rotating M5 Pro rounds, median page times were 2.88 ms [2.58, 3.00] for RV8, 24.50 [22.70, 27.00] for Chromium 151, 17 [14, 19] for WebKit 26.5 and 15 [15, 21] for Firefox 153. Median RSS growth was 4.53 MiB for the RV8 renderer, 5.41 MiB for Chromium’s process tree and 1.66 MiB for Firefox’s. Process trees can count shared pages twice. WebKit’s XPC processes were outside the measured tree.
+
+Use the [runner with the cell workload](https://github.com/softwarecorporation/rv8/commit/141b51735f0f46054451e0438001522dbdb1bce6) or newer with the two binaries above:
+
+```sh
+python3 conformance/compare.py "$renderer" --cell-index --baseline "$before"
+python3 conformance/compare.py "$renderer" --cell-index --engines chromium webkit firefox
+```
