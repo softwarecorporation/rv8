@@ -2200,6 +2200,23 @@ mod tests {
             ]
         );
         renderer.navigate(concat!(
+            "data:text/html,<!doctype html><style>input{width:80px;height:24px}</style>",
+            "<input type=submit><input type=reset><input type=button>",
+            "<input type=submit value=''><input type=reset aria-label=Undo>",
+            "<input type=password role=button>"
+        ))?;
+        let read = renderer.read_page()?;
+        let names: Vec<_> = read.items.iter().map(|i| i.name.as_str()).collect();
+        assert_eq!(names, ["Submit", "Reset", "", "", "Undo", ""]);
+        renderer.evaluate_script_sync(concat!(
+            "(()=>{const a=document.querySelectorAll('input');",
+            "a[0].value='Pay';a[1].value='';a[2].type='reset';",
+            "a[3].removeAttribute('value');a[5].value='Private';})()"
+        ))?;
+        let read = renderer.read_page()?;
+        let names: Vec<_> = read.items.iter().map(|i| i.name.as_str()).collect();
+        assert_eq!(names, ["Pay", "", "Reset", "Submit", "Undo", ""]);
+        renderer.navigate(concat!(
             "data:text/html,<!doctype html><select><option>A</option></select>",
             "<select multiple><option>B</option></select>",
             "<select size=2><option>C</option></select>",

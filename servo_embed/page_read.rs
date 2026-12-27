@@ -69,11 +69,16 @@ pub const SCRIPT: &str = r#"function (width, height) {
     if (tag === 'progress' || tag === 'meter') return '';
     if (tag === 'img') return clean(element.getAttribute('alt'));
     if (tag === 'input') {
-      if (element.type === 'image') {
+      var type = element.type;
+      if (type === 'image') {
         return clean(element.getAttribute('alt')) || clean(element.getAttribute('value')) ||
           clean(element.getAttribute('title')) || 'Submit';
       }
-      if (BUTTON_TYPES[element.type]) return clean(element.value);
+      if (BUTTON_TYPES[type]) {
+        var value = element.getAttribute('value');
+        if (value !== null) return clean(value);
+        return type === 'submit' ? 'Submit' : type === 'reset' ? 'Reset' : '';
+      }
       return clean(element.getAttribute('placeholder'));
     }
     // textContent on a textarea is its initial value, not a label.
@@ -316,6 +321,7 @@ pub struct PageItem {
     /// the text of an input button or the placeholder of another input, else
     /// a textarea's placeholder, the `alt` text of an image, else text outside editors.
     /// After `aria-label`, image inputs use `alt`, `value`, `title`, then "Submit".
+    /// Submit and reset inputs default to "Submit" and "Reset" only when `value` is absent.
     /// An unnamed button or summary with a single visible image uses the image's name.
     /// A fieldset without an aria-label uses its first direct legend's visible text.
     /// An `li` with role `listitem` skips hidden text and nested lists in its fallback name.
