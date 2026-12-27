@@ -426,7 +426,8 @@ a fixture alone cannot pass a page.
 `--reflection` runs the ten HTML attribute reflection pages with a minimum
 of 56,660 assertions in total. It excludes `reflection-original.html`, which
 identifies the split pages as authoritative. Failures count even when the
-test harness itself finishes successfully.
+test harness itself finishes successfully. Smoke runs eight of the ten pages
+(47,946 assertions). Use `--reflection` to include metadata and sections.
 `--search-params` runs 97 checks on 13 URLSearchParams pages. Three local
 checks repeat sorting across edits, URL replacements and live iteration. Smoke shares
 72 checks on six pages covering construction, live iteration, size changes,
