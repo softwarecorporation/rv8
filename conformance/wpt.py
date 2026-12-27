@@ -2204,6 +2204,8 @@ INPUT_MINIMUMS = {
         ('resetting-a-form/reset-form-2', 1),
         ('the-input-element/selection', 42),
         ('textfieldselection/defaultSelection', 6),
+        ('textfieldselection/input-code-units', 3),
+        ('textfieldselection/selection-default-value', 5),
         ('textfieldselection/selection-value-interactions', 14),
         ('textfieldselection/selection-start-end-extra', 11),
         ('textfieldselection/textfieldselection-setRangeText', 88),
