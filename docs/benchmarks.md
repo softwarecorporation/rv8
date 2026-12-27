@@ -2,29 +2,51 @@
 
 ## December 27, 2026
 
-[RV8 e2e9fa4](https://github.com/softwarecorporation/rv8/commit/e2e9fa4af18b36feacb88ba0c4bba35d02aabf82) with [Servo 69245fa](https://github.com/softwarecorporation/servo/commit/69245fa88b81d5cc20cc480c2bf61e0b20b89daf) led on article highlights and trailed all three reference engines on DOM construction and table edits. The same optimized build passed 97,893 smoke assertions on 1,870 selected WPT pages, including fork regression cases.
+[RV8 732c833](https://github.com/softwarecorporation/rv8/commit/732c83393d7e180fb97005f8b3c76c570fb3a3c3) with [Servo e885014](https://github.com/softwarecorporation/servo/commit/e88501461a0cd1bc1ff76f72a68045fb499de110) led on article highlights and trailed all three reference engines on DOM construction and table edits. The same optimized binary passed 100,457 assertions on 2,022 selected WPT pages on each of two Macs, including fork regression cases.
 
-The [comparison script](../conformance/compare.py) rotates engine order across five rounds. Each sample starts a fresh process, opens an 800 × 600 page and warms up on a smaller input. Each cell gives the median [minimum, maximum] on an Apple M5 Pro running macOS. Other builds were running, so use the ranges when comparing small differences.
+The [comparison script](../conformance/compare.py) rotates engine order across five rounds. Each sample starts a fresh process, opens an 800 × 600 page and warms up on a smaller input. All 80 measured batches passed their checks. Each cell gives the median [minimum, maximum] on an eight-core Apple M1 Pro with 16 GiB of memory running macOS 26.5.1 on AC power.
 
 | Time in ms | RV8 | Chromium 151.0.7922.34 | WebKit 26.5 | Firefox 153.0 |
 | --- | ---: | ---: | ---: | ---: |
-| Highlight 384 phrases | 2.39 [2.24, 3.09] | 17.30 [16.90, 18.00] | 25.00 [24.00, 27.00] | 11.00 [10.00, 15.00] |
-| Replace 3,072 table rows | 5.35 [4.85, 12.77] | 1.20 [1.20, 1.30] | 2.00 [1.00, 3.00] | 4.00 [3.00, 5.00] |
-| Create and verify 5,000 DOM rows | 30.69 [28.58, 37.73] | 6.00 [5.40, 7.30] | 6.00 [6.00, 8.00] | 10.00 [6.00, 11.00] |
-| Host round trips for 200 script calls | 18.54 [15.64, 28.28] | 207.18 [158.47, 262.21] | 225.05 [170.56, 457.72] | 371.46 [230.93, 598.76] |
+| Highlight 384 phrases | 3.71 [3.59, 3.92] | 31.00 [30.50, 31.70] | 43.00 [42.00, 61.00] | 16.00 [16.00, 19.00] |
+| Replace 3,072 table rows | 9.86 [9.07, 11.88] | 2.10 [2.10, 2.20] | 3.00 [3.00, 4.00] | 6.00 [5.00, 6.00] |
+| Create and verify 5,000 DOM rows | 20.48 [19.24, 22.69] | 5.00 [4.70, 6.80] | 5.00 [5.00, 15.00] | 6.00 [6.00, 10.00] |
+| Host round trips for 200 script calls | 6.65 [6.04, 8.97] | 99.18 [86.90, 109.77] | 94.27 [93.45, 118.40] | 117.70 [108.76, 131.76] |
 
 The first three rows time synchronous work inside the page. They exclude startup, navigation and paint. The article test applies four highlights per editable paragraph, then verifies the complete HTML and final selection. The detached table keeps 4,096 rows as it moves forward 2,048 entries and back 1,024. The script checks both orders outside the timer. The DOM test includes checking the attributes, text, count and checksum.
 
 The last row times the host waiting for each result before issuing the next call. RV8 uses its renderer pipe. The other three engines use Playwright. Each call increments a counter and the host checks its value. The timing includes transport and automation overhead, so it cannot rank JavaScript engines.
 
+The timer matters for table edits. Chromium spent 2.10 ms on the edits alone, but the host waited 55.81 ms for setup, edits and both order checks. RV8 spent 9.86 ms on edits and 30.64 ms on the full request. For DOM rows, the host waited 20.86 ms for RV8 and 6.55 ms for Chromium. Most of RV8's row time went into page work.
+
 | RSS growth after warmup in MiB | RV8 renderer | Chromium process tree | Firefox process tree |
 | --- | ---: | ---: | ---: |
-| Article highlights | 3.58 [3.47, 3.66] | 12.75 [12.70, 12.89] | 1.83 [1.25, 2.09] |
-| Table edits | 22.80 [22.69, 22.86] | 13.45 [10.91, 13.59] | 9.95 [9.91, 10.28] |
-| DOM rows | 43.69 [43.59, 44.02] | 33.88 [30.17, 34.02] | 10.45 [10.03, 22.70] |
-| Script calls | 0.42 [0.41, 0.42] | 1.05 [1.03, 1.08] | 4.20 [3.73, 4.59] |
+| Article highlights | 3.47 [3.45, 3.55] | 12.69 [12.61, 12.75] | 1.92 [1.75, 2.00] |
+| Table edits | 22.42 [22.39, 22.52] | 13.34 [13.33, 13.52] | 9.94 [9.86, 10.00] |
+| DOM rows | 43.77 [43.58, 43.98] | 33.67 [33.23, 33.75] | 10.28 [10.16, 10.55] |
+| Script calls | 0.42 [0.41, 0.42] | 0.95 [0.92, 1.00] | 4.30 [4.22, 4.62] |
 
 RSS growth is the difference between two snapshots of resident memory, after warmup and after the workload. It includes setup and validation. Summing a process tree can count shared pages more than once. WebKit uses macOS XPC processes outside the sampled tree, so its memory is unavailable. These measurements do not capture peaks or total browser memory.
+
+On both the M1 Pro and the M5 Pro, RV8 led on highlights and trailed all three engines on table edits and DOM rows. Other builds ran on the M5 Pro during the comparison. Its one-minute load average ranged from 14.05 to 48.12 on 15 cores, versus 2.85 to 5.17 on the M1 Pro. Compare engines within a run, not hardware or releases across runs.
+
+### Creating elements and setting text account for the largest gaps
+
+A separate run grouped the 5,000 rows by operation to time each step. All 20 batches checked node identity, attributes, text, row count and checksum. The grouped test changes the order of work, so its total differs from the row-by-row test above.
+
+| Median time in ms | RV8 | Chromium | WebKit | Firefox |
+| --- | ---: | ---: | ---: | ---: |
+| Create elements | 5.49 | 0.60 | 1.00 | 2.00 |
+| Set attributes | 2.57 | 1.00 | 2.00 | 1.00 |
+| Set text | 4.48 | 0.50 | 1.00 | 1.00 |
+| Append rows | 2.42 | 0.50 | 1.00 | 1.00 |
+| Query rows | 0.18 | 0.10 | 0.00 | 0.00 |
+| Read and check rows | 4.27 | 2.60 | 1.00 | 2.00 |
+| Total in the page | 20.45 | 5.30 | 5.00 | 6.00 |
+
+Each row has its own median. A zero means the clock did not resolve the interval. Two separate five-second profiles showed both element creation and text insertion building V8 wrappers for DOM nodes. The samples include other work under those calls, so they cannot tell us how much time a wrapper change would save.
+
+### Reproduce the December 27 comparison
 
 To reproduce the run, use a fresh checkout of the linked RV8 revision on macOS. Run these commands from the repository root with a Python virtual environment active:
 
@@ -36,7 +58,7 @@ python3 -m pip install playwright==1.62.0
 python3 -m playwright install chromium firefox webkit
 python3 conformance/wpt.py --renderer "$renderer" --timeout 150
 python3 conformance/compare.py "$renderer" --engines chromium firefox webkit
-for workload in article-edits table-edits evaluations; do
+for workload in article-edits table-edits evaluations row-phases; do
     python3 conformance/compare.py "$renderer" --"$workload" --engines chromium firefox webkit
 done
 ```

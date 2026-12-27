@@ -6,17 +6,17 @@ You can embed RV8 in a Rust app, run it in a separate process, or drive it from 
 
 ## Speed and memory
 
-RV8 applied 384 highlights to an editable article in **2.39 ms**, faster than the three reference engines. It took **30.69 ms** to build and check 5,000 DOM rows, slower than all three.
+RV8 applied 384 highlights to an editable article in **3.71 ms**, faster than the three reference engines. Building and checking 5,000 DOM rows took **20.48 ms**, about four times as long as Chromium or WebKit.
 
 | Workload | RV8 | Chromium 151 | WebKit 26.5 | Firefox 153 |
 | --- | ---: | ---: | ---: | ---: |
-| Highlight 384 phrases in 96 paragraphs | 2.39 ms | 17.30 ms | 25.00 ms | 11.00 ms |
-| Replace 3,072 rows in a detached 4,096-row table | 5.35 ms | 1.20 ms | 2.00 ms | 4.00 ms |
-| Create and verify 5,000 DOM rows | 30.69 ms | 6.00 ms | 6.00 ms | 10.00 ms |
-| Resident memory growth for those 5,000 rows | 43.69 MiB | 33.88 MiB | Unavailable | 10.45 MiB |
-| Make 200 sequential script calls from the host | 18.54 ms | 207.18 ms | 225.05 ms | 371.46 ms |
+| Highlight 384 phrases in 96 paragraphs | 3.71 ms | 31.00 ms | 43.00 ms | 16.00 ms |
+| Replace 3,072 rows in a detached 4,096-row table | 9.86 ms | 2.10 ms | 3.00 ms | 6.00 ms |
+| Create and verify 5,000 DOM rows | 20.48 ms | 5.00 ms | 5.00 ms | 6.00 ms |
+| Resident memory growth for those 5,000 rows | 43.77 MiB | 33.67 MiB | Unavailable | 10.28 MiB |
+| Make 200 sequential script calls from the host | 6.65 ms | 99.18 ms | 94.27 ms | 117.70 ms |
 
-These are medians from five rotating rounds on an Apple M5 Pro running macOS, using the [December 27 release build](https://github.com/softwarecorporation/rv8/commit/e2e9fa4af18b36feacb88ba0c4bba35d02aabf82). The first three rows time work inside the page, excluding startup, navigation and paint. The last row compares RV8's direct pipe with Playwright, so it includes automation overhead.
+These are medians from five rotating rounds on an Apple M1 Pro running macOS 26.5.1, using the [December 27 release build](https://github.com/softwarecorporation/rv8/commit/732c83393d7e180fb97005f8b3c76c570fb3a3c3). The first three rows time work inside the page, excluding startup, navigation and paint. The last row compares RV8's direct pipe with Playwright, so it includes automation overhead.
 
 Memory is the change after warmup for one RV8 renderer or the visible browser process tree. WebKit's macOS processes fall outside that tree. The [benchmark report](docs/benchmarks.md#december-27-2026) includes ranges, reproduction commands and an earlier comparison with Blood.
 
@@ -73,7 +73,7 @@ The last reply is `RV8:{"Ok":"RV8: Ready"}`. The default build omits Servo rende
 
 ## Compatibility and tests
 
-The same release build passed **97,893 assertions on 1,870 selected Web Platform Test pages** on two Macs. This count includes fork regression cases. It measures a subset of WPT, not the percentage of the web that works. The [Rover integration checks](docs/rover-gates.md) cover browser automation separately.
+The same release binary passed **100,457 assertions on 2,022 selected Web Platform Test pages** on each of two Macs. This count includes fork regression cases. It measures a subset of WPT, not the percentage of the web that works. The [Rover integration checks](docs/rover-gates.md) cover browser automation separately.
 
 ```sh
 cargo test --locked
