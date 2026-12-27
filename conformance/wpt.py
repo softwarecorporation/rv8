@@ -2764,6 +2764,8 @@ TYPED_INPUT_MINIMUMS = {
     'html/interaction/focus/sequential-focus-navigation-starting-point.html': 13,
     **{f'html/interaction/focus/tab-table-caption.html?caption-side={side}': 6
        for side in ('top', 'bottom')},
+    'html/semantics/disabled-elements/fieldset-event-propagation.tentative.html': 4,
+    'html/semantics/disabled-elements/rv8-disabled-click.html': 5,
     'html/semantics/forms/constraints/form-validation-validity-textarea-defaultValue.html': 5,
     'html/semantics/forms/form-submission-0/implicit-submission.optional.html': 3,
     'html/semantics/forms/form-submission-0/rv8-implicit-owner.html': 6,

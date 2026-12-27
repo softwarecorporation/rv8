@@ -586,9 +586,12 @@ page uses a detached form, and the selection pages also cover textareas.
 The suite needs no testdriver actions, file picker, HTTPS, or dynamic fixtures.
 The two FileList pages also run in smoke, so do not add their totals twice.
 
-`--typed-inputs` runs 2,335 checks on 82 pages and variants. It covers keyboard
+`--typed-inputs` runs 2,344 checks on 84 pages and variants. It covers keyboard
 editing, whitespace, textarea line joins, composed key events, tab order around
 table captions and whether cloned controls retain validity after a user edit.
+Clicks on a disabled fieldset still propagate. Native clicks on its disabled
+controls do not, even if a handler disables the control during `mouseup`.
+The first legend and re-enabled controls still receive trusted clicks.
 The paragraph tests send Enter in editable children of `html` and `head`
 with `designMode` on and off, under four `white-space` values. Two short
 `execCommand` variants check that body scripts still split into blocks.
