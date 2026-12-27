@@ -586,11 +586,12 @@ page uses a detached form, and the selection pages also cover textareas.
 The suite needs no testdriver actions, file picker, HTTPS, or dynamic fixtures.
 The two FileList pages also run in smoke, so do not add their totals twice.
 
-`--typed-inputs` runs 2,344 checks on 84 pages and variants. It covers keyboard
+`--typed-inputs` runs 2,621 checks on 87 pages and variants. It covers keyboard
 editing, whitespace, textarea line joins, composed key events, tab order around
 table captions and whether cloned controls retain validity after a user edit.
-Clicks on a disabled fieldset still propagate. Native clicks on its disabled
-controls do not, even if a handler disables the control during `mouseup`.
+Disabled controls still receive pointer events. Native mouse presses, releases
+and clicks stop before reaching a disabled control, even if a handler disables
+it during the sequence. Clicks on a disabled fieldset itself still propagate.
 The first legend and re-enabled controls still receive trusted clicks.
 The paragraph tests send Enter in editable children of `html` and `head`
 with `designMode` on and off, under four `white-space` values. Two short
@@ -623,10 +624,13 @@ order for editing parts of dates and times.
 
 The testdriver vendor hook sends clicks at WPT's hit-tested coordinates and
 forwards printable ASCII, Backspace, Delete, Tab and keypad Enter to the renderer. For
-`test_driver.Actions`, it sends separate key presses and releases to the
-current focus. One keyboard can send lowercase ASCII letters, digits, space,
-arrows, Shift, ordinary or keypad Enter, Tab, Backspace and Delete. The hook rejects unsupported
-sequences before sending any keys, including held keys at the end, shifted
+`test_driver.Actions`, it accepts one mouse or one keyboard per sequence.
+The mouse moves to viewport coordinates or an offset from an element's visible
+center in the top document, then presses and releases the primary button.
+The keyboard sends separate presses and releases to the current focus for
+lowercase ASCII letters, digits, space, arrows, Shift, ordinary or keypad Enter,
+Tab, Backspace and Delete. The hook rejects unsupported sequences before sending
+any events, including held keys at the end, shifted
 characters and ticks longer than one second. Reference browsers use Playwright
 mouse and keyboard input. The hook queues requests in the main document, so a
 listener can request a new sequence before the previous key is released.

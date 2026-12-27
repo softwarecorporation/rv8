@@ -1,8 +1,12 @@
 #[path = "../protocol.rs"]
 mod protocol;
+use embedder_traits::{
+    InputEvent, MouseButtonAction, MouseButtonEvent, MouseMoveEvent, WebViewPoint,
+};
 use keyboard_types::{Code, Key, KeyState, KeyboardEvent, Location, Modifiers, NamedKey};
 use protocol::{Reply, Request};
 use rv8::servo_embed::ServoRenderer;
+use servo::DevicePoint;
 use std::io::{self, BufRead, Write};
 use std::sync::mpsc;
 use std::time::Duration;
@@ -27,6 +31,21 @@ fn execute(view: &mut ServoRenderer, request: Request) -> Reply {
         Request::Evaluate(script) => return view.evaluate_script_sync(&script),
         Request::EvaluateInHostWorld(script) => return view.evaluate_in_host_world(&script),
         Request::Click(x, y) => view.click_and_wait(x, y)?,
+        Request::MouseMove(x, y) => view.input_event_and_wait(InputEvent::MouseMove(
+            MouseMoveEvent::new(WebViewPoint::Device(DevicePoint::new(x, y))),
+        ))?,
+        Request::MouseButton { x, y, button, down } => {
+            let action = if down {
+                MouseButtonAction::Down
+            } else {
+                MouseButtonAction::Up
+            };
+            view.input_event_and_wait(InputEvent::MouseButton(MouseButtonEvent::new(
+                action,
+                button.into(),
+                WebViewPoint::Device(DevicePoint::new(x, y)),
+            )))?;
+        }
         Request::Type(text) => {
             for c in text.chars() {
                 view.key_press_and_wait(&c.to_string())?;

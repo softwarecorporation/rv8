@@ -2764,6 +2764,9 @@ TYPED_INPUT_MINIMUMS = {
     'html/interaction/focus/sequential-focus-navigation-starting-point.html': 13,
     **{f'html/interaction/focus/tab-table-caption.html?caption-side={side}': 6
        for side in ('top', 'bottom')},
+    'html/semantics/disabled-elements/disabled-checkbox-click.html': 1,
+    'html/semantics/disabled-elements/disabled-event-dispatch.tentative.html': 20,
+    'html/semantics/disabled-elements/event-propagate-disabled.tentative.html': 256,
     'html/semantics/disabled-elements/fieldset-event-propagation.tentative.html': 4,
     'html/semantics/disabled-elements/rv8-disabled-click.html': 5,
     'html/semantics/forms/constraints/form-validation-validity-textarea-defaultValue.html': 5,
@@ -3052,23 +3055,49 @@ test_driver_internal.send_keys = async (element, keys) => {
     if (document.activeElement !== element) throw Error('Key target did not receive focus');
     return rv8Input(element, 'keys:' + keys);
 };
-// Actions target the current focus. Validate the whole sequence before pressing a key.
+// Validate all transitions before sending the first event to either engine.
 test_driver_internal.action_sequence = async (sources, context) => {
     const ticks = sources.find(s => s.type === 'none');
-    const keyboard = sources.find(s => s.type === 'key');
-    if ((context != null && context !== window) || sources.length !== 2 || !ticks || !keyboard ||
-        !keyboard.actions.length || ticks.actions.length !== keyboard.actions.length)
-        throw Error('Expected one keyboard and its tick source in the current document');
+    const device = sources.find(s => s.type === 'key' || s.type === 'pointer');
+    if ((context != null && context !== window) || sources.length !== 2 || !ticks || !device ||
+        !device.actions.length || ticks.actions.length !== device.actions.length)
+        throw Error('Expected one input device and its tick source in the current document');
+    const durations = ticks.actions.map(({type, duration}) => {
+        if (type !== 'pause' || !Number.isSafeInteger(duration) || duration < 0 || duration > 1000)
+            throw Error('Unsupported action tick');
+        return duration;
+    });
+    if (device.type === 'pointer') {
+        const [move, down, up] = device.actions;
+        if (window !== top || device.parameters?.pointerType !== 'mouse' || device.actions.length !== 3 ||
+            move.type !== 'pointerMove' || (move.duration ?? 0) !== 0 ||
+            !Number.isSafeInteger(move.x) || !Number.isSafeInteger(move.y) ||
+            down.type !== 'pointerDown' || down.button !== 0 || up.type !== 'pointerUp' || up.button !== 0 ||
+            Object.keys(move).some(k => !['type','origin','x','y','duration'].includes(k)) ||
+            Object.keys(down).length !== 2 || Object.keys(up).length !== 2)
+            throw Error('Expected one mouse move and a primary button press and release');
+        let {x, y, origin} = move;
+        if (origin !== 'viewport') {
+            checkTarget(origin);
+            const rect = origin.getClientRects()[0];
+            if (!rect) throw Error('Mouse origin has no rectangle');
+            x += Math.floor((Math.max(0, rect.left) + Math.min(innerWidth, rect.right)) / 2);
+            y += Math.floor((Math.max(0, rect.top) + Math.min(innerHeight, rect.bottom)) / 2);
+        }
+        if (x < 0 || x >= innerWidth || y < 0 || y >= innerHeight)
+            throw Error('Mouse destination outside viewport');
+        return rv8Input(document.documentElement, 'pointer:' + JSON.stringify([
+            [durations[0], {x, y}], [durations[1], {x, y, button: 0, down: true}],
+            [durations[2], {x, y, button: 0, down: false}]
+        ]));
+    }
     const names = new Map([
         ['\uE003', 'Backspace'], ['\uE004', 'Tab'], ['\uE006', 'Enter'], ['\uE008', 'Shift'],
         ['\uE007', 'Enter'], ['\uE012', 'ArrowLeft'], ['\uE013', 'ArrowUp'], ['\uE014', 'ArrowRight'],
         ['\uE015', 'ArrowDown'], ['\uE017', 'Delete']
     ]);
     const pressed = new Set();
-    const actions = keyboard.actions.map(({type, value}, i) => {
-        const tick = ticks.actions[i];
-        if (tick.type !== 'pause' || !Number.isSafeInteger(tick.duration) ||
-            tick.duration < 0 || tick.duration > 1000) throw Error('Unsupported action tick');
+    const actions = device.actions.map(({type, value}, i) => {
         const down = type === 'keyDown';
         if ((!down && type !== 'keyUp') || down === pressed.has(value))
             throw Error('Expected balanced key transitions');
@@ -3082,7 +3111,7 @@ test_driver_internal.action_sequence = async (sources, context) => {
             key = value;
             code = value === ' ' ? 'Space' : /[0-9]/.test(value) ? 'Digit' + value : 'Key' + value.toUpperCase();
         }
-        return [tick.duration, {key, code, down, shift}];
+        return [durations[i], {key, code, down, shift}];
     });
     if (pressed.size) throw Error('Keys must be released within a sequence');
     return rv8Input(document.documentElement, 'actions:' + JSON.stringify(actions));
@@ -3771,11 +3800,11 @@ def input_wait(seconds):
             raise OSError(event.data, os.strerror(event.data))
 
 
-def key_actions(command, deadline):
-    for duration, action in json.loads(command.removeprefix('actions:')):
+def input_actions(command, deadline):
+    for duration, action in json.loads(command.partition(':')[2]):
         tick_end = time.monotonic() + duration / 1000
         if tick_end > deadline:
-            raise TimeoutError('keyboard actions exceeded page budget')
+            raise TimeoutError('input actions exceeded page budget')
         yield action
         remaining = tick_end - time.monotonic()
         if remaining > 0:
@@ -3829,8 +3858,14 @@ def run(url, timeout, renderer, max_rss_mib, hosts):
                     result = 'pending'
                 if result.startswith('click:'):
                     request(child, Click=json.loads(result[6:]))
+                elif result.startswith('pointer:'):
+                    for action in input_actions(result, deadline):
+                        if 'button' in action:
+                            request(child, MouseButton=action)
+                        else:
+                            request(child, MouseMove=[action['x'], action['y']])
                 elif result.startswith('actions:'):
-                    for action in key_actions(result, deadline):
+                    for action in input_actions(result, deadline):
                         request(child, Key=action)
                 elif result.startswith('keys:'):
                     for keys in re.findall(r'[ -~]+|[\ue003\ue004\ue007\ue017]', result[5:]):
@@ -3880,8 +3915,15 @@ def run_reference(url, timeout, browser):
                     timeout=max(1, (deadline - time.monotonic()) * 1000)).json_value()
                 if result.startswith('click:'):
                     page.mouse.click(*json.loads(result[6:]))
+                elif result.startswith('pointer:'):
+                    for action in input_actions(result, deadline):
+                        if 'button' in action:
+                            send = page.mouse.down if action['down'] else page.mouse.up
+                            send()
+                        else:
+                            page.mouse.move(action['x'], action['y'])
                 elif result.startswith('actions:'):
-                    for action in key_actions(result, deadline):
+                    for action in input_actions(result, deadline):
                         send = page.keyboard.down if action['down'] else page.keyboard.up
                         send(action['code'])
                 elif not result.startswith('keys:'):
@@ -4098,9 +4140,7 @@ def main():
                 args.pages.append(str(path.relative_to(WPT)))
         if not args.pages:
             parser.error(f'no {directory} tests found; check the Servo submodule')
-    generated = {'resources/testharnessreport.js': REPORT}
-    if any(page in TYPED_INPUT_MINIMUMS or page in USER_VALIDITY_MINIMUMS for page in args.pages):
-        generated['resources/testdriver-vendor.js'] = INPUT_DRIVER
+    generated = {'resources/testharnessreport.js': REPORT, 'resources/testdriver-vendor.js': INPUT_DRIVER}
     generated_headers = {}
     pages = []
     for page in args.pages:

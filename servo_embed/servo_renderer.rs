@@ -1078,9 +1078,22 @@ impl ServoRenderer {
     /// Reports an uncertain outcome if the page does not acknowledge this event.
     pub fn key_event_and_wait(&mut self, event: keyboard_types::KeyboardEvent) -> Result<(), String> {
         use embedder_traits::{InputEvent, KeyboardEvent};
+        self.input_event_and_wait(InputEvent::Keyboard(KeyboardEvent::new(event)))
+    }
+
+    /// Send one native input transition and wait for its own acknowledgement.
+    pub fn input_event_and_wait(
+        &mut self,
+        event: embedder_traits::InputEvent,
+    ) -> Result<(), String> {
         if let Some(webview) = &self.webview {
-            let pressed = webview.notify_input_event(InputEvent::Keyboard(KeyboardEvent::new(event)));
-            self.wait_for_input(webview, pressed, "key")?;
+            let kind = match event {
+                embedder_traits::InputEvent::Keyboard(_) => "key",
+                embedder_traits::InputEvent::MouseMove(_) => "mouse move",
+                embedder_traits::InputEvent::MouseButton(_) => "mouse button",
+                _ => "input",
+            };
+            self.wait_for_input(webview, webview.notify_input_event(event), kind)?;
         }
         Ok(())
     }
