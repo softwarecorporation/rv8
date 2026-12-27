@@ -265,8 +265,13 @@ Smoke includes those eight timer pages and runs `getRandomValues` in both
 environments. The offset-view check verifies the original buffer changes and
 the bytes on either side stay intact.
 
+`--workers` runs 193 checks on 24 pages. The smoke and worker suites each include
+116 `TextDecoder` checks from [WPT f004511](https://github.com/web-platform-tests/wpt/commit/f0045110fe5cd9736dbd4dee58ede80b0a753ef3).
+After a fatal streaming error, the next decode starts a new stream. These tests
+check discarded input, byte order marks and stateful encodings such as ISO-2022-JP.
+
 For `.any.worker.html`, the parent collects results with `fetch_tests_from_worker`.
-The wrapper accepts `global` metadata that includes dedicated workers and loads
+The wrapper accepts `title` and `global` metadata for dedicated workers and loads
 static local `script` dependencies in order for tests such as `AbortSignal.any()`.
 It rejects unsupported metadata such as variants rather than silently
 running a different test. For the pinned parse and import failure pages, the

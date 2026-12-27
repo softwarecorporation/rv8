@@ -87,6 +87,8 @@ WORKER_MINIMUMS = {
     'dom/abort/abort-signal-any.any.worker.html': 14,
     'dom/abort/event.any.worker.html': 16,
     'dom/abort/timeout.any.worker.html': 3,
+    'encoding/textdecoder-fatal-streaming.any.worker.html': 8,
+    'encoding/textdecoder-mistakes.any.worker.html': 108,
     'FileAPI/url/url-lifetime.html': 2,
     'workers/Worker-terminate-forever.html': 1,
     'workers/Worker-termination-with-port-messages.html': 1,
@@ -1295,7 +1297,8 @@ SMOKE_MINIMUMS = {
     'encoding/textdecoder-arguments.any.html': 4,
     'encoding/textdecoder-copy.any.html': 2,
     'encoding/textdecoder-fatal.any.html': 36,
-    'encoding/textdecoder-mistakes.any.html': 87,
+    'encoding/textdecoder-fatal-streaming.any.html': 8,
+    'encoding/textdecoder-mistakes.any.html': 108,
     'encoding/textdecoder-streaming.any.html': 32,
     'dom/nodes/DOMImplementation-createDocument.html': 434,
     'dom/nodes/Document-adoptNode.html': 4,
@@ -2346,7 +2349,6 @@ PAGE_MINIMUMS = {
     'encoding/textdecoder-byte-order-marks.any.html': 3,
     'encoding/textdecoder-eof.any.html': 2,
     'encoding/textdecoder-fatal-single-byte.any.html?7001-last': 168,
-    'encoding/textdecoder-fatal-streaming.any.html': 2,
     'encoding/textdecoder-ignorebom.any.html': 4,
     'encoding/textdecoder-labels.any.html': 222,
     'encoding/unsupported-encodings.any.html': 14,
@@ -3348,8 +3350,12 @@ def main():
             script = page.removesuffix('.worker.html') + '.js'
             if not local_file(script):
                 parser.error(f'missing worker test: {script}')
+            title = ''
             imports = []
             for key, value in script_metadata(script):
+                if key == 'title':
+                    title = f'<title>{escape(value)}</title>'
+                    continue
                 if key == 'script':
                     try:
                         dependency = script_dependency(script, value)
@@ -3361,7 +3367,7 @@ def main():
                     parser.error(f'{script}: unsupported worker META {key}={value}')
                 if value and {'worker', 'dedicatedworker'}.isdisjoint(map(str.strip, value.split(','))):
                     parser.error(f'{script} does not target dedicated workers')
-            generated[page] = f'''<!doctype html><meta charset=utf-8>
+            generated[page] = f'''<!doctype html><meta charset=utf-8>{title}
 <script src="/resources/testharness.js"></script>
 <script src="/resources/testharnessreport.js"></script>
 <div id=log></div><script>fetch_tests_from_worker(new Worker("/{worker}"));</script>'''.encode()
