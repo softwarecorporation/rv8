@@ -799,6 +799,7 @@ SMOKE_MINIMUMS = {
     'selection/onselectionchange-on-document.html': 4,
     'selection/removeAllRanges.html': 116,
     'selection/removeRange.html': 29,
+    'selection/rv8-contains-node.html': 3,
     'selection/rv8-direction.html': 4,
     'selection/rv8-shadow-direction.html': 12,
     'selection/rv8-text-control-stringifier.html': 3,
