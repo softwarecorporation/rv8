@@ -1079,6 +1079,25 @@ that the first write sets the dirty flag, and that a changed last character
 moves the caret. Setup also checks that CRLF and LF yield the same API value.
 Only the equal writes count toward page time. Warmup uses ten writes.
 
+`--textarea-entities` parses 16 detached fragments, each containing one textarea
+with 1,024 copies of `aé&#x1F642;中&copy;` (6,144 decoded UTF-16 units).
+`--textarea-siblings` splits the same text across 16 textareas per fragment to
+shorten each growing prefix. `--div-entities` parses one div per fragment without
+an editor, using 128 fragments to keep the timer readable. Compare builds within
+each workload, not raw batch times across workloads.
+
+```sh
+for case in textarea-entities textarea-siblings div-entities; do
+  python3 conformance/compare.py "$after" "--$case" --baseline "$before"
+  python3 conformance/compare.py "$after" "--$case" --engines chromium
+done
+```
+
+Warmup parses one fragment with 16 copies. Page time covers only `innerHTML`
+assignments. Host time includes setup and checks of sibling counts, exact text,
+textarea values, defaults, lengths and selection. Loaded RSS retains the parsed
+fragments, not the warmup references.
+
 `--fractional` writes 250,000 distinct fractional values to one `DOMRect.x`
 and reads each back. The harness verifies their sum and the final value.
 The 5,000 warmup values lie outside the measured range so a renderer that

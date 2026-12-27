@@ -6295,6 +6295,42 @@ def textarea_values(evaluate, iterations=200):
     return page_ms, elapsed
 
 
+def parse_entities(evaluate, warmup=False, *, tag='textarea', siblings=1):
+    count = 1 if warmup else 16 if tag == 'textarea' else 128
+    repeats = 16 if warmup else 1024
+    start = time.perf_counter()
+    result = evaluate('''((tag, siblings, count, repeats) => {
+        const expected = 'aé🙂中©'.repeat(repeats / siblings);
+        const source = 'aé&#x1F642;中&copy;'.repeat(repeats / siblings);
+        const markup = `<${tag}>${source}</${tag}>`.repeat(siblings);
+        const hosts = Array.from({length: count}, () => document.createElement('section'));
+        const start = performance.now();
+        for (const host of hosts) host.innerHTML = markup;
+        const elapsed = performance.now() - start;
+        let nodes = 0, units = 0;
+        for (const host of hosts) {
+            if (host.childNodes.length !== siblings) throw Error('wrong sibling count');
+            for (const el of host.children) {
+                if (el.localName !== tag || el.childNodes.length !== 1 ||
+                    el.firstChild.nodeType !== 3 || el.firstChild.data !== expected)
+                    throw Error('wrong decoded text');
+                if (tag === 'textarea' && (el.defaultValue !== expected || el.value !== expected ||
+                    el.textLength !== expected.length || el.selectionStart !== 0 || el.selectionEnd !== 0))
+                    throw Error('wrong textarea state');
+                nodes++;
+                units += el.firstChild.length;
+            }
+        }
+        window.entityHosts = hosts;
+        return JSON.stringify([elapsed, nodes, units]);
+    })''' + f'("{tag}", {siblings}, {count}, {repeats})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, nodes, units = json.loads(result)
+    if nodes != count * siblings or units != count * repeats * 6 or not (page_ms > 0 or warmup and page_ms == 0):
+        raise RuntimeError(f'invalid entity parse: {result}')
+    return page_ms, elapsed
+
+
 def fractional(evaluate, iterations=250000, *, offset=0, rotating=False):
     if rotating:
         setup = 'const rects = Array.from({length: 8}, () => new DOMRect());'
@@ -7142,6 +7178,9 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'block-width': ('128 checked width changes over eight branches of 12 levels each', partial(block_layout, wide=True)),
         'form-validity': ('2,048 distinct nonempty required text value edits among 256 connected text inputs in one fieldset, checking value and form/fieldset/input :valid each time', form_validity),
         'textarea-values': ('200 equal 64 KiB LF multiline value writes on one detached textarea', textarea_values),
+        'textarea-entities': ('16 parses of one textarea with 2,048 entities', parse_entities),
+        'textarea-siblings': ('16 parses of 2,048 entities split across 16 textareas', partial(parse_entities, siblings=16)),
+        'div-entities': ('128 parses of one div with 2,048 entities', partial(parse_entities, tag='div')),
         'fractional': ('250,000 distinct fractional DOMRect.x writes and reads', fractional),
         'rotating-rects': ('250,000 distinct fractional DOMRect.x writes and reads across 8 rectangles',
                            partial(fractional, rotating=True)),
@@ -7320,6 +7359,9 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'block-width': 'eight checked resizes on a separate wide tree',
               'form-validity': '64 checked edits on a separate 16-input form, with full invalidation/restoration controls, then remove',
               'textarea-values': '10 equal writes, then release warmup textarea and closure',
+              'textarea-entities': 'one warmup textarea with 32 entities',
+              'textarea-siblings': 'one warmup parse of 32 entities across 16 textareas',
+              'div-entities': 'one warmup div with 32 entities',
               'fractional': '5,000 disjoint warmup values, then release warmup rectangle and closure',
               'rotating-rects': '5,000 disjoint warmup values, then release warmup rectangles and closure',
               'pattern-values': '100 writes, then remove warmup input and closure',
@@ -7687,6 +7729,9 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                 elif workload == 'textarea-values':
                     textarea_values(evaluate, 10)
                     evaluate('delete window.compareTextareaValues')
+                elif workload in ('textarea-entities', 'textarea-siblings', 'div-entities'):
+                    measure(evaluate, warmup=True)
+                    evaluate('delete window.entityHosts')
                 elif workload in ('fractional', 'rotating-rects'):
                     measure(evaluate, 5000, offset=250000)
                     evaluate('delete window.compareFractional')
@@ -8062,6 +8107,12 @@ if __name__ == '__main__':
                            help='make 2,048 distinct nonempty required text value edits in a 256-input form and fieldset, checking :valid and untimed invalidation/restoration')
     workloads.add_argument('--textarea-values', dest='workload', action='store_const', const='textarea-values',
                            help='repeat 200 equal 64 KiB multiline textarea writes, checking selection, normalization and dirty state')
+    workloads.add_argument('--textarea-entities', dest='workload', action='store_const', const='textarea-entities',
+                           help='parse mixed text and entities into one textarea per fragment')
+    workloads.add_argument('--textarea-siblings', dest='workload', action='store_const', const='textarea-siblings',
+                           help='split the same text across 16 sibling textareas per fragment')
+    workloads.add_argument('--div-entities', dest='workload', action='store_const', const='div-entities',
+                           help='parse the same mixed text into a div without an editor')
     workloads.add_argument('--fractional', dest='workload', action='store_const', const='fractional',
                            help='write and read 250,000 distinct DOMRect.x values ending in .25, checking the sum and final value')
     workloads.add_argument('--rotating-rects', dest='workload', action='store_const', const='rotating-rects',

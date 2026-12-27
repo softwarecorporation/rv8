@@ -731,3 +731,17 @@ When `index in list` succeeds, RV8 now reuses the native binding it already foun
 | Manual search | 48.99 | 48.85 | 18.20 | 5/12 |
 
 The [NodeList comparison](../conformance/readme.md#compare-synchronous-page-work) used [RV8 0c8c6bb](https://github.com/softwarecorporation/rv8/commit/0c8c6bbaefa37e01337217b324dbe2b37b9d5aea) with `experimental-indexeddb`, the same release build with only [the indexed binding change](https://github.com/softwarecorporation/servo/commit/e474a4ee048dc156b9f5809f2bfe6d5c40edc66b), and Chromium 151.0.7922.34 on an M1 Pro running macOS 26.5.1. Each batch ran 1,048,576 queries or 32,768 searches ending at index 31. The two search loops did the same number of element visits. The manual loop skipped presence checks and showed no consistent change. This run did not measure memory.
+
+### Textarea parsing skips repeated length checks
+
+As the parser decoded each character reference, validation counted UTF-16 units in the growing editor buffer. Only user edits can fail the length constraints. Checking whether the buffer is empty suffices for a required field during parsing.
+
+| Median page time in ms | Before | After | Chromium 151 | After faster than before |
+| --- | ---: | ---: | ---: | ---: |
+| 16 fragments, one textarea each | 1,692.49 | 113.11 | 3.05 | 12/12 |
+| Same input split across 16 textareas per fragment | 149.14 | 43.10 | 3.30 | 12/12 |
+| 128 fragments, one div each | 137.10 | 136.11 | 22.70 | 7/12 |
+
+The [entity parsing workloads](../conformance/readme.md#compare-synchronous-page-work) decode 2,048 character references per fragment. Splitting the text shortens the prefixes the old validator scanned. The div control has no editor and showed no consistent gain. **Chromium still parsed one long textarea about 37 times faster** than the candidate. The paired change in retained renderer RSS crossed zero in each case. We did not measure peak memory.
+
+These are isolated release builds of [RV8 0c8c6bb](https://github.com/softwarecorporation/rv8/commit/0c8c6bbaefa37e01337217b324dbe2b37b9d5aea) with `experimental-indexeddb`, before and after [the validation change](https://github.com/softwarecorporation/servo/commit/13d60fe433960a8d8cdf80fa4cceae110016f092). The binary SHA-256 prefixes were `952d9b831913` and `b0bb44162a42`. An M1 Pro on macOS 26.5.1 ran 12 fresh pairs in balanced order and Chromium 151.0.7922.34 headless shell. Page time covers only `innerHTML` assignments. Including setup, transport and checks, the single-textarea batch took 1,695.02 ms before, 115.54 ms after and 5.14 ms in Chromium.
