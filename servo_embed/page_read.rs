@@ -19,11 +19,6 @@ pub const SCRIPT: &str = r#"function (width, height) {
     return String(text || '').replace(/\s+/g, ' ').trim();
   }
 
-  function inputType(element) {
-    var type = element.getAttribute('type');
-    return type ? String(type).toLowerCase() : 'text';
-  }
-
   function roleOf(element, tag) {
     var role = element.getAttribute('role');
     if (role) return String(role).trim().toLowerCase().toWellFormed();
@@ -35,11 +30,11 @@ pub const SCRIPT: &str = r#"function (width, height) {
     if (tag === 'img') return 'img';
     if (/^h[1-6]$/.test(tag)) return 'heading';
     if (tag === 'input') {
-      var type = inputType(element);
+      var type = element.type;
       if (BUTTON_TYPES[type]) return 'button';
       if (type === 'checkbox') return 'checkbox';
       if (type === 'radio') return 'radio';
-      if (TEXT_TYPES[type]) return 'textbox';
+      if (TEXT_TYPES[type]) return element.list ? 'combobox' : 'textbox';
     }
     return '';
   }
@@ -65,7 +60,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
     if (name) return name;
     if (tag === 'img') return clean(element.getAttribute('alt'));
     if (tag === 'input') {
-      if (BUTTON_TYPES[inputType(element)]) return clean(element.value);
+      if (BUTTON_TYPES[element.type]) return clean(element.value);
       return clean(element.getAttribute('placeholder'));
     }
     // textContent on a textarea is its initial value, not a label.
@@ -194,7 +189,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
     var sensitive = false;
     if (!shadow) {
       var tag = element.tagName.toLowerCase();
-      sensitive = naming && (tag === 'textarea' || editor(element));
+      sensitive = naming && (tag === 'textarea' || tag === 'datalist' || editor(element));
       var role = roleOf(element, tag);
       var item = role && addItem(element, tag, role);
       if (item && item.name === undefined) naming = true;
@@ -218,7 +213,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
       }
       if (items.length < MAX) visit(root, true, false);
     }
-    // Only use fallback text once the walk rules out embedded editors.
+    // Fallback text must not include editor contents or hidden suggestions.
     if (child) sensitive = true;
     if (item && item.name === undefined)
       item.name = sensitive || insideEditor(element) ? '' : textName(element, tag).toWellFormed();

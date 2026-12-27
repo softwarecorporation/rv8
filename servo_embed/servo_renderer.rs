@@ -2039,6 +2039,24 @@ mod tests {
         let read = renderer.read_page()?;
         let roles: Vec<_> = read.items.iter().map(|item| item.role.as_str()).collect();
         assert_eq!(roles, ["combobox", "listbox", "listbox", "combobox"]);
+        renderer.navigate(concat!(
+            "data:text/html,<!doctype html><input type=search list=cities placeholder=City>",
+            "<input type=password list=cities aria-label=Password>",
+            "<input type=unknown list=cities role=searchbox>",
+            "<h2>Route<datalist id=cities><option>Private suggestion</option></datalist></h2>"
+        ))?;
+        let read = renderer.read_page()?;
+        let controls: Vec<_> = read
+            .items
+            .iter()
+            .map(|item| (item.role.as_str(), item.name.as_str()))
+            .collect();
+        assert_eq!(
+            controls,
+            [("combobox", "City"), ("textbox", "Password"), ("searchbox", ""), ("heading", "")]
+        );
+        renderer.evaluate_script_sync("document.querySelector('datalist').remove()")?;
+        assert_eq!(renderer.read_page()?.items[0].role, "textbox");
         Ok(())
     }
 
