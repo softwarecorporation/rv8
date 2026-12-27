@@ -2097,6 +2097,7 @@ SMOKE_MINIMUMS = {
     'domxpath/rv8-attribute-axis.window.html': 1,
     'domxpath/rv8-checkedness.window.html': 2,
     'domxpath/rv8-name-functions.window.html': 3,
+    'domxpath/rv8-node-set-merge.window.html': 4,
     'domxpath/text-html-attributes.html': 15,
     'domxpath/text-html-elements.html': 11,
     'domxpath/xpath-shadow-dom.html': 2,
