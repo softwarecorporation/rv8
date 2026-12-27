@@ -2128,6 +2128,18 @@ mod tests {
             .collect();
         assert_eq!(names, ["Archive", "Delete", "Save", "", "", "Pin"]);
         renderer.navigate(concat!(
+            "data:text/html,<!doctype html><style>a,img{display:inline-block;width:64px;height:24px}</style>",
+            "<a href='/'> <img alt='Rover  home'> </a><a href='/cart'><img aria-label='View cart' alt=Bag></a>",
+            "<a href='/' aria-label=Start><img alt=Logo></a><a href='/'>Help<img alt=Info></a>",
+            "<a href='/'><img alt=''></a><a href='/'><img aria-hidden=true alt=Hidden></a>",
+            "<a href='/'><img style='visibility:hidden' alt=Invisible></a><a href='/'><img alt=A><span></span></a>",
+            "<a href='/' contenteditable><img alt=Draft></a><a href='/'><img style='width:0' alt=Zero></a>"
+        ))?;
+        let read = renderer.read_page()?;
+        let links: Vec<_> = read.items.iter().filter(|item| item.role == "link")
+            .map(|item| item.name.as_str()).collect();
+        assert_eq!(links, ["Rover home", "View cart", "Start", "Help", "", "", "", "", "", ""]);
+        renderer.navigate(concat!(
             "data:text/html,<!doctype html><ol reversed start=8>",
             "<li role=listitem>Oslo <span hidden>Cancelled</span><ul>",
             "<li role=listitem><span style='display:contents'>Berlin </span>",

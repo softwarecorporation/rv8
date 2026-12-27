@@ -90,17 +90,24 @@ pub const SCRIPT: &str = r#"function (width, height) {
     return null;
   }
 
-  function textName(element, tag, role, raw = element.textContent) {
+  function textName(element, tag, item, raw = element.textContent) {
     // Skip normalizing the tail only if the prefix also settles whether
     // the 200th UTF-16 unit starts a surrogate pair.
     var text = raw && raw.length > 256 ? clean(raw.slice(0, 256)) : '';
     if (text.length <= 200) text = clean(raw);
-    if (!text && (role === 'button' || tag === 'button' || tag === 'summary')) {
+    var link = tag === 'a' && item.role === 'link' && element.hasAttribute('href');
+    if (!text && (link || item.role === 'button' || tag === 'button' || tag === 'summary')) {
       var image = element.firstElementChild;
       if (image && image.tagName === 'IMG' && !image.nextElementSibling &&
-          clean(image.getAttribute('aria-hidden')).toLowerCase() !== 'true' &&
-          Element.prototype.checkVisibility.call(image, {visibilityProperty: true})) {
-        text = nameOf(image, 'img');
+          clean(image.getAttribute('aria-hidden')).toLowerCase() !== 'true') {
+        if (link) {
+          // The sole image is last only if it passed READ's geometry and clipping checks.
+          var last = items[items.length - 1];
+          if (last.role === 'img' && last.path === item.path + '/img:1' &&
+              !image.closest('[aria-hidden="true" i],[hidden]')) text = last.name;
+        } else if (Element.prototype.checkVisibility.call(image, {visibilityProperty: true})) {
+          text = nameOf(image, 'img');
+        }
       }
     }
     return truncate(text);
@@ -381,7 +388,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
     if (item && item.name === undefined)
       item.name = sensitive || insideEditor(element) ? '' :
         (collectName ? truncate(collector?.text.trim() || '') :
-          textName(element, tag, role, visibleText ? collector?.text || '' : undefined)).toWellFormed();
+          textName(element, tag, item, visibleText ? collector?.text || '' : undefined)).toWellFormed();
     if (positions.length === branch.length) {
       // Page getters can reparent a group after we've reused its path.
       var origin = projected?.get(element);
@@ -416,7 +423,7 @@ pub struct PageItem {
     /// a textarea's placeholder, the `alt` text of an image, else text outside editors.
     /// After `aria-label`, image inputs use `alt`, `value`, `title`, then "Submit".
     /// Submit and reset inputs default to "Submit" and "Reset" only when `value` is absent.
-    /// An unnamed button or summary with a single visible image uses the image's name.
+    /// An unnamed button, summary or native link with a single visible image uses the image's name.
     /// A fieldset without an aria-label uses its first direct legend's visible text.
     /// An `li` with role `listitem` skips hidden text and nested lists in its fallback name.
     /// Native progress and meter controls use only their aria-label, never their value.
