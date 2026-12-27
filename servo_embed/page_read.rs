@@ -121,7 +121,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
   }
 
   // Only direct text: a wrapping label can also contain the changing value.
-  function labelName(element, nativeLabels) {
+  function labelName(element, nativeLabels, landmark = false) {
     var refs = element.getAttribute('aria-labelledby') || '';
     if (refs.length > 512) return '';
     var ids = refs.match(/[^ \t\n\f\r]+/g) || [];
@@ -140,6 +140,8 @@ pub const SCRIPT: &str = r#"function (width, height) {
     for (var i = 0; i < 8 && left && text.length <= 200; ++i) {
       var label = labels?.[i];
       if (!label) break;
+      if (landmark && (label === element || Element.prototype.matches.call(label,
+          'nav,main,[role~="navigation" i],[role~="main" i]'))) continue;
       if (label.shadowRoot || Element.prototype.closest.call(label,
           'output,input,textarea,select,button,datalist,option,progress,meter,slot,script,style,' +
           '[hidden],[aria-hidden="true" i],[role~="textbox" i],[role~="searchbox" i]') ||
@@ -263,13 +265,13 @@ pub const SCRIPT: &str = r#"function (width, height) {
       h = bottom - y;
       if (!(w >= 1 && h >= 1)) return;
     }
+    var referenced = (heading || action || landmark) && element.hasAttribute('aria-labelledby') &&
+      labelName(element, false, landmark);
     var item = {
       role: role,
       // The host decodes JSON strings into UTF-8, including page-supplied labels.
       name: result ? labelName(element, true).toWellFormed() :
-        landmark ? clean(element.getAttribute('aria-label')).toWellFormed() :
-        (((heading || action) && element.hasAttribute('aria-labelledby') && labelName(element, false)) ||
-          nameOf(element, tag))?.toWellFormed(),
+        (referenced || (landmark ? clean(element.getAttribute('aria-label')) : nameOf(element, tag)))?.toWellFormed(),
       tag: tag,
       x: x,
       y: y,
@@ -437,7 +439,8 @@ pub struct PageItem {
     /// direct visible aria-labelledby text, aria-label or native label text, never their value.
     /// Native headings, disclosure summaries, buttons and links prefer direct visible
     /// aria-labelledby text over aria-label and their usual fallback names.
-    /// Navigation and main landmarks use only their aria-label, never their contents.
+    /// Navigation and main landmarks prefer direct visible aria-labelledby text from
+    /// non-landmarks, then aria-label. Their contents are not a fallback name.
     pub name: String,
     /// The tag name, in lower case.
     pub tag: String,
