@@ -531,9 +531,11 @@ page uses a detached form, and the selection pages also cover textareas.
 The suite needs no testdriver actions, file picker, HTTPS, or dynamic fixtures.
 The two FileList pages also run in smoke, so do not add their totals twice.
 
-`--typed-inputs` runs 133 checks on 26 pages and variants. It covers keyboard
+`--typed-inputs` runs 149 checks on 29 pages and variants. It covers keyboard
 editing, whitespace, textarea line joins, composed key events, tab order around
 table captions and whether cloned controls retain validity after a user edit.
+Tab must resume at the right place after a focused control loses focus, becomes
+disabled or leaves the tree. Arrow keys must follow tree order in radio groups.
 Backspace must move the caret and fire one `selectionchange` on the input
 that bubbles to the document.
 The read-only cases check that typing and deletion leave a selection intact,

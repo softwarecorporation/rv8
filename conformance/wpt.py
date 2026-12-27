@@ -2253,9 +2253,11 @@ TYPED_INPUT_MINIMUMS = {
     'editing/other/restyle-textcontrol-during-beforeinput.html': 2,
     **{f'editing/other/inserttext-last-mutation.html?whiteSpace={mode}': 16
        for mode in ('normal', 'pre', 'pre-wrap', 'pre-line')},
+    'html/interaction/focus/sequential-focus-navigation-starting-point.html': 13,
     **{f'html/interaction/focus/tab-table-caption.html?caption-side={side}': 6
        for side in ('top', 'bottom')},
     'html/semantics/forms/constraints/form-validation-validity-textarea-defaultValue.html': 5,
+    'html/semantics/forms/the-input-element/radio-keyboard-navigation-order.html': 1,
     'html/semantics/forms/the-textarea-element/change-to-empty-value.html': 1,
     'html/semantics/forms/textfieldselection/readonly-keyboard.html': 6,
     'html/semantics/forms/textfieldselection/selection-readonly-keyboard.tentative.html': 5,
@@ -2263,6 +2265,7 @@ TYPED_INPUT_MINIMUMS = {
     'html/semantics/selectors/pseudo-classes/invalid-after-clone.html': 1,
     'inert/inert-node-is-uneditable.html': 3,
     'selection/fire-selectionchange-event-on-textcontrol-element-on-pressing-backspace.html': 1,
+    'selection/selection-focused-element-becomes-nonfocusable.html': 2,
     'uievents/keyboard/keyboardevent-composed.html': 3,
     **{f'html/semantics/forms/the-input-element/{name}.html': count for name, count in (
         ('change-to-empty-value', 1),
