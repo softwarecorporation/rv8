@@ -67,6 +67,8 @@ pub const SCRIPT: &str = r#"function (width, height) {
   }
 
   function nameOf(element, tag) {
+    // Option text is a value, never the select's name.
+    if (tag === 'select') return labelName(element, true);
     var name = clean(element.getAttribute('aria-label'));
     if (name) return name;
     // A native gauge's children are fallback content, not the displayed label.
@@ -117,8 +119,8 @@ pub const SCRIPT: &str = r#"function (width, height) {
     return text.slice(0, text.codePointAt(199) > 0xffff ? 199 : 200);
   }
 
-  // Only direct text: a wrapping label also contains the changing result.
-  function labelName(element, status) {
+  // Only direct text: a wrapping label can also contain the changing value.
+  function labelName(element, nativeLabels) {
     var refs = element.getAttribute('aria-labelledby') || '';
     if (refs.length > 512) return '';
     var ids = clean(refs).split(' ', 9);
@@ -129,7 +131,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
       if (ref && !labels.includes(ref)) labels.push(ref);
     }
     if (!labels.length) {
-      if (!status) return '';
+      if (!nativeLabels) return '';
       var name = clean((element.getAttribute('aria-label') || '').slice(0, 512));
       if (name) return truncate(name);
       labels = element.labels;
@@ -144,10 +146,10 @@ pub const SCRIPT: &str = r#"function (width, height) {
           !Element.prototype.checkVisibility.call(label, {visibilityProperty: true}) ||
           getComputedStyle(label).contentVisibility === 'hidden') continue;
       // Heading text split by comments still forms one word. Separate IDREFs.
-      if (!status) text += ' ';
+      if (!nativeLabels) text += ' ';
       for (var node = label.firstChild; node && left; node = node.nextSibling) {
         --left;
-        if (node.nodeType === 3) text += (status ? ' ' : '') + node.nodeValue.slice(0, 256);
+        if (node.nodeType === 3) text += (nativeLabels ? ' ' : '') + node.nodeValue.slice(0, 256);
       }
     }
     return truncate(clean(text));
@@ -427,7 +429,7 @@ pub struct PageItem {
     /// A fieldset without an aria-label uses its first direct legend's visible text.
     /// An `li` with role `listitem` skips hidden text and nested lists in its fallback name.
     /// Native progress and meter controls use only their aria-label, never their value.
-    /// Output statuses use direct visible aria-labelledby text, aria-label or native label text.
+    /// Output statuses and selects use direct visible aria-labelledby text, aria-label or native label text.
     /// Native headings prefer direct visible aria-labelledby text, then aria-label and visible contents.
     /// Navigation and main landmarks use only their aria-label, never their contents.
     pub name: String,

@@ -2240,6 +2240,22 @@ mod tests {
         let roles: Vec<_> = read.items.iter().map(|item| item.role.as_str()).collect();
         assert_eq!(roles, ["combobox", "listbox", "listbox", "combobox"]);
         renderer.navigate(concat!(
+            "data:text/html,<!doctype html><label for=a>City</label>",
+            "<select id=a><option>Paris</option><option>Rome</option></select>",
+            "<label>Zones <select multiple><option selected>East</option></select></label>",
+            "<label hidden for=b>Private</label><select id=b><option>Value</option></select>",
+            "<div contenteditable><label for=c>Draft</label></div><select id=c></select>",
+            "<span id=d>Route</span><select aria-labelledby=d aria-label=Other></select>"
+        ))?;
+        let read = renderer.read_page()?;
+        let names: Vec<_> = read.items.iter().map(|i| i.name.as_str()).collect();
+        assert_eq!(names, ["City", "Zones", "", "", "Route"]);
+        renderer.evaluate_script_sync(concat!(
+            "document.querySelector('select').selectedIndex=1;",
+            "document.querySelector('label').textContent='Destination'"
+        ))?;
+        assert_eq!(renderer.read_page()?.items[0].name, "Destination");
+        renderer.navigate(concat!(
             "data:text/html,<!doctype html><h2>Area<select multiple>",
             "<option>Open</option><optgroup hidden><option>Private</option></optgroup></select></h2>",
             "<h2>Trip<select aria-label='Routes'><option hidden>Unshown</option></select></h2>",
