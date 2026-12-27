@@ -695,6 +695,7 @@ SMOKE_MINIMUMS = {
     'html/semantics/forms/constraints/form-validation-validate.html': 8,
     'html/semantics/forms/constraints/form-validation-willValidate.html': 73,
     'html/semantics/forms/constraints/form-validation-willValidate-datalist.html': 17,
+    'html/semantics/forms/constraints/rv8-datalist-ancestry.html': 5,
     'custom-elements/form-associated/ElementInternals-validation.html': 14,
     'custom-elements/form-associated/fieldset-elements.html': 1,
     'custom-elements/form-associated/form-associated-callback.html': 5,
