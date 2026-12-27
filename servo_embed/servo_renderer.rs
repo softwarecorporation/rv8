@@ -2239,6 +2239,9 @@ mod tests {
             "<input type=password list=cities aria-label=Password>",
             "<input type=unknown list=cities role=searchbox>",
             "<input type=search role=textbox list=cities value=Private>",
+            "<input type=NuMbEr placeholder=Units value=92817>",
+            "<input type=number list=cities aria-label=Count value=81273>",
+            "<input type=number role=slider value=19374><input type=number hidden>",
             "<h2>Route<datalist id=cities><option>Private suggestion</option></datalist></h2>"
         ))?;
         let read = renderer.read_page()?;
@@ -2254,6 +2257,9 @@ mod tests {
                 ("textbox", "Password"),
                 ("searchbox", ""),
                 ("textbox", ""),
+                ("spinbutton", "Units"),
+                ("combobox", "Count"),
+                ("slider", ""),
                 ("heading", ""),
             ]
         );
@@ -2264,6 +2270,8 @@ mod tests {
         let read = renderer.read_page()?;
         assert_eq!(read.items[0].role, "searchbox");
         assert_eq!(read.items[0].name, "City");
+        assert_eq!(read.items[5].role, "spinbutton");
+        assert_eq!(read.items[5].name, "Count");
         renderer.navigate(concat!(
             "data:text/html,<!doctype html><fieldset disabled><legend>Outer <b>zone</b></legend>",
             "<fieldset role=group><legend>Inner<span hidden>Private</span></legend><button>Go</button></fieldset>",
