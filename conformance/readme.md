@@ -514,10 +514,10 @@ It does not cover quotas, persistence or storage events across windows.
 
 ### Input controls
 
-`--inputs` runs 1,247 checks on 38 unmodified upstream HTML pages in the pinned
-WPT checkout. `INPUT_MINIMUMS` lists each page and its minimum report size.
-This optional suite does not change the default smoke selection. It covers
-type transitions, `valueAsDate`, Unicode Sets patterns, multiple email addresses,
+`--inputs` runs 1,259 checks on 40 pages in the pinned WPT checkout, including
+fork regressions for UTF-16 edits and default selections. `INPUT_MINIMUMS`
+lists each page and its minimum report size. The suite covers type transitions,
+`valueAsDate`, Unicode Sets patterns, empty entries in email lists,
 range and step constraints, length limits, newline sanitization, textarea child text, form reset,
 text selection and `setRangeText()`, and empty or shared FileLists.
 The selection and file tests include detached inputs. The reset integration
