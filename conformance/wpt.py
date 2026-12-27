@@ -1713,6 +1713,8 @@ SMOKE_MINIMUMS = {
     'web-animations/timing-model/animations/play-states.html': 16,
     'web-animations/timing-model/animations/playing-an-animation.html': 12,
     'web-animations/timing-model/animations/reversing-an-animation.html': 18,
+    'web-animations/timing-model/animations/rv8-pending-rate.html': 2,
+    'web-animations/timing-model/animations/rv8-zero-start.html': 1,
     'web-animations/timing-model/animations/seamlessly-updating-the-playback-rate-of-an-animation.html': 10,
     'web-animations/timing-model/animations/setting-the-current-time-of-an-animation.html': 10,
     'web-animations/timing-model/animations/setting-the-playback-rate-of-an-animation.html': 8,
