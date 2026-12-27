@@ -2165,20 +2165,24 @@ mod tests {
         assert_eq!(read.items[1].path, "div:5");
 
         renderer.evaluate_script_sync(r#"(() => {
-            document.body.innerHTML = `<section><button slot="a">Assigned</button><button>Unused</button></section>
+            document.body.innerHTML = `<section><button slot="a">Assigned</button><button slot="unused">Unused</button><button slot="b">Forwarded</button>Text</section>
                 <div style="visibility:hidden"><button>Hidden</button><button style="visibility:visible">Shown</button></div>
                 <form role="group" aria-label="Group"><fieldset name="shadowRoot"><button name="checkVisibility">Once</button></fieldset></form>`;
             const root = document.querySelector('section').attachShadow({mode:'open'});
-            root.innerHTML = `<slot name="a"><button>Replaced</button></slot>
-                <slot name="b"><button>Fallback</button></slot><article></article>`;
-            root.querySelector('article').attachShadow({mode:'open'}).innerHTML = '<button>Nested</button>';
+            root.innerHTML = `<article><slot name="b"></slot></article>
+                <slot name="a"><button>Replaced</button></slot>
+                <slot name="b"><button>Fallback</button></slot><slot><button>Suppressed</button></slot>`;
+            root.querySelector('article').attachShadow({mode:'open'}).innerHTML =
+                '<button>Nested</button><slot></slot><button>After</button>';
         })()"#)?;
         let read = renderer.read_page()?;
         let controls: Vec<_> = read.items.iter().map(|i| (i.name.as_str(), i.path.as_str())).collect();
         assert_eq!(controls, [
+            ("Nested", "section:1/#shadow-root/article:1/#shadow-root/button:1"),
+            ("Forwarded", "section:1/button:3"),
+            ("After", "section:1/#shadow-root/article:1/#shadow-root/button:2"),
             ("Assigned", "section:1/button:1"),
             ("Fallback", "section:1/#shadow-root/slot:2/button:1"),
-            ("Nested", "section:1/#shadow-root/article:1/#shadow-root/button:1"),
             ("Shown", "div:1/button:2"),
             ("Group", "form:1"),
             ("Once", "form:1/fieldset:1/button:1"),

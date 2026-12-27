@@ -89,30 +89,40 @@ pub const SCRIPT: &str = r#"function (width, height) {
   var branch = [];
   var paths = [''];
   var positions = [];
+  var hosts, checked, projected;
 
   // paths covers the prefix of the active branch already needed by visible
   // items. Each missing level advances to a new child, counting hidden siblings.
   function pathOf() {
     for (var i = paths.length; i < branch.length; ++i) {
-      var parent = branch[i - 1];
       var node = branch[i];
       if (node.nodeType === 11) {
         paths.push((i === 1 ? '' : paths[i - 1] + '/') + '#shadow-root');
         continue;
       }
-      var cursor = positions[i - 1];
+      // Slots can present siblings in reverse order. Keep each ordinal as
+      // the host cursor passes it, but never scan past the last node needed.
+      var origin = projected?.get(node);
+      var depth = origin ?? i - 1;
+      var parent = branch[depth];
+      var cursor = positions[depth];
       if (!cursor) {
         cursor = { last: null, counts: Object.create(null) };
-        positions[i - 1] = cursor;
+        if (origin !== undefined) cursor.ordinals = new WeakMap();
+        positions[depth] = cursor;
       }
-      do {
+      var ordinal = cursor.ordinals && cursor.ordinals.get(node);
+      var name = ordinal && node.tagName;
+      while (!ordinal) {
         cursor.last = cursor.last ? cursor.last.nextElementSibling : parent.firstElementChild;
         if (!cursor.last) throw Error('Page changed during read');
-        var name = cursor.last.tagName;
+        name = cursor.last.tagName;
         cursor.counts[name] = (cursor.counts[name] || 0) + 1;
-      } while (cursor.last !== node);
-      var prefix = i === 1 ? '' : paths[i - 1] + '/';
-      paths.push(prefix + name.toLowerCase() + ':' + cursor.counts[name]);
+        if (cursor.ordinals) cursor.ordinals.set(cursor.last, cursor.counts[name]);
+        if (cursor.last === node) ordinal = cursor.counts[name];
+      }
+      var prefix = depth ? paths[depth] + '/' : '';
+      paths.push(prefix + name.toLowerCase() + ':' + ordinal);
     }
     return paths[paths.length - 1];
   }
@@ -184,24 +194,32 @@ pub const SCRIPT: &str = r#"function (width, height) {
     return items[items.length - 1];
   }
 
-  function visit(element, shadow, naming) {
+  function visit(element, shadow, naming, scan) {
+    if (scan && checked?.has(element)) return checked.get(element);
     branch.push(element);
     var sensitive = false;
     if (!shadow) {
       var tag = element.tagName.toLowerCase();
       sensitive = naming && (tag === 'textarea' || tag === 'datalist' || tag === 'option' || editor(element));
-      var role = roleOf(element, tag);
+      var role = !scan && roleOf(element, tag);
       var item = role && addItem(element, tag, role);
       if (item && item.name === undefined) naming = true;
     }
+    var root = !shadow && element.shadowRoot;
+    var host = root && root.nodeType === 11;
+    // A text node suppresses fallback too. Let forwarded slots resolve their
+    // own assignments so their DOM paths and fallback stay intact.
+    var assigned = !scan && tag === 'slot' && items.length < MAX && element instanceof HTMLSlotElement
+        ? HTMLSlotElement.prototype.assignedNodes.call(element) : null;
+    // Names use DOM textContent, including unassigned children and replaced
+    // fallback. Check that text separately without emitting it as controls.
+    var checkOnly = scan || host || !!assigned?.length;
     for (var child = element.firstElementChild; child && items.length < MAX;
          child = child.nextElementSibling) {
-      if (visit(child, false, naming && !sensitive)) sensitive = true;
+      if (checkOnly && (!naming || sensitive)) break;
+      if (visit(child, false, naming && !sensitive, checkOnly)) sensitive = true;
     }
-    // textContent excludes the shadow tree, but a slot can place light DOM
-    // text (including a bare Text node) inside an editor in that tree.
-    var root = !shadow && element.shadowRoot;
-    if (root && root.nodeType === 11) {
+    if (host) {
       if (naming && !sensitive) {
         for (var node = element.firstChild; node; node = node.nextSibling) {
           var slot = node.assignedSlot;
@@ -211,15 +229,27 @@ pub const SCRIPT: &str = r#"function (width, height) {
           }
         }
       }
-      if (items.length < MAX) visit(root, true, false);
+      if (!scan && items.length < MAX) {
+        (hosts ??= new WeakMap()).set(element, branch.length - 1);
+        visit(root, true, false);
+      }
+    } else if (assigned) {
+      for (var j = 0; j < assigned.length && items.length < MAX; ++j) {
+        var target = assigned[j];
+        if (target.nodeType !== 1) continue;
+        (projected ??= new WeakMap()).set(target, hosts.get(target.parentNode));
+        visit(target, false, false);
+      }
     }
     // textContent includes drafts, hidden suggestions and unshown select options.
-    if (child) sensitive = true;
+    if (child && items.length >= MAX) sensitive = true;
+    if (scan) (checked ??= new WeakMap()).set(element, sensitive);
     if (item && item.name === undefined)
       item.name = sensitive || insideEditor(element) ? '' : textName(element, tag).toWellFormed();
     if (positions.length === branch.length) {
       // Page getters can reparent a group after we've reused its path.
-      if (!shadow && branch.length > 1 && element.parentNode !== branch[branch.length - 2])
+      var origin = projected?.get(element);
+      if (!shadow && branch.length > 1 && element.parentNode !== branch[origin ?? branch.length - 2])
         throw Error('Page changed during read');
       positions.pop();
     }
