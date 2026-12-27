@@ -3960,8 +3960,8 @@ done();'''.encode()
         threading.Thread(target=server.serve_forever, daemon=True).start()
         for page in pages:
             try:
-                # Variant scripts can split location.search on literal commas.
-                url = f'http://localhost:{server.server_port}/{quote(page, safe="/?=()|,")}'
+                # Preserve query separators and literal commas used by variant scripts.
+                url = f'http://localhost:{server.server_port}/{quote(page, safe="/?=()|,&")}'
                 preload = re.fullmatch(SPECULATIVE + r'generated/page-load/([^/]+)\.tentative\.html', urlsplit(page).path)
                 server.preload_log = [] if preload else None
                 subgraph = page == SCRIPT_ELEMENT + 'module/import-subgraph-404.html'
