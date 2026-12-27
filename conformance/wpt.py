@@ -2071,6 +2071,7 @@ COLLECTION_MINIMUMS = {
     'webidl/ecmascript-binding/legacy-platform-object/GetOwnProperty.html': 3,
     'webidl/ecmascript-binding/legacy-platform-object/OwnPropertyKeys.html': 5,
     'webidl/ecmascript-binding/legacy-platform-object/Set.html': 11,
+    'webidl/ecmascript-binding/legacy-platform-object/rv8-collection-dedup.window.html': 1,
     'webidl/ecmascript-binding/legacy-platform-object/rv8-collection-ownkeys.window.html': 3,
     'webidl/ecmascript-binding/legacy-platform-object/rv8-collection-prototype.window.html': 6,
     'webidl/ecmascript-binding/legacy-platform-object/rv8-define-own-property.window.html': 4,
