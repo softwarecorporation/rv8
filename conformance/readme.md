@@ -1440,6 +1440,16 @@ python3 conformance/compare.py "$after" --range-clone --baseline "$before"
 python3 conformance/compare.py "$after" --range-clone --engines chromium firefox webkit
 ```
 
+Use `--range-clone-rss` to compare memory at a fixed amount of work. The runner
+checks and drops two warmup copies, then keeps 8,192 two-child fragments alive
+through the RSS sample. It checks the source boundaries, child order, and
+identity of every copy after sampling. Both timers exclude setup and checks.
+The RSS change includes allocator and garbage collector effects.
+
+```sh
+python3 conformance/compare.py "$after" --range-clone-rss --engines chromium firefox webkit
+```
+
 `--article-edits` highlights four phrases in each of 96 editable paragraphs.
 The page timer covers selection, cloning, splitting text, replacing each phrase
 with a `mark` and selecting its contents. The host timer also covers setup,

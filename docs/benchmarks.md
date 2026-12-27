@@ -1186,3 +1186,38 @@ Run the [inbox task](../conformance/compare_order_flow.py) with the same binarie
 ```sh
 python3 conformance/compare_order_flow.py "$renderer" --baseline "$before" --runs 10
 ```
+
+### Table edits and small Range copies improved, but retaining copies still costs more
+
+On an M5 Pro, [RV8 e2e9fa4](https://github.com/softwarecorporation/rv8/commit/e2e9fa4af18b36feacb88ba0c4bba35d02aabf82) edited a detached table faster than [e1069f2](https://github.com/softwarecorporation/rv8/commit/e1069f2829aa2731e03ae0d02d571ea487fdb055) in all ten alternating release pairs. The [row lookup](https://github.com/softwarecorporation/servo/commit/f4b7a1282bc2fa54ba691153652a1082292fd14c) avoids counting the entire table for each write. The [Range change](https://github.com/softwarecorporation/servo/commit/928d924b4c5dc59d8bcc6cefee5fd1d15a143efe) limits the snapshot to the selected siblings. The builds differ in other code too. Other jobs ran on the Mac during these measurements.
+
+| Workload, median [min, max] | Before | After |
+| --- | ---: | ---: |
+| Table edits, page ms | 263.18 [253.43, 354.19] | 5.76 [5.30, 6.21] |
+| Table edits including setup and both order checks, host ms | 277.46 [267.66, 371.99] | 18.06 [17.12, 30.42] |
+| Copy two middle children among 2,048, µs per call | 12,528.13 [11,831.25, 18,523.75] | 6.41 [5.90, 8.95] |
+| Highlight 384 phrases in 96 paragraphs, page ms | 2.17 [1.88, 2.65] | 2.23 [1.93, 2.72] |
+
+The article task showed no clear change. It combines selection, cloning, text splits and replacement. Table edits moved a 4,096-row window forward 2,048 entries and back 1,024. Median renderer RSS growth for those edits stayed close at 22.72 and 22.75 MiB. The adaptive copy test ran only eight calls before the change and 4,088 to 8,184 after it. Its RSS samples cover different amounts of work.
+
+In five separate rotating rounds, all four engines ran the same page scripts. These times exclude launch, navigation and paint. The fixed copy test holds all 8,192 fragments through the memory sample, then checks the source, order and identity of every copy.
+
+| Median [min, max] | RV8 | Chromium 151 | Firefox 153 | WebKit 26.5 |
+| --- | ---: | ---: | ---: | ---: |
+| Table edits, ms | 5.35 [4.85, 12.77] | 1.20 [1.20, 1.30] | 4 [3, 5] | 2 [1, 3] |
+| Article highlights, ms | 2.39 [2.24, 3.09] | 17.30 [16.90, 18.00] | 11 [10, 15] | 25 [24, 27] |
+| Adaptive copy, µs per call | 6.47 [5.93, 6.82] | 5.14 [5.12, 5.52] | 0.79 [0.72, 0.98] | 2.32 [2.26, 2.44] |
+| Copy and retain 8,192 fragments, ms | 84.32 [70.44, 93.52] | 54.00 [45.70, 57.80] | 10 [9, 11] | 30 [26, 33] |
+| RSS growth for 8,192 retained fragments, MiB | 31.06 [30.77, 31.38] | 7.97 [7.91, 8.02] | 7.14 [6.92, 7.27] | Unavailable |
+
+RSS covers one RV8 renderer and the process trees for Chromium and Firefox. Summing processes can count shared pages twice. WebKit's XPC processes fall outside the measured tree. RSS includes allocator and garbage collector effects, so the last row cannot tell how many bytes each DOM node owns.
+
+Use the [comparison runner](../conformance/readme.md#compare-synchronous-page-work) with both release binaries:
+
+```sh
+for workload in table-edits range-clone article-edits; do
+    python3 conformance/compare.py "$renderer" "--$workload" --baseline "$before"
+    python3 conformance/compare.py "$renderer" "--$workload" --engines chromium firefox webkit
+done
+python3 conformance/compare.py "$renderer" --range-clone-rss --engines chromium firefox webkit
+```

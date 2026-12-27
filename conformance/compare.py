@@ -6648,6 +6648,54 @@ def range_clone(evaluate, warmup=False):
     return ms, elapsed, ms * 1000 / calls, calls
 
 
+def range_clone_rss(evaluate, warmup=False):
+    if warmup:
+        evaluate('''(() => {
+            const root = document.createElement('div');
+            for (let i = 0; i < 2048; ++i) {
+                const child = document.createElement('b');
+                child.textContent = String(i);
+                root.appendChild(child);
+            }
+            const range = document.createRange(), left = root.childNodes[1024], right = left.nextSibling;
+            range.setStart(root, 1024);
+            range.setEnd(root, 1026);
+            const copies = [];
+            window.keepClones = count => {
+                const start = performance.now();
+                for (let i = 0; i < count; ++i) copies.push(range.cloneContents());
+                return performance.now() - start;
+            };
+            window.checkClones = () => {
+                if (range.startContainer !== root || range.endContainer !== root ||
+                    range.startOffset !== 1024 || range.endOffset !== 1026 ||
+                    root.childNodes.length !== 2048 || root.childNodes[1024] !== left ||
+                    left.nextSibling !== right || left.outerHTML !== '<b>1024</b>' ||
+                    right.outerHTML !== '<b>1025</b>') throw Error('wrong source or boundaries');
+                const seen = new Set([left, right, left.firstChild, right.firstChild]);
+                for (const copy of copies) {
+                    if (copy.nodeType !== 11 || copy.childNodes.length !== 2 ||
+                        copy.firstChild.outerHTML !== '<b>1024</b>' ||
+                        copy.lastChild.outerHTML !== '<b>1025</b>') throw Error('wrong clone order');
+                    for (const node of [copy, copy.firstChild, copy.lastChild,
+                                        copy.firstChild.firstChild, copy.lastChild.firstChild]) {
+                        if (seen.has(node)) throw Error('reused clone node');
+                        seen.add(node);
+                    }
+                }
+                return copies.length;
+            };
+            keepClones(2);
+            if (checkClones() !== 2) throw Error('wrong warmup count');
+            copies.length = 0;
+            return 'ready';
+        })()''')
+        return
+    start = time.perf_counter()
+    ms = evaluate('keepClones(8192)')
+    return float(ms), (time.perf_counter() - start) * 1000
+
+
 def range_delete(evaluate, count=2048):
     start = time.perf_counter()
     result = evaluate('''(count => {
@@ -8009,6 +8057,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'selection-font': ('64 alternating checked font queries after 1,024 unrelated spans', selection_font),
         'article-edits': ('384 highlights in 96 editable paragraphs', article_edits),
         'range-clone': ('clone two middle children among 2,048 detached siblings; compare µs/call', range_clone),
+        'range-clone-rss': ('retain 8,192 two-child fragments through the RSS sample', range_clone_rss),
         'range-delete': ('16 checked two-node deletions near the start of 2,048 siblings', range_delete),
         'range-tail': ('4,096 last-child removals with a live Range endpoint check each time', range_tail),
         'range-strings': ('checked Range.toString() calls in 4,096 detached spans', range_strings),
@@ -8214,6 +8263,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'selection-font': '64 queries after 320 unrelated spans in a separate host',
               'article-edits': '32 highlights in a separate eight-paragraph article',
               'range-clone': 'two clones and boundary checks on a separate 2,048-child tree',
+              'range-clone-rss': 'check and drop two clones on the same 2,048-child tree',
               'range-delete': '16 deletions on a separate 320-node fragment',
               'range-tail': '320 checked removals from a separate fragment',
               'range-strings': '22 boundary checks and ten warmup calls before each adaptive batch',
@@ -8428,6 +8478,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         page_label, host_label = 'page deletions, events and final layout', 'host including setup, content and caret checks and removal'
     elif workload == 'range-clone':
         page_label, host_label = 'adaptive clone batch (variable calls)', 'host including setup and checks'
+    elif workload == 'range-clone-rss':
+        page_label, host_label = 'clone and retain', 'host excluding setup and checks'
     elif workload == 'range-delete':
         page_label, host_label = 'page deletions and checks', 'host including fragment setup and tail check'
     elif workload == 'range-tail':
@@ -8483,7 +8535,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
             with runners[name]() as (pid, evaluate, _):
                 if workload == 'row-phases':
                     row_phases(evaluate, 500)
-                elif workload == 'range-clone':
+                elif workload in ('range-clone', 'range-clone-rss'):
                     measure(evaluate, warmup=True)
                 elif workload == 'range-strings':
                     if int(evaluate(RANGE_FIXTURE)) != 22:
@@ -8732,6 +8784,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                     line += f', tree RSS {before:.1f} -> {after:.1f} MiB (PIDs: {processes})'
                 if workload == 'normalize-history' and evaluate('String(checkHistory())') != 'true':
                     raise RuntimeError('incorrect mutation history after sampling')
+                if workload == 'range-clone-rss' and int(evaluate('checkClones()')) != 8192:
+                    raise RuntimeError('incorrect retained clone count after sampling')
                 print(line, flush=True)
                 samples[name].append(sample)
 
@@ -9060,6 +9114,8 @@ if __name__ == '__main__':
                            help='delete 64 characters in a long editable run and force final layout')
     workloads.add_argument('--range-clone', dest='workload', action='store_const', const='range-clone',
                            help='clone two middle children of a detached 2,048-child root')
+    workloads.add_argument('--range-clone-rss', dest='workload', action='store_const', const='range-clone-rss',
+                           help='retain and check 8,192 two-child Range clones across RSS sampling')
     workloads.add_argument('--range-delete', dest='workload', action='store_const', const='range-delete',
                            help='delete small ranges near the start of a wide sibling list')
     workloads.add_argument('--range-tail', dest='workload', action='store_const', const='range-tail',
