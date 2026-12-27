@@ -672,6 +672,50 @@ def meter_updates(evaluate, warmup=False, *, clamped=False):
     return page_ms, elapsed
 
 
+def table_edits(evaluate, warmup=False):
+    size = 64 if warmup else 4096
+    start = time.perf_counter()
+    result = evaluate('''(n => {
+        const table = document.createElement('table');
+        const body = table.createTBody();
+        const rows = table.rows;
+        for (let i = 0; i < n; ++i)
+            body.insertRow().insertCell().textContent = 'entry ' + i;
+
+        function check(first) {
+            let count = 0;
+            for (let row = body.firstChild; row; row = row.nextSibling) {
+                const cell = row.firstChild;
+                if (row.localName !== 'tr' || !cell || cell.localName !== 'td' ||
+                    cell.nextSibling || cell.textContent !== 'entry ' + (first + count))
+                    throw Error('incorrect table entry at ' + count);
+                ++count;
+            }
+            return [rows.length, count];
+        }
+
+        let start = performance.now();
+        for (let i = 0; i < n / 2; ++i) {
+            table.deleteRow(0);
+            table.insertRow().insertCell().textContent = 'entry ' + (n + i);
+        }
+        let elapsed = performance.now() - start;
+        const forward = check(n / 2);
+        start = performance.now();
+        for (let i = n / 2 - 1; i >= n / 4; --i) {
+            table.deleteRow(-1);
+            table.insertRow(0).insertCell().textContent = 'entry ' + i;
+        }
+        elapsed += performance.now() - start;
+        return JSON.stringify([elapsed, forward, check(n / 4)]);
+    })(''' + str(size) + ')')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, forward, backward = json.loads(result)
+    if forward != [size, size] or backward != [size, size] or not page_ms >= 0:
+        raise RuntimeError(f'invalid table edits: {result}')
+    return page_ms, elapsed
+
+
 def table_section_rows(evaluate, warmup=False, *, retained=False):
     count, iterations = (32, 128) if warmup else (128, 512)
     start = time.perf_counter()
@@ -7833,6 +7877,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'radio-selection': ('480 selections among 12 required radios beside 128 spans, checking new and prior selection and live validity', radio_selection),
         'meter-updates': ('4096 connected meter writes across three regions with checked value reads', meter_updates),
         'meter-clamped': ('4096 distinct consecutive meter writes above max with checked value reads', partial(meter_updates, clamped=True)),
+        'table-edits': ('slide a detached 4,096-row table forward 2,048 entries and back 1,024', table_edits),
         'table-section-rows': ('512 repeated tbody.rows length and tail item checks on 128 detached rows, two cells per row and two spans per cell; mutation controls outside page timing', table_section_rows),
         'table-section-rows-retained': ('512 retained tbody.rows length and tail item checks on 128 detached rows, two cells per row and two spans per cell; mutation controls outside page timing', partial(table_section_rows, retained=True)),
         'cell-index': ('8 forward and reverse cellIndex walks over 1,024 retained alternating th/td cells in a detached row; mutation controls outside page timing', cell_index),
@@ -8055,6 +8100,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'radio-selection': '24 warmup selections in a separate group',
               'meter-updates': '256 warmup writes on a separate meter',
               'meter-clamped': '256 warmup writes on a separate meter',
+              'table-edits': '32 forward and 16 backward updates on a separate 64-row table',
               'table-section-rows': '128 checked iterations on a separate 32-row fixture, with full mutation controls',
               'table-section-rows-retained': '128 checked iterations on a separate 32-row fixture, with full mutation controls',
               'cell-index': '2 forward and reverse walks on a separate 64-cell row, with full mutation controls',
@@ -8274,6 +8320,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         page_label, host_label = 'page selections and checks', 'host including setup, deselection and removal'
     elif workload in ('meter-updates', 'meter-clamped'):
         page_label, host_label = 'page writes and checks', 'host including setup, max expansion and removal'
+    elif workload == 'table-edits':
+        page_label, host_label = 'page row edits and cell writes', 'host including setup and both order checks'
     elif workload in ('table-section-rows', 'table-section-rows-retained'):
         page_label, host_label = 'page rows reads and checks (zero = below clock resolution)', 'host including setup and mutation controls'
     elif workload == 'cell-index':
@@ -8449,7 +8497,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                     measure(evaluate, warmup=True)
                 elif workload == 'evaluations':
                     evaluations(evaluate, 20)
-                elif workload in COLLECTION_KEYS or workload in ('selected-index', 'option-index'):
+                elif workload in COLLECTION_KEYS or workload in ('selected-index', 'option-index', 'table-edits'):
                     measure(evaluate, warmup=True)
                 elif workload in ('token-noops', 'token-reads', 'token-writes', 'sparse-iterator', 'collection-ends', 'collection-attributes', 'radio-selection', 'meter-updates', 'meter-clamped', 'table-section-rows', 'table-section-rows-retained', 'cell-index', 'matrix-dictionary', 'slot-flatten', 'slot-wide', 'slot-bulk', 'caret-rects'):
                     measure(evaluate, warmup=True)
@@ -8746,6 +8794,8 @@ if __name__ == '__main__':
                            help='write and read a connected meter across all three regions')
     workloads.add_argument('--meter-clamped', dest='workload', action='store_const', const='meter-clamped',
                            help='vary the raw meter value while its visible fill remains clamped')
+    workloads.add_argument('--table-edits', dest='workload', action='store_const', const='table-edits',
+                           help='slide a 4,096-row table forward and back, checking every entry after each phase')
     workloads.add_argument('--table-section-rows', dest='workload', action='store_const', const='table-section-rows',
                            help='repeat tbody.rows length and tail item checks 512 times on 128 rows; validate live mutations outside page timing')
     workloads.add_argument('--table-section-rows-retained', dest='workload', action='store_const', const='table-section-rows-retained',

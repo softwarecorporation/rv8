@@ -1026,6 +1026,19 @@ Use `--live-length` to append and remove one child 250 times. After each
 mutation, 500 reads of the same `children` collection must return 501 or 500
 as appropriate. Page time includes all 500 mutations and 250,000 reads.
 
+Use `--table-edits` to slide a detached 4,096-row log forward 2,048 entries
+and back 1,024. Each forward update deletes the first row and appends a new
+one with `insertRow()`. Each backward update deletes the last row with
+`deleteRow(-1)` and inserts at position zero. Page time covers both loops,
+including cell creation and text writes. Host time also includes setup and
+checks of the live row count and every cell in order after each phase.
+Warmup uses a separate 64-row table.
+
+```sh
+python3 conformance/compare.py "$after" --table-edits --baseline "$before"
+python3 conformance/compare.py "$after" --table-edits --engines chromium firefox webkit
+```
+
 Use `--evaluations` to time 200 sequential evaluations after 20 warmup calls.
 Each increments a page counter. The host checks every reply before sending the
 next request. Both clocks include automation, so compare RV8 revisions with
