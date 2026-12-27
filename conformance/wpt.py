@@ -2226,6 +2226,7 @@ DIALOG_MINIMUMS = {
     DIALOG + 'dialog-return-value.html': 1,
     DIALOG + 'dialog-open.html': 3,
     DIALOG + 'dialog-open-2.html': 1,
+    DIALOG + 'dialog-open-selector.html': 1,
     DIALOG + 'dialog-no-throw-requested-state.html': 1,
     DIALOG + 'dialog-showModal-remove.html': 1,
     DIALOG + 'dialog-synthetic-keydown.html': 1,
