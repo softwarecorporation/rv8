@@ -1862,6 +1862,7 @@ SMOKE_MINIMUMS = {
     'scroll-animations/view-timelines/view-timeline-subject-size-changes.html': 1,
     'web-animations/interfaces/Animation/cancel.html': 4,
     'web-animations/interfaces/Animation/commitStyles.html': 32,
+    'web-animations/interfaces/Animation/rv8-border-currentcolor.html': 2,
     'web-animations/interfaces/Animation/constructor-properties.html': 4,
     'web-animations/interfaces/Animation/constructor.html': 9,
     'web-animations/interfaces/Animation/effect.html': 2,
