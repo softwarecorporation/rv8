@@ -1717,6 +1717,28 @@ mod tests {
                 "a move or button-down acknowledgement cannot finish a click",
             )?;
         }
+
+        renderer.navigate(
+            "data:text/html,<div inert><button>Target</button></div>\
+             <script>window.hits=0;document.querySelector('button').onclick=e=>{if(e.isTrusted)hits++}</script>",
+        )?;
+        for (setup, expected) in [("", "false|0"), ("b.parentNode.removeAttribute('inert');", "true|1")] {
+            renderer.evaluate_script_sync(&format!(
+                "var b=document.querySelector('button'); {setup} b.focus(); window.focused=document.activeElement===b; b.blur()"
+            ))?;
+            let read = renderer.read_page()?;
+            let [button] = read.items.as_slice() else {
+                return Err("the visible button must remain in READ".into());
+            };
+            let x = (button.x + button.width / 2.0) as f32;
+            let y = (button.y + button.height / 2.0) as f32;
+            renderer.click_and_wait(x, y)?;
+            expect_page_value(
+                renderer.evaluate_script_sync("[window.focused, window.hits].join('|')")?,
+                expected,
+                "inert blocks focus and trusted clicks only until removed",
+            )?;
+        }
         Ok(())
     }
 

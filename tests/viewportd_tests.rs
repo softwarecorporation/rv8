@@ -755,6 +755,62 @@ fn slow_click_reports_uncertainty_before_a_queued_read_and_quit() {
 }
 
 #[test]
+fn trusted_clicks_follow_the_top_modal_until_it_closes() {
+    let mut daemon = Daemon::start(&[
+        ("RV8_VIEWPORT_WIDTH", "480"),
+        ("RV8_VIEWPORT_HEIGHT", "240"),
+    ]);
+    daemon.send(concat!(
+        "NAV data:text/html,<!doctype html><title>ready</title><style>",
+        "body,dialog{margin:0;padding:0;border:0}button{display:block;width:100px;height:40px}",
+        "dialog{position:fixed;inset:0 auto auto 300px}dialog[id=outer]{left:150px}</style>",
+        "<button id=background>Background</button><button id=modal>Modal</button><button id=plain>Plain</button>",
+        "<dialog id=early><button id=back>Back</button></dialog>",
+        "<dialog id=outer><button id=probe>Probe</button><button id=nest>Nest</button>",
+        "<button id=sibling>Sibling</button><button id=done>Done</button>",
+        "<dialog id=inner><button id=closeInner>Close</button></dialog></dialog>",
+        "<script>const get=id=>document.getElementById(id);",
+        "document.addEventListener('click',e=>{if(e.target.tagName!=='BUTTON')return;",
+        "document.title+=' '+(e.isTrusted?e.target.id:'untrusted');switch(e.target.id){",
+        "case 'modal':get('outer').showModal();break;case 'plain':get('outer').show();break;",
+        "case 'nest':get('inner').showModal();break;case 'closeInner':get('inner').close();break;",
+        "case 'sibling':get('early').showModal();break;case 'back':get('early').close();break;",
+        "case 'done':get('outer').close()}})</script>"
+    ));
+    wait_for_title(&mut daemon, "ready").unwrap();
+    // Reuse the same physical targets while blocked and after each close.
+    for command in [
+        "CLICK 50 60",   // modal
+        "CLICK 50 20",   // blocked background
+        "CLICK 200 60",  // nested modal
+        "CLICK 200 20",  // blocked outer
+        "CLICK 50 20",   // blocked background
+        "CLICK 350 20",  // close inner
+        "CLICK 200 20",  // outer restored
+        "CLICK 200 100", // open sibling earlier in DOM order
+        "CLICK 200 20",  // blocked outer
+        "CLICK 350 20",  // close sibling
+        "CLICK 200 140", // close outer
+        "CLICK 50 20",   // background restored
+        "CLICK 50 100",  // nonmodal show()
+        "CLICK 50 20",   // background still active
+        "CLICK 200 140", // close nonmodal
+    ] {
+        daemon.send(command);
+    }
+    daemon.send("READ");
+    let page = daemon
+        .wait_for(Duration::from_secs(10), |r| r.page_read.clone())
+        .expect("read after dialog clicks");
+    assert_eq!(daemon.quit(), Some(0));
+    assert_eq!(
+        page["title"],
+        "ready modal nest closeInner probe sibling back done background plain background done"
+    );
+    assert_eq!(page["items"].as_array().unwrap().len(), 3);
+}
+
+#[test]
 fn hover_reports_anchor_and_area_urls_even_when_clicks_are_canceled() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("hover.html");
