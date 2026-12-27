@@ -999,6 +999,7 @@ SMOKE_MINIMUMS = {
     'css/css-nesting/nested-rule-cssom-invalidation.html': 1,
     'css/css-masking/animations/clip-interpolation.html': 324,
     'css/css-align/blocks/align-content-table-cell.html': 8,
+    'css/css-inline/baseline-source/scroll-container-explicit-last.html': 6,
     'css/css-position/animations/bottom-interpolation.html': 144,
     'css/css-position/animations/left-interpolation.html': 144,
     'css/css-position/animations/right-interpolation.html': 144,
