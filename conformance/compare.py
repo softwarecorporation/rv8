@@ -4160,6 +4160,65 @@ def connect_subtree(evaluate, warmup=False, *, policy=False, replace=False):
     return page, elapsed
 
 
+def document_order(evaluate, warmup=False, *, case):
+    count = 128 if warmup else (16384 if case == 'edges' else 65536)
+    start = time.perf_counter()
+    result = evaluate('''(([kind, n]) => {
+        const root = document.createElement('div'), nodes = [];
+        const width = kind === 'edges' ? n + 4096 : 4096;
+        for (let i = 0; i < width; ++i)
+            nodes.push(root.appendChild(document.createTextNode('x')));
+        window.orderFixture = nodes;
+        let sum = 0;
+        if (kind === 'edges') {
+            const r = document.createRange();
+            r.setStart(root, 1);
+            r.setEnd(root, width - 1);
+            const start = performance.now();
+            for (let i = 0; i < n; ++i) {
+                const index = i & 1 ? width - 2 - (i >> 1) : 1 + (i >> 1);
+                root.removeChild(nodes[index]);
+                const end = r.endOffset;
+                if (end !== width - 2 - i) throw Error('wrong end at ' + i);
+                sum += end;
+            }
+            const ms = performance.now() - start;
+            if (r.startContainer !== root || r.startOffset !== 1 || r.endContainer !== root ||
+                root.childNodes.length !== width - n) throw Error('wrong live range or length');
+            let child = root.firstChild;
+            for (let i = 0; i < width; ++i) {
+                if ((i > 0 && i <= n/2) || (i >= width - 1 - n/2 && i < width - 1)) {
+                    if (nodes[i].parentNode !== null) throw Error('still attached');
+                } else {
+                    if (child !== nodes[i]) throw Error('wrong survivor');
+                    child = child.nextSibling;
+                }
+            }
+            return JSON.stringify([ms, sum]);
+        }
+        const gap = kind === 'cluster' ? 2 : 1536;
+        const start = performance.now();
+        for (let i = 0; i < n; ++i) {
+            const a = 1024 + ((i * 73) & 1023), b = a + gap + (i & 7);
+            const pos = nodes[i & 1 ? b : a].compareDocumentPosition(nodes[i & 1 ? a : b]);
+            if (pos !== (i & 1 ? 2 : 4)) throw Error('wrong order at ' + i);
+            sum += pos * (i + 1);
+        }
+        const ms = performance.now() - start;
+        root.insertBefore(nodes[1024 + gap], nodes[1024]);
+        if (nodes[1024].compareDocumentPosition(nodes[1024 + gap]) !== 2) throw Error('stale order');
+        return JSON.stringify([ms, sum]);
+    })(''' + json.dumps([case, count]) + ')')
+    host = (time.perf_counter() - start) * 1000
+    ms, checksum = json.loads(result)
+    expected = count * (count + 8189) // 2 if case == 'edges' else count * (3 * count + 2) // 2
+    if checksum != expected or not ms >= 0 or (not warmup and not ms > 0):
+        raise RuntimeError(f'invalid {case}: {result}, expected {expected}')
+    if not warmup:
+        print(f'{case}: {ms} ms, checksum {checksum}')
+    return ms, host
+
+
 def sibling_order(evaluate, warmup=False):
     count = 16 if warmup else 2048
     evaluate('''(() => {
@@ -7852,6 +7911,9 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'connect-subtree': ('attach one prepared subtree with 16,384 leaves, checking count and connectivity', connect_subtree),
         'connect-replace': ('install 16,384 prepared leaves in an empty body with replaceChildren, checking count and connectivity', partial(connect_subtree, replace=True)),
         'connect-policy': ('attach 16,384 leaves under a verified 64-source image policy', partial(connect_subtree, policy=True)),
+        'order-cluster': ('65,536 sibling comparisons at gaps 2–9', partial(document_order, case='cluster')),
+        'order-distant': ('65,536 sibling comparisons at gaps 1536–1543', partial(document_order, case='distant')),
+        'order-edges': ('16,384 alternating second and penultimate removals with live Range checks', partial(document_order, case='edges')),
         'sibling-order': ('4,096 checked adjacent and nonadjacent sibling comparisons at path length 128', sibling_order),
         'receiver-pairs': ('250,000 checked nodeType reads alternating Text and Comment', receiver_pairs),
         'receiver-pool': ('262,144 checked firstChild identity reads across 8,192 retained parents', receiver_pool),
@@ -8050,6 +8112,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'connect-subtree': '128 leaves in a separate tree, then removed',
               'connect-replace': '128 leaves in a separate tree, then removed',
               'connect-policy': '128 leaves in a separate tree, then removed',
+              'order-cluster': '128 warmup comparisons', 'order-distant': '128 warmup comparisons',
+              'order-edges': '128 warmup removals',
               'sibling-order': '16 pairs on a separate tree',
               'receiver-pairs': '10,000 reads on a separate pair',
               'receiver-pool': '1,024 reads on 256 separate parents',
@@ -8280,7 +8344,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                     slot_removal(evaluate, warmup=True)
                 elif workload in ('slot-append', 'slot-late', 'slot-pop', 'layout-reads', 'offset-sizes', 'inline-offsets', 'rect-lists', 'rect-all', 'inline-wrap',
                                   'scoped-controls', 'scoped-controls-clean', 'direct-deep', 'direct-wide',
-                                  'text-repeat', 'text-reflow', 'row-reflow',
+                                  'text-repeat', 'text-reflow', 'row-reflow', 'order-cluster', 'order-distant', 'order-edges',
                                   'dirty-deep', 'dirty-shallow', 'id-queries', 'scoped-ids', 'duplicate-ids', 'sibling-order', 'connect-subtree', 'connect-replace', 'connect-policy',
                                   'scroll-offsets', 'scroll-reads', 'scroll-writes', 'scroll-pairs',
                                   'animation-seeks', 'animation-cancels', 'animation-samples', 'animation-replacement',
@@ -8929,6 +8993,8 @@ if __name__ == '__main__':
                            help='attach the same tree with replaceChildren instead of appendChild')
     workloads.add_argument('--connect-policy', dest='workload', action='store_const', const='connect-policy',
                            help='attach the same subtree under a 64-source image policy header')
+    for key in ('order-cluster', 'order-distant', 'order-edges'):
+        workloads.add_argument('--' + key, dest='workload', action='store_const', const=key)
     workloads.add_argument('--sibling-order', dest='workload', action='store_const', const='sibling-order',
                            help='compare siblings in a deep tree and verify order after moving one')
     workloads.add_argument('--receiver-pairs', dest='workload', action='store_const', const='receiver-pairs',

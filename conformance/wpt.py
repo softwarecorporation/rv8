@@ -1602,6 +1602,7 @@ SMOKE_MINIMUMS = {
     'dom/nodes/Node-cloneNode.html': 135,
     'dom/nodes/Node-compareDocumentPosition.html': 1444,
     'dom/nodes/Node-compareDocumentPosition-attributes.html': 10,
+    'dom/nodes/rv8-sibling-position.window.html': 1,
     'dom/nodes/Node-contains.html': 1482,
     'dom/nodes/Node-contains-xml.xml': 8,
     'dom/nodes/rv8-disconnected-position.html': 2,
