@@ -805,3 +805,17 @@ At a depth of 1,024 elements, a bubbling event with one window listener took **2
 The [event comparison](../conformance/readme.md#compare-synchronous-page-work) ran six rounds on an M1 Pro with macOS 26.5.1. Each engine dispatched 92,160 timed events and read `composedPath()` 221,184 times. Both launch orders favored the change in all twelve cases, across all 72 RV8 pairs. All three reference engines had lower medians in every case. The change in final renderer RSS ranged from −0.31 to +0.27 MiB, with a median of +0.11 MiB. This run shows no consistent memory saving.
 
 Build [RV8 3d1f25d](https://github.com/softwarecorporation/rv8/commit/3d1f25d1a0b92e84b380e5962ce5bb079a32b9cf) with `experimental-indexeddb`, then rebuild with only [the event path change](https://github.com/softwarecorporation/servo/commit/1537577a38411eb40baeb1c01b8111feabac29df) applied to its Servo pin. Renderer SHA-256 prefixes were `6b6a45960254` and `b662402f8d8e`. These timings exclude setup and transport. Both builds passed 721 assertions and failed the same five across 91 event and shadow DOM WPT pages.
+
+### Repeated path reads benefit when the listener sees the whole tree
+
+In a separate run against the **same baseline**, building the visible prefix of `composedPath()` in reverse and reversing it once reduced the paired median time by 12–27% across the four light DOM and open shadow cases with 16 reads. Those cases improved in all 24 pairs. The window listener sees only five entries through a closed shadow root, so it has little prefix work to save.
+
+| Median µs per dispatch, 16 reads | Before | Prefix change only | Chromium 151 | WebKit 26.5 | Firefox 153 |
+|---|---:|---:|---:|---:|---:|
+| 64 elements, light DOM | 60.37 | 54.59 | 9.38 | 15.63 | 40.04 |
+| 64 elements, open shadow root | 61.19 | 52.99 | 8.69 | 16.60 | 41.02 |
+| 1,024 elements, light DOM | 6,825.94 | 5,082.13 | 106.64 | 246.09 | 646.48 |
+| 1,024 elements, open shadow root | 6,874.10 | 5,029.22 | 107.23 | 238.28 | 638.67 |
+| 1,024 elements, closed shadow root | 1,706.56 | 1,704.32 | 17.58 | 42.97 | 56.64 |
+
+Repeat the six-round comparison above with only [the prefix change](https://github.com/softwarecorporation/servo/commit/30432bf961d47da9f0d1f331a9811b105239ae2e) on the original Servo pin. The candidate hash starts with `ff0680ab1389`. Final renderer RSS differed by −0.16 to +0.34 MiB, with a median difference of zero. The 1,024-element open shadow control with **no reads** took 1.8% longer at the paired median, slower in five of six pairs. The two experiments isolate different work. Their savings cannot be added.
