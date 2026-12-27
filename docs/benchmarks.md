@@ -1011,3 +1011,32 @@ for workload in rect-lists rect-all form-checks; do
     python3 conformance/compare.py "$renderer" "--$workload" --engines chromium webkit firefox
 done
 ```
+
+### Repeated selection reads improved more than form validation
+
+[RV8 22848f6](https://github.com/softwarecorporation/rv8/commit/22848f68bc3dd8139cc80e865884f591b6923227) reuses the first selected index until the selection or tree changes. In a detached list of 1,024 options, 4,096 reads of the last selection fell from 30.36 to 0.33 ms. Reading an empty selection fell from 30.00 to 0.34 ms. Reading the first option already stopped at the first match and stayed at 0.33 ms. Alternating selection changes with reads still cost 5.40 ms, down from 33.73 ms.
+
+Both workloads finished faster on the page and from the host in all ten alternating pairs against [4cdac9b](https://github.com/softwarecorporation/rv8/commit/4cdac9b873e2517a0aa97d608367ec4603774faa). Each sample used a fresh, warmed release renderer on an eight-core M1 Pro (one-minute load 3.94–4.94). Times are median [min, max] in milliseconds. These builds differ in several places, including how validation walks ancestors and reads unconstrained text.
+
+| Workload | Earlier page | Later page | Earlier host | Later host |
+| --- | ---: | ---: | ---: | ---: |
+| Selection changes and reads | 94.20 [91.98, 98.78] | 6.43 [6.20, 10.07] | 97.38 [94.93, 102.09] | 9.63 [9.26, 14.99] |
+| Form validation | 8.28 [8.21, 10.35] | 4.10 [3.90, 4.45] | 11.66 [11.33, 14.89] | 6.89 [6.50, 7.64] |
+
+The selection test checks 16,384 timed reads plus live list identity and ordering after moves. The form test checks 512 calls on 128 nested inputs and verifies all 512 invalid events. Host time includes setup and final checks. Memory barely changed: median paired RSS growth fell by 0.086 MiB for selection and **rose by 0.055 MiB** for validation.
+
+In five rotating rounds on a busy M5 Pro, RV8 led on this selection workload and trailed all three other engines on form validation. The page times exclude startup, navigation and paint. RSS is growth after warmup for the renderer or reference browser process tree. Shared pages can count twice, and WebKit's XPC processes are outside that tree.
+
+| Median page ms / RSS growth MiB | RV8 22848f6 | Chromium 151 | WebKit 26.5 | Firefox 153 |
+| --- | ---: | ---: | ---: | ---: |
+| Selection changes and reads | 9.53 / 4.33 | 70.10 / 3.55 | 79 / n/a | 41 / 2.88 |
+| Form validation | 6.88 / 4.75 | 1.30 / 2.73 | 2 / n/a | 3 / 1.97 |
+
+Use the later checkout's runner with both release binaries:
+
+```sh
+for workload in selected-index form-checks; do
+    python3 conformance/compare.py "$renderer" "--$workload" --baseline "$before"
+    python3 conformance/compare.py "$renderer" "--$workload" --engines chromium webkit firefox
+done
+```
