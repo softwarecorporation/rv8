@@ -26,6 +26,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
     if (tag === 'main') return 'main';
     if (tag === 'a') return element.hasAttribute('href') ? 'link' : '';
     if (tag === 'button') return 'button';
+    if (tag === 'output') return 'status';
     if (tag === 'progress') return 'progressbar';
     if (tag === 'meter') return 'meter';
     if (tag === 'fieldset') return 'group';
@@ -109,8 +110,41 @@ pub const SCRIPT: &str = r#"function (width, height) {
     return text.slice(0, text.codePointAt(199) > 0xffff ? 199 : 200);
   }
 
+  // Only direct text: a wrapping label also contains the changing result.
+  function outputName(element) {
+    var refs = element.getAttribute('aria-labelledby') || '';
+    if (refs.length > 512) return '';
+    var ids = clean(refs).split(' ', 9);
+    if (ids.length > 8) return '';
+    var labels = [], text = '', left = 32;
+    for (var id of ids) {
+      var ref = id && element.getRootNode().getElementById(id);
+      if (ref && !labels.includes(ref)) labels.push(ref);
+    }
+    if (!labels.length) {
+      var name = clean((element.getAttribute('aria-label') || '').slice(0, 512));
+      if (name) return truncate(name);
+      labels = element.labels;
+    }
+    for (var i = 0; i < 8 && left && text.length <= 200; ++i) {
+      var label = labels?.[i];
+      if (!label) break;
+      if (label.shadowRoot || Element.prototype.closest.call(label,
+          'output,input,textarea,select,button,datalist,option,progress,meter,slot,script,style,' +
+          '[hidden],[aria-hidden="true" i],[role~="textbox" i],[role~="searchbox" i]') ||
+          insideEditor(label) ||
+          !Element.prototype.checkVisibility.call(label, {visibilityProperty: true}) ||
+          getComputedStyle(label).contentVisibility === 'hidden') continue;
+      for (var node = label.firstChild; node && left; node = node.nextSibling) {
+        --left;
+        if (node.nodeType === 3) text += ' ' + node.nodeValue.slice(0, 256);
+      }
+    }
+    return truncate(clean(text));
+  }
+
   var items = [];
-  var landmarks = [];
+  var deferred = [];
   var labelNodesLeft = 256;
   var branch = [];
   var paths = [''];
@@ -182,7 +216,9 @@ pub const SCRIPT: &str = r#"function (width, height) {
 
   function addItem(element, tag, role) {
     var landmark = role === 'navigation' || role === 'main';
-    if (landmark && items.length + landmarks.length >= MAX) return;
+    var status = tag === 'output' && role === 'status';
+    if ((landmark || status) && items.length + deferred.length >= MAX) return;
+    if (status && (insideEditor(element) || element.closest('[hidden], [aria-hidden="true" i]'))) return;
     var rect = element.getBoundingClientRect();
     // DOMRect fields cross into the engine. Read each at most once and
     // reject empty or below-viewport boxes before fetching the rest.
@@ -211,7 +247,8 @@ pub const SCRIPT: &str = r#"function (width, height) {
     var item = {
       role: role,
       // The host decodes JSON strings into UTF-8, including page-supplied labels.
-      name: landmark ? clean(element.getAttribute('aria-label')).toWellFormed() :
+      name: status ? outputName(element).toWellFormed() :
+        landmark ? clean(element.getAttribute('aria-label')).toWellFormed() :
         nameOf(element, tag)?.toWellFormed(),
       tag: tag,
       x: x,
@@ -220,8 +257,8 @@ pub const SCRIPT: &str = r#"function (width, height) {
       height: h,
       path: pathOf()
     };
-    // Landmarks give context, but must not displace controls at the read limit.
-    if (landmark) landmarks.push({index: items.length + landmarks.length, item: item});
+    // Neither landmarks nor results should displace controls at the read limit.
+    if (landmark || status) deferred.push({index: items.length + deferred.length, item: item});
     else items.push(item);
     return item;
   }
@@ -233,7 +270,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
     if (!shadow) {
       var tag = element.tagName.toLowerCase();
       sensitive = naming && (tag === 'textarea' || tag === 'datalist' || tag === 'option' ||
-          tag === 'progress' || tag === 'meter' || editor(element));
+          tag === 'progress' || tag === 'meter' || tag === 'output' || editor(element));
       var role = !scan && roleOf(element, tag);
       var range = role && /^(progressbar|meter|slider|spinbutton|scrollbar)$/.test(role);
       if (naming && range && element.firstElementChild) sensitive = true;
@@ -336,7 +373,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
   }
 
   visit(document.body);
-  for (var entry of landmarks) {
+  for (var entry of deferred) {
     if (items.length === MAX) break;
     items.splice(entry.index, 0, entry.item);
   }
@@ -347,7 +384,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct PageItem {
     /// `link`, `button`, `textbox`, `searchbox`, `checkbox`, `radio`, `combobox`, `listbox`,
-    /// `heading`, `group`, `navigation`, `main`, `progressbar`, `meter`, `slider`, `spinbutton`
+    /// `heading`, `group`, `navigation`, `main`, `status`, `progressbar`, `meter`, `slider`, `spinbutton`
     /// or `img`, or the element's `role` attribute.
     pub role: String,
     /// What a person can read as the element's name: its `aria-label`, else
@@ -359,6 +396,7 @@ pub struct PageItem {
     /// A fieldset without an aria-label uses its first direct legend's visible text.
     /// An `li` with role `listitem` skips hidden text and nested lists in its fallback name.
     /// Native progress and meter controls use only their aria-label, never their value.
+    /// Output statuses use direct visible aria-labelledby text, aria-label or native label text.
     /// Navigation and main landmarks use only their aria-label, never their contents.
     pub name: String,
     /// The tag name, in lower case.

@@ -2390,6 +2390,31 @@ mod tests {
         assert_eq!(read.items[498].path, "nav:499");
         assert_eq!(read.items[499].name, "Save");
 
+        renderer.evaluate_script_sync(r#"(() => {
+            document.body.innerHTML = `<label for=a>Subtotal</label><output id=a>21</output>
+                <label>Tax <output role=status>22</output><span hidden>PRIVATE</span></label>
+                <span id=b>Total</span><output aria-labelledby=b aria-label=Other>23</output>
+                <span contenteditable id=c>PRIVATE</span><output aria-labelledby=c>24</output>
+                <output hidden>PRIVATE</output>`;
+        })()"#)?;
+        for value in [20, 70] {
+            renderer.evaluate_script_sync(&format!(
+                "document.querySelectorAll('output').forEach(o => o.value = {value})"
+            ))?;
+            let read = renderer.read_page()?;
+            assert!(read.items.iter().all(|i| i.role == "status"));
+            let names: Vec<_> = read.items.iter().map(|i| i.name.as_str()).collect();
+            assert_eq!(names, ["Subtotal", "Tax", "Total", ""]);
+        }
+        renderer.evaluate_script_sync(r#"(() => {
+            document.body.innerHTML = '<style>output,button{position:fixed;top:0;left:0}</style>' +
+                '<output>1</output>'.repeat(500) + '<button>Save</button>';
+        })()"#)?;
+        let read = renderer.read_page()?;
+        assert_eq!(read.items.len(), 500);
+        assert_eq!(read.items[498].path, "output:499");
+        assert_eq!(read.items[499].name, "Save");
+
         // Finish a nested label at the read limit without scanning the next control.
         renderer.evaluate_script_sync(r#"(() => {
             document.body.innerHTML = '<style>button{position:fixed;top:0;left:0}</style>' +
