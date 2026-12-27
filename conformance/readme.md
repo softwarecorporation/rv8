@@ -439,10 +439,11 @@ Smoke also checks live base URL changes using `www.localhost` as the distinct
 loopback host for `{{domains[www]}}`.
 The runner checks the variant list and each subset's minimum count so loading
 a fixture alone cannot pass a page.
-`--reflection` runs the ten HTML attribute reflection pages with a minimum
-of 56,660 assertions in total. It excludes `reflection-original.html`, which
+`--reflection` runs the ten split HTML attribute reflection pages plus three
+pages for `form.action` and `script.noModule`, with a minimum of 56,676
+assertions in total. It excludes `reflection-original.html`, which
 identifies the split pages as authoritative. Failures count even when the
-test harness itself finishes successfully. Smoke runs eight of the ten pages
+test harness itself finishes successfully. Smoke runs eight of the split pages
 (47,946 assertions). Use `--reflection` to include metadata and sections.
 `--search-params` runs 97 checks on 13 URLSearchParams pages. Three local
 checks repeat sorting across edits, URL replacements and live iteration. Smoke shares

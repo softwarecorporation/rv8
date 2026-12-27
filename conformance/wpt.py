@@ -2343,6 +2343,9 @@ REFLECTION_MINIMUMS = {
     **SMOKE_REFLECTION,
     'html/dom/reflection-metadata.html': 3110,
     'html/dom/reflection-sections.html': 5604,
+    'html/semantics/forms/the-form-element/form-action-reflection.html': 3,
+    'html/semantics/forms/the-form-element/form-action-reflection-with-base-url.html': 3,
+    'html/semantics/scripting-1/the-script-element/nomodule-reflect.html': 10,
 }
 URL_MINIMUMS = {
     'url/a-element.html': 889,
