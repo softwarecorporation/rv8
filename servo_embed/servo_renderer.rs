@@ -990,10 +990,8 @@ impl ServoRenderer {
         Ok(())
     }
 
-    /// Waits until the page has handled the input event `id`. The page keeps
-    /// an input event until its next frame, so a key or a click that was
-    /// passed to it is not answered at once: what the page shows was read
-    /// before the key arrived, and a second key was sent for the same purpose.
+    /// Wait for the page to handle `id` before a caller reads the result.
+    /// An isolated key can run immediately, but queued input needs a frame.
     /// A timeout does not cancel the event. Never resend it automatically.
     fn wait_for_input(&self, webview: &WebView, id: InputEventId, kind: &str) -> Result<(), String> {
         let pending = &self.delegate.pending_input;
