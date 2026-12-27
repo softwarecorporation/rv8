@@ -2359,6 +2359,15 @@ mod tests {
         assert_eq!(read.items[5].role, "spinbutton");
         assert_eq!(read.items[5].name, "Count");
         renderer.navigate(concat!(
+            "data:text/html,<!doctype html><label>Bass<input type=range value=12></label>",
+            "<label for=n>Adults</label><input id=n type=number placeholder=Count value=2>",
+            "<span id=s>Contrast</span><div role=slider aria-labelledby=s aria-label=Other>15</div>",
+            "<span id=p>Pages</span><div role=spinbutton aria-labelledby=p>4</div>"
+        ))?;
+        let read = renderer.read_page()?;
+        let names: Vec<_> = read.items.iter().map(|item| item.name.as_str()).collect();
+        assert_eq!(names, ["Bass", "Adults", "Contrast", "Pages"]);
+        renderer.navigate(concat!(
             "data:text/html,<!doctype html><fieldset disabled><legend>Outer <b>zone</b></legend>",
             "<fieldset role=group><legend>Inner<span hidden>Private</span></legend><button>Go</button></fieldset>",
             "<legend>Later</legend></fieldset><fieldset aria-label=Label><legend>Other</legend></fieldset>",

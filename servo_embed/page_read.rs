@@ -66,7 +66,11 @@ pub const SCRIPT: &str = r#"function (width, height) {
     return false;
   }
 
-  function nameOf(element, tag) {
+  function nameOf(element, tag, role) {
+    if (role === 'slider' || role === 'spinbutton') {
+      var label = labelName(element, tag === 'input' && (element.type === 'range' || element.type === 'number'));
+      if (label) return label;
+    }
     // Name choices by their labels, never their values.
     if (tag === 'select' || (tag === 'input' && (element.type === 'radio' || element.type === 'checkbox')))
       return labelName(element, true);
@@ -335,7 +339,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
       // The host decodes JSON strings into UTF-8, including page-supplied labels.
       name: result ? labelName(element, true).toWellFormed() :
         tabRole ? referenced?.toWellFormed() :
-        (referenced || (landmark ? clean(element.getAttribute('aria-label')) : nameOf(element, tag)))?.toWellFormed(),
+        (referenced || (landmark ? clean(element.getAttribute('aria-label')) : nameOf(element, tag, role)))?.toWellFormed(),
       tag: tag,
       ...box,
       path: pathOf()
@@ -506,6 +510,8 @@ pub struct PageItem {
     /// An `li` with role `listitem` skips hidden text and nested lists in its fallback name.
     /// Native progress bars, meters, output statuses, selects, radios and checkboxes use
     /// direct visible aria-labelledby text, aria-label or native label text, never their value.
+    /// Sliders and spinbuttons prefer visible aria-labelledby text, then aria-label.
+    /// Native range and number inputs also use associated labels before placeholders.
     /// Native headings, disclosure summaries, buttons and links prefer direct visible
     /// aria-labelledby text over aria-label and their usual fallback names.
     /// Tabs, tablists and tabpanels prefer visible aria-labelledby text, then aria-label.
