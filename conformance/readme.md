@@ -920,6 +920,14 @@ includes all of that work. Warmup releases its graph before warm RSS without
 forcing collection. Loaded RSS retains only the last result graph, not all 128
 graphs. Short page times may report zero.
 For example, run `python3 conformance/compare.py target/release/rv8-conformance-renderer --transfer --engines chromium webkit firefox`.
+
+Run `python3 conformance/compare_transfers.py "$before" "$after" --smoke > transfers.jsonl`
+for one round across both RV8 builds, Chromium, Firefox and WebKit. Omit `--smoke`
+for six rounds. Each host request times 32 × 1 MiB resizable transfers, fixed
+transfers or resizable copies, including automation and per-call checks but
+excluding setup and the final byte scan. Only RV8 on macOS reports current
+and lifetime peak physical footprint before and after each request.
+
 Use `--response` for 100 warmup and 2,000 timed empty `Response` constructions.
 Each iteration checks the alternating status, `ok`, `bodyUsed` and null body.
 This isolates the cost of an unused stream and excludes network and body reads.

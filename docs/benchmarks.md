@@ -775,3 +775,17 @@ As the parser decoded each character reference, validation counted UTF-16 units 
 The [entity parsing workloads](../conformance/readme.md#compare-synchronous-page-work) decode 2,048 character references per fragment. Splitting the text shortens the prefixes the old validator scanned. The div control has no editor and showed no consistent gain. **Chromium still parsed one long textarea about 37 times faster** than the candidate. The paired change in retained renderer RSS crossed zero in each case. We did not measure peak memory.
 
 These are isolated release builds of [RV8 0c8c6bb](https://github.com/softwarecorporation/rv8/commit/0c8c6bbaefa37e01337217b324dbe2b37b9d5aea) with `experimental-indexeddb`, before and after [the validation change](https://github.com/softwarecorporation/servo/commit/13d60fe433960a8d8cdf80fa4cceae110016f092). The binary SHA-256 prefixes were `952d9b831913` and `b0bb44162a42`. An M1 Pro on macOS 26.5.1 ran 12 fresh pairs in balanced order and Chromium 151.0.7922.34 headless shell. Page time covers only `innerHTML` assignments. Including setup, transport and checks, the single-textarea batch took 1,695.02 ms before, 115.54 ms after and 5.14 ms in Chromium.
+
+### Synchronous transfers reuse V8's resizable backing store
+
+Transferring the same 1 MiB resizable buffer 32 times in one request took **0.56 ms instead of 5.85 ms**. The renderer's physical footprint grew about **2 MiB less** during the request. All six pairs improved on both measures. V8 keeps the resize limit with the storage and the view flags with the object graph. Worker transfers and stored copies still use their existing formats.
+
+| 32 operations | Before (ms) | After (ms) | Paired time change, median [min, max] (ms) | Paired change in footprint growth (MiB) |
+|---|---:|---:|---:|---:|
+| Transfer a resizable buffer | 5.853 | 0.562 | −5.231 [−26.695, −3.635] | −2.031 |
+| Transfer a fixed buffer | 0.481 | 0.538 | −0.023 [−0.560, +0.133] | 0.000 |
+| Copy a resizable buffer | 4.598 | 4.685 | +0.097 [−0.122, +11.440] | 0.000 |
+
+The copy control took longer in five pairs. Its median difference was +4.49 ms with the baseline first and +0.07 ms with the candidate first. The transfer improvement held in both orders. Memory covers the entire renderer process, measured before and after each request. Its lifetime peak, which includes startup, fell by 2.01 MiB at the median for resizable transfers.
+
+The [transfer comparison](../conformance/readme.md#compare-synchronous-page-work) times a single host request, including checks for detachment and aliasing. It checks every byte afterward. The table uses six alternating release pairs per case on an M1 Pro running macOS 26.5.1. Build [RV8 b79e707](https://github.com/softwarecorporation/rv8/commit/b79e70742819a267b6d340223b72731b1d96cb68) with `experimental-indexeddb` and rebuild with only [the native transfer change](https://github.com/softwarecorporation/servo/commit/164bc050cf9ceb2cee77174078326a1ab5f45906) applied to its Servo pin. The runner also checks Chromium, Firefox and WebKit. Their host requests include different automation overhead, so these numbers compare RV8 builds only.
