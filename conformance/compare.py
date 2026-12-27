@@ -6642,6 +6642,51 @@ def form_validity(evaluate, iterations=2048, count=256):
     return page_ms, elapsed
 
 
+def form_checks(evaluate, iterations=256):
+    start = time.perf_counter()
+    result = evaluate('''(iterations => {
+        const form = document.querySelector('main').appendChild(document.createElement('form'));
+        try {
+            let parent = form;
+            for (let i = 0; i < 12; ++i) parent = parent.appendChild(document.createElement('div'));
+            for (let i = 0; i < 128; ++i) {
+                const input = parent.appendChild(document.createElement('input'));
+                input.required = true;
+                input.value = 'entry-' + i;
+            }
+            const first = form.elements[0], last = form.elements[127];
+            if (form.elements.length !== 128 || first === last) throw Error('wrong controls');
+            let events = 0, wrong = 0;
+            form.addEventListener('invalid', event => {
+                if (!event.cancelable || event.bubbles || event.target !== (events % 2 ? last : first)) ++wrong;
+                ++events;
+                event.preventDefault();
+            }, true);
+            const measure = expected => {
+                let valid = 0;
+                const start = performance.now();
+                for (let i = 0; i < iterations; ++i) valid += form.checkValidity();
+                const elapsed = performance.now() - start;
+                if (valid !== (expected ? iterations : 0) || events !== (expected ? 0 : 2 * iterations) || wrong)
+                    throw Error('wrong validity or invalid event sequence');
+                return elapsed;
+            };
+            const valid = measure(true);
+            first.value = last.value = '';
+            const invalid = measure(false);
+            first.disabled = true;
+            last.value = 'fixed';
+            if (!form.checkValidity() || events !== 2 * iterations) throw Error('stale validation');
+            return JSON.stringify([valid, invalid]);
+        } finally { form.remove(); }
+    })(''' + str(iterations) + ')')
+    elapsed = (time.perf_counter() - start) * 1000
+    valid, invalid = json.loads(result)
+    if not (valid >= 0 and invalid >= 0):
+        raise RuntimeError(f'invalid form check timing: {result}')
+    return valid + invalid, elapsed, valid, invalid
+
+
 def textarea_values(evaluate, iterations=200):
     # Seed via defaultValue so the first equal write must set the dirty flag.
     result = evaluate(r'''(() => {
@@ -7590,6 +7635,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'block-depth': ('128 checked width changes through 48 levels with two children each', block_layout),
         'block-width': ('128 checked width changes over eight branches of 12 levels each', partial(block_layout, wide=True)),
         'form-validity': ('2,048 distinct nonempty required text value edits among 256 connected text inputs in one fieldset, checking value and form/fieldset/input :valid each time', form_validity),
+        'form-checks': ('256 valid and 256 invalid checkValidity calls on 128 required inputs under 12 ancestors, with 512 checked invalid events', form_checks),
         'textarea-values': ('200 equal 64 KiB LF multiline value writes on one detached textarea', textarea_values),
         'textarea-entities': ('16 parses of one textarea with 2,048 entities', parse_entities),
         'textarea-siblings': ('16 parses of 2,048 entities split across 16 textareas', partial(parse_entities, siblings=16)),
@@ -7783,6 +7829,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'block-depth': 'eight checked resizes on a separate narrow tree',
               'block-width': 'eight checked resizes on a separate wide tree',
               'form-validity': '64 checked edits on a separate 16-input form, with full invalidation/restoration controls, then remove',
+              'form-checks': 'eight valid and eight invalid calls on a separate form, then disable, repair and remove',
               'textarea-values': '10 equal writes, then release warmup textarea and closure',
               'textarea-entities': 'one warmup textarea with 32 entities',
               'textarea-siblings': 'one warmup parse of 32 entities across 16 textareas',
@@ -7986,6 +8033,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         page_label, host_label = 'page resizes and geometry checks', 'host including construction and removal'
     elif workload == 'form-validity':
         page_label, host_label = 'page value edits and validity checks', 'host including setup, invalidation/restoration controls and cleanup'
+    elif workload == 'form-checks':
+        page_label, host_label = 'page form checks', 'host including setup, repair and removal'
     elif workload == 'form-names':
         page_label, host_label = 'page named reads and checks', 'host including setup, mutation controls and cleanup'
     elif workload == 'named-controls':
@@ -8179,6 +8228,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                     measure(evaluate, 8)
                 elif workload == 'form-validity':
                     form_validity(evaluate, 64, 16)
+                elif workload == 'form-checks':
+                    form_checks(evaluate, 8)
                 elif workload == 'textarea-values':
                     textarea_values(evaluate, 10)
                     evaluate('delete window.compareTextareaValues')
@@ -8265,7 +8316,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
 
     print('Median [min, max]; all batches validated. No launch, top-level navigation or paint timing.')
     print('Summed RSS can double-count shared pages: standalone renderer vs whole headless browser.')
-    phases = {'row-phases': ROW_PHASES, 'row-reflow': ('construction', 'first layout')}.get(workload, ())
+    phases = {'row-phases': ROW_PHASES, 'row-reflow': ('construction', 'first layout'),
+              'form-checks': ('valid checks', 'invalid checks and events')}.get(workload, ())
     labels = [label + ' ms' for label in (page_label, host_label, *phases)]
     if workload == 'range-strings':
         labels.extend(f'{key} µs/call' for key in RANGE_BATCHES)
@@ -8587,6 +8639,8 @@ if __name__ == '__main__':
                            help='resize eight 12-level block branches 128 times and check geometry')
     workloads.add_argument('--form-validity', dest='workload', action='store_const', const='form-validity',
                            help='make 2,048 distinct nonempty required text value edits in a 256-input form and fieldset, checking :valid and untimed invalidation/restoration')
+    workloads.add_argument('--form-checks', dest='workload', action='store_const', const='form-checks',
+                           help='validate a form with 128 nested inputs before and after making two fields invalid')
     workloads.add_argument('--textarea-values', dest='workload', action='store_const', const='textarea-values',
                            help='repeat 200 equal 64 KiB multiline textarea writes, checking selection, normalization and dirty state')
     workloads.add_argument('--textarea-entities', dest='workload', action='store_const', const='textarea-entities',

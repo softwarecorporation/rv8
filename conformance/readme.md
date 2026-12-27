@@ -1263,6 +1263,19 @@ timing, the harness checks cursor positions, values and the dirty value flag
 against two untouched controls. Host time includes these checks. Both timers
 exclude setup, but the RSS change includes the controls. Warmup uses 400 writes.
 
+`--form-checks` measures `form.checkValidity()` on 128 required text inputs
+inside 12 nested `div` elements. It times 256 calls with all fields valid,
+then 256 with the first and last empty. A capturing listener checks the 512
+`invalid` events for target order, cancelability and lack of bubbling.
+Host time includes construction, disabling the first input, repairing the last,
+checking the form is valid again and removing it. RSS is sampled after removal.
+Warmup runs eight calls per phase on a separate form.
+
+```sh
+python3 conformance/compare.py "$after" --form-checks --baseline "$before"
+python3 conformance/compare.py "$after" --form-checks --engines chromium webkit firefox
+```
+
 `--textarea-values` assigns the same 64 KiB multiline string to a detached
 textarea 200 times. The harness checks that a backward selection survives,
 that the first write sets the dirty flag, and that a changed last character
