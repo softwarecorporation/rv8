@@ -107,7 +107,7 @@ WORKER_MINIMUMS = {
     'workers/nested_worker_terminate_from_document.html': 1,
 }
 WORKER_MICROTASK_MINIMUMS = {
-    'html/webappapis/microtask-queuing/queue-microtask.any.worker.html': 5,
+    'html/webappapis/microtask-queuing/queue-microtask.any.worker.html': 6,
     'html/webappapis/microtask-queuing/queue-microtask-exceptions.any.worker.html': 1,
 }
 TIMER_MINIMUMS = {
@@ -1464,7 +1464,7 @@ SMOKE_MINIMUMS = {
     'shadow-dom/slots.html': 26,
     'shadow-dom/Slottable-mixin.html': 4,
     'html/webappapis/microtask-queuing/queue-microtask.window.html': 2,
-    'html/webappapis/microtask-queuing/queue-microtask.any.html': 5,
+    'html/webappapis/microtask-queuing/queue-microtask.any.html': 6,
     'html/webappapis/microtask-queuing/queue-microtask-exceptions.any.html': 1,
     'html/webappapis/microtask-queuing/queue-microtask-cross-realm-callback-report-exception.html': 1,
     'html/webappapis/scripting/event-loops/task_microtask_ordering.html': 2,
