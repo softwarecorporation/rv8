@@ -2240,19 +2240,29 @@ mod tests {
             "data:text/html,<!doctype html><style>input{width:80px;height:24px}</style>",
             "<input type=submit><input type=reset><input type=button>",
             "<input type=submit value=''><input type=reset aria-label=Undo>",
-            "<input type=password role=button>"
+            "<input type=password role=button><span id=send>Send order</span>",
+            "<input type=image aria-labelledby=send alt=Photo>",
+            "<button aria-labelledby=send aria-label=Go>Post</button>",
+            "<a href='/' aria-labelledby=send>Continue</a>"
         ))?;
         let read = renderer.read_page()?;
         let names: Vec<_> = read.items.iter().map(|i| i.name.as_str()).collect();
-        assert_eq!(names, ["Submit", "Reset", "", "", "Undo", ""]);
+        assert_eq!(
+            names,
+            ["Submit", "Reset", "", "", "Undo", "", "Send order", "Send order", "Send order"]
+        );
         renderer.evaluate_script_sync(concat!(
             "(()=>{const a=document.querySelectorAll('input');",
             "a[0].value='Pay';a[1].value='';a[2].type='reset';",
-            "a[3].removeAttribute('value');a[5].value='Private';})()"
+            "a[3].removeAttribute('value');a[5].value='Private';",
+            "document.getElementById('send').hidden=true;})()"
         ))?;
         let read = renderer.read_page()?;
         let names: Vec<_> = read.items.iter().map(|i| i.name.as_str()).collect();
-        assert_eq!(names, ["Pay", "", "Reset", "Submit", "Undo", ""]);
+        assert_eq!(
+            names,
+            ["Pay", "", "Reset", "Submit", "Undo", "", "Photo", "Go", "Continue"]
+        );
         renderer.navigate(concat!(
             "data:text/html,<!doctype html><select><option>A</option></select>",
             "<select multiple><option>B</option></select>",
