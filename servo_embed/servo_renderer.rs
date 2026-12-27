@@ -2019,6 +2019,15 @@ mod tests {
             .map(|item| item.name.as_str())
             .collect();
         assert_eq!(names, ["Archive", "Delete", "Save", "", ""]);
+        renderer.navigate(concat!(
+            "data:text/html,<!doctype html><select><option>A</option></select>",
+            "<select multiple><option>B</option></select>",
+            "<select size=2><option>C</option></select>",
+            "<select size=1><option>D</option></select>"
+        ))?;
+        let read = renderer.read_page()?;
+        let roles: Vec<_> = read.items.iter().map(|item| item.role.as_str()).collect();
+        assert_eq!(roles, ["combobox", "listbox", "listbox", "combobox"]);
         Ok(())
     }
 

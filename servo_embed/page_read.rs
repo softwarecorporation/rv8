@@ -31,7 +31,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
     if (tag === 'button') return 'button';
     if (tag === 'summary' && element.matches('details > summary:first-of-type')) return 'button';
     if (tag === 'textarea') return 'textbox';
-    if (tag === 'select') return 'combobox';
+    if (tag === 'select') return element.multiple || element.size > 1 ? 'listbox' : 'combobox';
     if (tag === 'img') return 'img';
     if (/^h[1-6]$/.test(tag)) return 'heading';
     if (tag === 'input') {
@@ -201,8 +201,8 @@ pub const SCRIPT: &str = r#"function (width, height) {
 /// One control or piece of text that a page draws.
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct PageItem {
-    /// `link`, `button`, `textbox`, `checkbox`, `radio`, `combobox`, `heading`
-    /// or `img`, or the element's `role` attribute.
+    /// `link`, `button`, `textbox`, `checkbox`, `radio`, `combobox`, `listbox`,
+    /// `heading` or `img`, or the element's `role` attribute.
     pub role: String,
     /// What a person can read as the element's name: its `aria-label`, else
     /// the text of an input button or the placeholder of another input, else
