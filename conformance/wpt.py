@@ -642,6 +642,7 @@ SMOKE_MINIMUMS = {
     'html/rendering/non-replaced-elements/tables/table-border-attributes-computed-style.html': 9,
     'html/semantics/tabular-data/the-table-element/table-rows.html': 5,
     'html/semantics/tabular-data/the-table-element/table-insertRow.html': 3,
+    'html/semantics/tabular-data/the-table-element/insertRow-mutation-records.html': 2,
     'html/semantics/tabular-data/the-table-element/remove-row.html': 6,
     'html/semantics/tabular-data/the-table-element/tBodies.html': 1,
     'html/semantics/tabular-data/the-tbody-element/rows.html': 1,
