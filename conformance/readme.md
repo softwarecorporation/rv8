@@ -1120,6 +1120,19 @@ python3 conformance/compare.py "$after" --text-replace-unpaired --baseline "$bef
 python3 conformance/compare.py "$after" --text-replace-unpaired --engines chromium webkit firefox
 ```
 
+Use `--split-tail` and `--split-interior` to [compare text splits](../docs/benchmarks.md#splitting-the-last-text-node-skips-a-sibling-walk).
+Each page warms up on 32 siblings, then calls `splitText(0)` 256 times after
+16,384 siblings. A collapsed Range must follow the emoji at every split.
+The interior case adds one trailing comment. The host timer includes setup
+and checking every sibling, the final node count and the Range endpoint.
+
+```sh
+for workload in split-tail split-interior; do
+    python3 conformance/compare.py "$after" --"$workload" --baseline "$before"
+    python3 conformance/compare.py "$after" --"$workload" --engines chromium webkit firefox
+done
+```
+
 Use `--selectors` for 200 warmup and 16,000 timed selector calls on six
 detached elements. Four valid selector strings alternate over 4,000 iterations.
 They combine child and descendant combinators, classes, attribute operators,

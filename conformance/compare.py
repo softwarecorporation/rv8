@@ -3513,6 +3513,38 @@ def normalize_runs(evaluate, warmup=False):
     return page_ms, elapsed
 
 
+def text_splits(evaluate, warmup=False, *, interior=False):
+    size, count = (32, 16) if warmup else (16384, 256)
+    start = time.perf_counter()
+    result = evaluate('''((size, count, interior) => {
+        const root = document.createDocumentFragment();
+        for (let i = 0; i < size; ++i) root.append(new Text('x'));
+        let text = root.appendChild(new Text('😀'));
+        const end = interior ? root.appendChild(document.createComment('end')) : null;
+        const range = new Range();
+        range.setStart(root, size + 1);
+        range.collapse(true);
+        const start = performance.now();
+        for (let i = 0; i < count; ++i) text = text.splitText(0);
+        const elapsed = performance.now() - start;
+        if (text.data !== '😀' || text.parentNode !== root || text.nextSibling !== end ||
+            root.lastChild !== (end || text) || !range.collapsed || range.startContainer !== root)
+            throw Error('unexpected split tail or range');
+        let node = text.previousSibling;
+        for (let i = 0; i < count + size; ++i, node = node.previousSibling) {
+            if (!node || node.nodeType !== 3 || node.data !== (i < count ? '' : 'x'))
+                throw Error('unexpected split sibling ' + i);
+        }
+        return JSON.stringify([elapsed, node === null, root.childNodes.length, range.startOffset]);
+    })(''' + f'{size},{count},{json.dumps(interior)})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, complete, children, offset = json.loads(result)
+    expected = size + count + 1
+    if not complete or children != expected + interior or offset != expected or not page_ms >= 0:
+        raise RuntimeError(f'invalid text split: {result}')
+    return page_ms, elapsed
+
+
 def html_serialization(evaluate, warmup=False):
     size, passes = (8, 2) if warmup else (256, 16)
     script = '''((size, passes) => {
@@ -7345,6 +7377,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'text-joins': ('textContent, wholeText and Range reads across 2,048 split emoji', text_joins),
         'text-normalize': ('normalize 4,096 text nodes containing 2,048 split emoji', partial(text_joins, normalize=True)),
         'normalize-runs': ('normalize 2,048 pairs of text nodes separated by br under a live Range', normalize_runs),
+        'split-tail': ('256 splitText calls after 16,384 siblings with a live Range at the tail', text_splits),
+        'split-interior': ('256 splitText calls with a live Range and one trailing comment', partial(text_splits, interior=True)),
         'text-append': ('8,192 mixed Unicode appends, checking UTF-16 length after each', text_append),
         'text-replace': ('512 checked two-letter edits before 16,384 UTF-16 units with a live Range', text_replace),
         'text-replace-unpaired': ('16,384 checked edits before 4,096 lone surrogates with a live Range', partial(text_replace, unpaired=True)),
@@ -7569,6 +7603,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'text-joins': 'three checked reads across 64 split emoji',
               'text-normalize': 'normalize a separate fragment of 64 split emoji',
               'normalize-runs': 'normalize a separate fragment of 64 pairs with checked endpoints',
+              'split-tail': '16 splits at the end of a separate fragment after 32 siblings',
+              'split-interior': '16 splits before a comment in a separate fragment after 32 siblings',
               'text-append': '64 checked appends to a separate text node',
               'text-replace': '32 checked replacements on a separate text node',
               'text-replace-unpaired': '32 checked replacements on a separate text node',
@@ -7753,6 +7789,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         page_label, host_label = 'page replacements and substring checks', 'host including setup, text and Range checks'
     elif workload in ('text-normalize', 'normalize-runs'):
         page_label, host_label = 'page normalize', 'host including fragment setup and exact checks'
+    elif workload in ('split-tail', 'split-interior'):
+        page_label, host_label = 'page splitText loop', 'host including fragment setup, sibling and Range checks'
     elif workload == 'html-serialization':
         page_label, host_label = 'page text writes, serialization and exact checks', 'host including HTML setup and checks'
     elif workload == 'xml-serialization':
@@ -7960,7 +7998,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                     reflected_urls(evaluate, 512)
                 elif workload == 'query-appends':
                     query_appends(evaluate, 128)
-                elif workload in ('query-sorts', 'query-resorts', 'xml-serialization', 'html-serialization', 'text-joins', 'text-normalize', 'normalize-runs', 'text-append', 'text-replace', 'text-replace-unpaired'):
+                elif workload in ('query-sorts', 'query-resorts', 'xml-serialization', 'html-serialization', 'text-joins', 'text-normalize', 'normalize-runs', 'split-tail', 'split-interior', 'text-append', 'text-replace', 'text-replace-unpaired'):
                     measure(evaluate, warmup=True)
                 elif workload == 'window-names':
                     window_names(evaluate, 5)
@@ -8218,6 +8256,10 @@ if __name__ == '__main__':
                            help='repeat the same edits with lone high surrogates in the untouched tail')
     workloads.add_argument('--normalize-runs', dest='workload', action='store_const', const='normalize-runs',
                            help='merge separated text runs and check live Range endpoints')
+    workloads.add_argument('--split-tail', dest='workload', action='store_const', const='split-tail',
+                           help='split a final text node repeatedly and verify the live Range follows it')
+    workloads.add_argument('--split-interior', dest='workload', action='store_const', const='split-interior',
+                           help='repeat the tail split workload before a trailing comment')
     workloads.add_argument('--html-serialization', dest='workload', action='store_const', const='html-serialization',
                            help='serialize 256 HTML paragraphs 16 times and check every escaped result')
     workloads.add_argument('--xml-serialization', dest='workload', action='store_const', const='xml-serialization',

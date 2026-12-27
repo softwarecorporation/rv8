@@ -448,6 +448,21 @@ These are medians from 12 rounds on the M1 Pro. The final paired RSS change rang
 
 To reproduce the isolated change, build [RV8 4257789](https://github.com/softwarecorporation/rv8/commit/4257789d2d2be5f0490217383a4b60f91e2715ea) with its recorded Servo pin and `experimental-indexeddb`. Apply only [the attribute overwrite patch](https://github.com/softwarecorporation/servo/commit/b426ec06a15ca707f0b9e03f87126b7cbe9b36cc) to that pin, rebuild and run the [overwrite comparison](../conformance/readme.md#compare-synchronous-page-work) with Playwright 1.62.0.
 
+### Splitting the last text node skips a sibling walk
+
+With a live Range after the last child, [256 splits](../conformance/readme.md#compare-synchronous-page-work) took **9.305 ms before and 0.200 ms after** on the M1 Pro. All six alternating release pairs improved (8.97–9.64 vs 0.20–0.25 ms). RV8 uses the parent's child count only if the original node is still its next-to-last child after insertion. A script can move it during insertion.
+
+One trailing comment forces the original path. That control took 18.275 vs 18.010 ms, with three of six pairs faster. Without a local Range, both tail runs took about 0.19 ms. Median paired renderer RSS after the checked tail workload changed by −8 KiB (−304 to +272 KiB), so there is no evidence of a memory saving.
+
+| Page loop on the M5 Pro, median ms [min, max] | Last child | Before a comment |
+| --- | ---: | ---: |
+| RV8 candidate | 0.64 [0.34, 1.33] | 76.62 [39.98, 162.67] |
+| Chromium 151 | 35.70 [28.00, 36.80] | 30.10 [29.30, 33.20] |
+| WebKit 26.5 | 56.00 [52.00, 68.00] | 54.00 [45.00, 69.00] |
+| Firefox 153 | 0 [0, 1] | 0 [0, 1] |
+
+These five rotating rounds ran alongside builds. Firefox's timer could not resolve most samples. The loop excludes setup, layout and navigation. In a separate ten-pair M5 Pro run, the median host request including setup and checks fell from 95.87 to 61.84 ms for the last child. The interior results overlapped widely. To isolate the change, build [RV8 b79e707](https://github.com/softwarecorporation/rv8/commit/b79e70742819a267b6d340223b72731b1d96cb68) with `experimental-indexeddb`, then apply only [the split offset change](https://github.com/softwarecorporation/servo/commit/7483fb062efcc3867c0a1ff70112f07afe208e9d) to its Servo pin and rebuild.
+
 ### Editing a prefix no longer decodes an untouched tail
 
 On the M5 Pro, 16,384 checked `replaceData` calls fell from **485.55 ms to 5.34 ms** at the median of ten alternating pairs. All ten pairs improved. The text node contained 4,096 lone high surrogates after the edit. RV8 used to rebuild both the original UTF-16 units and the display string on every edit. It now updates just the edited span when no surrogate can be split or joined. Renderer RSS growth was similar (7.84 vs 7.88 MiB).
