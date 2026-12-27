@@ -569,17 +569,17 @@ page uses a detached form, and the selection pages also cover textareas.
 The suite needs no testdriver actions, file picker, HTTPS, or dynamic fixtures.
 The two FileList pages also run in smoke, so do not add their totals twice.
 
-`--typed-inputs` runs 1,451 checks on 63 pages and variants. It covers keyboard
+`--typed-inputs` runs 1,781 checks on 78 pages and variants. It covers keyboard
 editing, whitespace, textarea line joins, composed key events, tab order around
 table captions and whether cloned controls retain validity after a user edit.
 The paragraph tests send Enter in editable children of `html` and `head`
 with `designMode` on and off, under four `white-space` values. Two short
 `execCommand` variants check that body scripts still split into blocks.
-The Shift+Enter cases use rich editors with normal whitespace and five display
-types. Three fork checks cover replacing a selection, canceling `beforeinput`
+The Shift+Enter cases cover five display types in rich editors under `normal`,
+`pre`, `pre-line` and `pre-wrap`. Three fork checks cover replacing a selection, canceling `beforeinput`
 and typing after a break. The suite also runs the first 1,000 upstream
-`insertLineBreak` command checks. It does not cover all preformatted or
-plain-text editors.
+`insertLineBreak` command checks. It does not cover every plain-text editor
+or pending format change.
 Tab must resume at the right place after a focused control loses focus, becomes
 disabled or leaves the tree. Arrow keys must follow tree order in radio groups.
 Enter waits for an uncanceled `keypress` and activates the first submit button
