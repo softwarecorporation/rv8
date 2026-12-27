@@ -2262,6 +2262,7 @@ TYPED_INPUT_MINIMUMS = {
     'html/semantics/forms/textfieldselection/textarea-line-join.html': 2,
     'html/semantics/selectors/pseudo-classes/invalid-after-clone.html': 1,
     'inert/inert-node-is-uneditable.html': 3,
+    'selection/fire-selectionchange-event-on-textcontrol-element-on-pressing-backspace.html': 1,
     'uievents/keyboard/keyboardevent-composed.html': 3,
     **{f'html/semantics/forms/the-input-element/{name}.html': count for name, count in (
         ('change-to-empty-value', 1),
