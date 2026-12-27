@@ -1934,6 +1934,7 @@ SEARCH_PARAMS_MINIMUMS = {
     'url/urlsearchparams-getall.any.html': 2,
     'url/urlsearchparams-has.any.html': 4,
     'url/urlsearchparams-set.any.html': 2,
+    'url/urlsearchparams-sort-updates.any.html': 3,
 }
 REFLECTION_MINIMUMS = {
     **SMOKE_REFLECTION,

@@ -3594,6 +3594,47 @@ def query_appends(evaluate, count=2048):
     return page_ms, elapsed
 
 
+def query_sorts(evaluate, warmup=False, *, mutate=False):
+    count = 50 if warmup else 500
+    script = '''((n, mutate) => {
+        const prefix = 'common'.repeat(12);
+        const tail = Array.from({length: 255}, (_, i) =>
+            prefix + String(i >> 1).padStart(3, '0') + '=' + i).join('&');
+        const base = 'https://example.org/path?';
+        const url = new URL(base + 'a=seed&' + tail + '#end');
+        const params = url.searchParams;
+        function check(value) {
+            const query = 'a=' + value + '&' + tail;
+            if (params.size !== 256 || String(params) !== query ||
+                url.search !== '?' + query || url.href !== base + query + '#end')
+                throw Error('incorrect sorted query');
+        }
+        params.sort();
+        check('seed');
+        let length = 0, edits = 0;
+        const start = performance.now();
+        for (let i = 0; i < n; ++i) {
+            if (mutate && i % 5 !== 4) {
+                params.delete('a');
+                params.append('a', i + ' ~');
+                ++edits;
+            }
+            params.sort();
+            length += url.pathname.length;
+        }
+        const elapsed = performance.now() - start;
+        check(mutate ? (n - 2) + '+%7E' : 'seed');
+        return JSON.stringify([elapsed, length, edits]);
+    })'''
+    start = time.perf_counter()
+    result = evaluate(f'{script}({count}, {json.dumps(mutate)})')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, length, edits = json.loads(result)
+    if length != 5 * count or edits != (4 * count // 5 if mutate else 0) or not page_ms >= 0:
+        raise RuntimeError(f'invalid query sort result: {result}')
+    return page_ms, elapsed
+
+
 def inline_offsets(evaluate, warmup=False):
     count = 32 if warmup else 1024
     start = time.perf_counter()
@@ -7345,6 +7386,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'hyperlinks': ('8,192 anchor/area href, pathname, search and hash checks with 32 base writes', hyperlinks),
         'reflected-urls': ('8,192 checked URL reads each on q, blockquote, link and input across base and attribute writes', reflected_urls),
         'query-appends': ('2,048 URL-backed searchParams appends through the final href read; full query checked outside page timing', query_appends),
+        'query-sorts': ('500 repeated sorts and pathname reads on 256 ordered URL query pairs', query_sorts),
+        'query-resorts': ('500 sorts and pathname reads on 256 URL query pairs after 400 delete/append edits', partial(query_sorts, mutate=True)),
         'window-names': ('10,000 live window[name] reads over 100 unique div IDs', window_names),
         'fragment-ids': ('10,000 detached DocumentFragment.getElementById reads over 1,000 unique div IDs', fragment_ids),
         'closest-class': ('32,768 checked closest calls on shallow and deep nodes, swapping class hits and misses', closest_class),
@@ -7521,6 +7564,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'hyperlinks': '512 alternating anchor and area checks with two base writes',
               'reflected-urls': '512 checked reads per property on separate inert documents',
               'query-appends': '128 checked appends on a separate URL',
+              'query-sorts': '50 repeated sorts on a separate URL',
+              'query-resorts': '50 sorts with 40 edits on a separate URL',
               'text-joins': 'three checked reads across 64 split emoji',
               'text-normalize': 'normalize a separate fragment of 64 split emoji',
               'normalize-runs': 'normalize a separate fragment of 64 pairs with checked endpoints',
@@ -7915,7 +7960,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                     reflected_urls(evaluate, 512)
                 elif workload == 'query-appends':
                     query_appends(evaluate, 128)
-                elif workload in ('xml-serialization', 'html-serialization', 'text-joins', 'text-normalize', 'normalize-runs', 'text-append', 'text-replace', 'text-replace-unpaired'):
+                elif workload in ('query-sorts', 'query-resorts', 'xml-serialization', 'html-serialization', 'text-joins', 'text-normalize', 'normalize-runs', 'text-append', 'text-replace', 'text-replace-unpaired'):
                     measure(evaluate, warmup=True)
                 elif workload == 'window-names':
                     window_names(evaluate, 5)
@@ -8251,6 +8296,10 @@ if __name__ == '__main__':
                            help='check reflected URL attributes across independent base and attribute changes')
     workloads.add_argument('--query-appends', dest='workload', action='store_const', const='query-appends',
                            help='append 2,048 URL-backed query pairs and verify the complete serialized URL')
+    workloads.add_argument('--query-sorts', dest='workload', action='store_const', const='query-sorts',
+                           help='repeat sort on an ordered URL query and check its serialized pairs')
+    workloads.add_argument('--query-resorts', dest='workload', action='store_const', const='query-resorts',
+                           help='move the first query pair to the end before four out of five sorts')
     workloads.add_argument('--window-names', dest='workload', action='store_const', const='window-names',
                            help='measure 10,000 live window[name] reads and validate identity, ID changes and removal')
     workloads.add_argument('--fragment-ids', dest='workload', action='store_const', const='fragment-ids',

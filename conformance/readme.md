@@ -422,7 +422,8 @@ a fixture alone cannot pass a page.
 of 56,660 assertions in total. It excludes `reflection-original.html`, which
 identifies the split pages as authoritative. Failures count even when the
 test harness itself finishes successfully.
-`--search-params` runs 94 checks on 12 URLSearchParams pages. Smoke shares
+`--search-params` runs 97 checks on 13 URLSearchParams pages. Three local
+checks repeat sorting across edits, URL replacements and live iteration. Smoke shares
 72 checks on six pages covering construction, live iteration, size changes,
 stable sorting, serialization and updates between a URL and its parameter list.
 Smoke also checks all 128 ASCII values in one XHR URLSearchParams upload.
@@ -1026,6 +1027,19 @@ every 512. Every read must match the expected absolute URL.
 Use `--query-appends` for 128 warmup and 2,048 timed `searchParams.append()`
 calls on a URL with an existing query and fragment. Page timing includes the
 final `href` read. Host timing also includes checking every encoded pair.
+Use `--query-sorts` and `--query-resorts` together. Each warms up with 50 sorts
+on a separate URL, then times 500 sorts of 256 pairs and a `pathname` read
+after each sort. The first keeps the query unchanged. The second deletes the
+first pair and appends a replacement before four out of every five sorts.
+Both check the full query, stable duplicate order and fragment before and
+after timing. For example:
+
+```sh
+for workload in query-sorts query-resorts; do
+    python3 conformance/compare.py "$renderer" --"$workload" --engines chromium webkit firefox
+done
+```
+
 Use `--collections` for 50 warmup and 20,000 timed `querySelectorAll` calls
 on two children. The selectors alternate. Each result must be a distinct
 one-element list containing the expected node. Compare with `--indexed`,
