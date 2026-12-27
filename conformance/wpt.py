@@ -1405,6 +1405,8 @@ SMOKE_MINIMUMS = {
     'dom/nodes/ProcessingInstruction-literal-1.xhtml': 1,
     'dom/nodes/ProcessingInstruction-literal-2.xhtml': 1,
     'dom/nodes/Node-isEqualNode.html': 9,
+    'dom/nodes/Node-isEqualNode-xhtml.xhtml': 14,
+    'dom/nodes/Node-isSameNode.html': 9,
     'dom/nodes/Node-nodeValue.html': 7,
     'dom/nodes/Node-properties.html': 726,
     'dom/nodes/Node-textContent.html': 81,
