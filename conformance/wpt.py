@@ -83,6 +83,10 @@ BLOB_URL_MINIMUMS = {
     'FileAPI/url/url-with-xhr.any.html': 14,
 }
 WORKER_MINIMUMS = {
+    'dom/abort/AbortSignal.any.worker.html': 2,
+    'dom/abort/abort-signal-any.any.worker.html': 14,
+    'dom/abort/event.any.worker.html': 16,
+    'dom/abort/timeout.any.worker.html': 3,
     'FileAPI/url/url-lifetime.html': 2,
     'workers/Worker-terminate-forever.html': 1,
     'workers/Worker-termination-with-port-messages.html': 1,
@@ -3260,12 +3264,20 @@ def main():
     pages = []
     for page in args.pages:
         if page.endswith('.any.worker.html') and page in PAGE_MINIMUMS:
-            # Only pinned classic worker scripts with no META dependencies.
+            # Only pinned classic workers with static local scripts.
             worker = page.removesuffix('.html') + '.js'
             script = page.removesuffix('.worker.html') + '.js'
             if not local_file(script):
                 parser.error(f'missing worker test: {script}')
+            imports = []
             for key, value in script_metadata(script):
+                if key == 'script':
+                    try:
+                        dependency = script_dependency(script, value)
+                    except ValueError as error:
+                        parser.error(str(error))
+                    imports.append(f'importScripts({json.dumps(dependency)});')
+                    continue
                 if key != 'global':
                     parser.error(f'{script}: unsupported worker META {key}={value}')
                 if value and {'worker', 'dedicatedworker'}.isdisjoint(map(str.strip, value.split(','))):
@@ -3276,6 +3288,7 @@ def main():
 <div id=log></div><script>fetch_tests_from_worker(new Worker("/{worker}"));</script>'''.encode()
             generated[worker] = f'''self.GLOBAL = {{isWindow: () => false, isWorker: () => true, isShadowRealm: () => false}};
 importScripts("/resources/testharness.js");
+{''.join(imports)}
 importScripts("/{script}");
 done();'''.encode()
             pages.append(page)

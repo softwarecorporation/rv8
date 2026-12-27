@@ -264,8 +264,9 @@ environments. The offset-view check verifies the original buffer changes and
 the bytes on either side stay intact.
 
 For `.any.worker.html`, the parent collects results with `fetch_tests_from_worker`.
-The wrapper accepts `global` metadata that includes dedicated workers. It rejects
-unsupported metadata such as variants or extra scripts rather than silently
+The wrapper accepts `global` metadata that includes dedicated workers and loads
+static local `script` dependencies in order for tests such as `AbortSignal.any()`.
+It rejects unsupported metadata such as variants rather than silently
 running a different test. For the pinned parse and import failure pages, the
 server also checks which worker scripts loaded and which returned 404. A missing
 entry script can otherwise produce the same error event as a syntax error.
