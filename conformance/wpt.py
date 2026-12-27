@@ -845,6 +845,8 @@ SMOKE_MINIMUMS = {
     'pointerevents/pointerevent_fractional_coordinates_untrusted.html': 1032,
     'html/editing/dnd/synthetic/001.html': 16,
     **SMOKE_SEARCH_PARAMS,
+    'urlpattern/rv8-exec-groups.html': 4,
+    'urlpattern/urlpattern-empty-regexp-group.html': 2,
     'html/infrastructure/urls/dynamic-changes-to-base-urls/dynamic-urls.sub.html': 19,
     'html/infrastructure/urls/dynamic-changes-to-base-urls/rv8-origin.html': 2,
     'url/a-element-origin.html': 402,
