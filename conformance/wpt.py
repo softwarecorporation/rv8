@@ -798,6 +798,8 @@ SMOKE_MINIMUMS = {
     'html/editing/dnd/synthetic/001.html': 16,
     **SMOKE_SEARCH_PARAMS,
     'html/infrastructure/urls/dynamic-changes-to-base-urls/dynamic-urls.sub.html': 19,
+    'html/infrastructure/urls/dynamic-changes-to-base-urls/rv8-origin.html': 2,
+    'url/a-element-origin.html': 402,
     'custom-elements/reactions/customized-builtins/HTMLModElement.html': 8,
     'custom-elements/reactions/customized-builtins/HTMLEmbedElement.html': 8,
     'custom-elements/reactions/customized-builtins/HTMLAreaElement.html': 16,
