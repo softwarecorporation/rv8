@@ -276,9 +276,10 @@ Smoke includes those eight timer pages and runs `getRandomValues` in both
 environments. The offset-view check verifies the original buffer changes and
 the bytes on either side stay intact.
 
-`--workers` runs 358 checks on 40 pages. The 124 `DOMException` checks cover
-construction, constants, error identity, and stack access. The window suite
-also tests a stack from `document.createElement()`, which workers lack.
+`--workers` runs 359 checks on 41 pages. The 125 `DOMException` checks cover
+construction, constants, error identity, stack access, and names with lone
+surrogates. The window suite also tests a stack from `document.createElement()`,
+which workers lack.
 Smoke runs the same 39 `FormData`
 checks in a window and a dedicated worker. It also checks that replacing a
 name with `set()` preserves the first entry's position, removes later duplicates

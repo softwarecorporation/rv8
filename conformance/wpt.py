@@ -97,6 +97,7 @@ DOM_EXCEPTION_WORKERS = {
        for name, n in DOM_EXCEPTION_TESTS.items()},
     # Only the window variant can throw an exception from document.createElement().
     'webidl/ecmascript-binding/es-exceptions/DOMException-stack-accessor.any.worker.html': 8,
+    'webidl/ecmascript-binding/es-exceptions/rv8-domexception-name.any.worker.html': 1,
 }
 WORKER_MINIMUMS = {
     **FORM_DATA_WORKERS,
@@ -2355,6 +2356,7 @@ SMOKE_MINIMUMS = {
     **{f'webidl/ecmascript-binding/es-exceptions/DOMException-{name}.any.html': n
        for name, n in DOM_EXCEPTION_TESTS.items()},
     'webidl/ecmascript-binding/es-exceptions/DOMException-stack-accessor.any.html': 9,
+    'webidl/ecmascript-binding/es-exceptions/rv8-domexception-name.any.html': 1,
     'webidl/ecmascript-binding/es-exceptions/exceptions.html': 12,
     'webidl/ecmascript-binding/interface-object-set-receiver.html': 2,
     'webidl/ecmascript-binding/interface-prototype-constructor-set-receiver.html': 2,
