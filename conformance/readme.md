@@ -703,6 +703,30 @@ launch order and the number of rounds where B was faster. No speed threshold
 determines success. Keep build flags and hardware matched and record them
 separately. The runner checks binary hashes, not build provenance.
 
+To compare `innerHTML` reads, use two matched release renderers (A and B)
+and Python Playwright with Chromium installed:
+
+```sh
+python3 conformance/compare_inner_html.py "$before" "$after" --smoke
+python3 conformance/compare_inner_html.py "$before" "$after" >inner-html.jsonl 2>inner-html.txt
+```
+
+Smoke runs all ten cases once per engine without a timing summary. The full
+run alternates AB and BA for ten fresh process pairs, then runs five fresh
+Chromium references. Case order rotates by one position per round. Each case
+uses 128 children of a detached div. Cases vary the position and density of
+escapes and cover mixed Unicode, lone surrogates, raw script and style text,
+and twelve attributes per child.
+
+After five warmups, the page times 160 reads including the length and one
+UTF-16 code unit per result for a checksum. Setup, transport, checksum
+verification and exact markup checks before and after timing and after a
+text mutation are outside the timer. JSONL reports microseconds per read,
+UTF-16 length and renderer RSS in MiB before setup and after validation
+(snapshots, not peak or private memory; null for ambiguous Chromium PIDs).
+Stderr reports median times, paired B/A ratios overall and by launch order,
+and the number of pairs where B took less time. No timing threshold gates success.
+
 To [compare indexed NodeList checks](../docs/benchmarks.md#indexed-nodelist-checks-reuse-the-binding),
 pass two different release renderers. The third engine is Playwright Chromium:
 

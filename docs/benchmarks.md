@@ -656,6 +656,23 @@ Use the `experimental-indexeddb` release build at [RV8 681fdfc](https://github.c
 
 The detached `div` has one child, two ASCII children, two mixed-width children, a lone surrogate in either child, two deep branches, no children, three empty nodes or 32 text nodes. Each timed read consumes the length and a rotating code unit from the first 32 positions. The total excludes setup, validation and navigation. RSS growth includes warmup and validation. These results measure getter loops, not page loads or peak memory.
 
+### Escaping only the suffix helps long HTML text runs
+
+Reading `innerHTML` took **76 µs instead of 614 µs** when each child had 512 plain ASCII characters before the first escape. RV8 now writes that prefix directly. The HTML serializer handles the rest, including raw text in `script` and `style`. The improvement shrinks as the first escape moves toward the start.
+
+| Text in each child | Before (µs/read) | After (µs/read) | Chromium 151 (µs/read) | Faster pairs |
+|---|---:|---:|---:|---:|
+| Escape at start | 548.34 | 548.38 | 115.63 | 5/10 |
+| Escape in middle | 582.84 | 313.19 | 116.88 | 10/10 |
+| Escape at end | 614.06 | 76.38 | 116.88 | 10/10 |
+| No escapes | 82.25 | 73.75 | 111.88 | 10/10 |
+| Frequent escapes | 234.31 | 234.69 | 570.00 | 5/10 |
+| Mixed Unicode | 650.88 | 253.38 | 96.25 | 10/10 |
+
+Each sample reads a detached `div` with 128 children 160 times. The table shows medians from ten alternating RV8 release pairs and five Chromium runs on an M1 Pro, macOS 26.5.1. Setup, final output checks and a mutation check run outside the timer. Final renderer RSS showed no clear change: the paired difference was +0.14 MiB at the median, ranging from −1.86 to +0.58 MiB.
+
+For the [innerHTML comparison](../conformance/readme.md#compare-synchronous-page-work), build [RV8 3d1f25d](https://github.com/softwarecorporation/rv8/commit/3d1f25d1a0b92e84b380e5962ce5bb079a32b9cf) with `experimental-indexeddb`, then apply only [the prefix change](https://github.com/softwarecorporation/servo/commit/08b248a8db37eef31e0fc7fbd837b07b553ef7c6) to its Servo pin and rebuild. The runner also checks raw text, unpaired surrogates and attribute escaping.
+
 ### Reading rendered text no longer allocates a list per subtree
 
 On a 400-row page, [collecting rendered text in tree order](https://github.com/softwarecorporation/servo/commit/04979c6609c4d686e0f616d37e844c9ba06508d3) reduced `innerText` time in every pair. The saving grew from **15% to 31%** when each row had eight nested spans instead of one. The `textContent` control did not show the same pattern.
