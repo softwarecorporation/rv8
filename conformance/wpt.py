@@ -606,6 +606,7 @@ DIALOG_REQUEST_CLOSE_MINIMUMS = {
     DIALOG + 'dialog-requestclose-recurse.html': 1,
 }
 
+RENDERED_TEXT = 'html/dom/elements/the-innertext-and-outertext-properties/'
 SMOKE_MINIMUMS = {
     **SMOKE_REFLECTION,
     **DIALOG_REQUEST_CLOSE_MINIMUMS,
@@ -615,10 +616,17 @@ SMOKE_MINIMUMS = {
     'WebCryptoAPI/getRandomValues.any.worker.html': 39,
     'WebCryptoAPI/rv8-random-view.any.html': 1,
     'WebCryptoAPI/rv8-random-view.any.worker.html': 1,
-    'html/dom/elements/the-innertext-and-outertext-properties/multiple-text-nodes.window.html': 1,
-    'html/dom/elements/the-innertext-and-outertext-properties/rv8-adjacent-whitespace.window.html': 7,
-    'html/dom/elements/the-innertext-and-outertext-properties/rv8-details-rendered-text.html': 4,
-    'html/dom/elements/the-innertext-and-outertext-properties/rv8-rendered-br.window.html': 12,
+    RENDERED_TEXT + 'dynamic-getter.html': 7,
+    RENDERED_TEXT + 'getter-first-letter-marker-multicol.html': 1,
+    RENDERED_TEXT + 'innertext-setter.html': 126,
+    RENDERED_TEXT + 'outertext-setter.html': 43,
+    **{f'{RENDERED_TEXT}innertext-with-white-spaces.html?white-space={space}{host}': 79
+       for host in ('', '&contenteditable=true', '&contenteditable=plaintext-only')
+       for space in ('normal', 'pre', 'pre-wrap')},
+    RENDERED_TEXT + 'multiple-text-nodes.window.html': 1,
+    RENDERED_TEXT + 'rv8-adjacent-whitespace.window.html': 7,
+    RENDERED_TEXT + 'rv8-details-rendered-text.html': 4,
+    RENDERED_TEXT + 'rv8-rendered-br.window.html': 12,
     'resize-observer/calculate-depth-for-node.html': 1,
     'resize-observer/change-layout-in-error.html': 1,
     'resize-observer/eventloop.html': 5,
