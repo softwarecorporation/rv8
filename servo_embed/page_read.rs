@@ -150,7 +150,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
 
   function textName(element, tag, item, raw) {
     var link = tag === 'a' && item.role === 'link' && element.hasAttribute('href');
-    if (link || item.role === 'tab' || (tag === 'button' && item.role === 'button')) {
+    if (link || item.role === 'tab' || ((tag === 'button' || tag === 'summary') && item.role === 'button')) {
       var svg = element.firstElementChild;
       if (svg && svg.localName === 'svg' && !svg.nextElementSibling) {
         var name = svgActionName(element, svg);
@@ -570,7 +570,7 @@ pub struct PageItem {
     /// After `aria-label`, image inputs use `alt`, `value`, `title`, then "Submit".
     /// Submit and reset inputs default to "Submit" and "Reset" only when `value` is absent.
     /// An unnamed button, summary or native link with a single visible image uses the image's name.
-    /// Buttons, native links and tabs can also use a sole visible SVG icon's label or direct title.
+    /// Buttons, summaries, native links and tabs can also use a sole visible SVG icon's label or direct title.
     /// A fieldset without an aria-label uses its first direct legend's visible text.
     /// An `li` with role `listitem` skips hidden text and nested lists in its fallback name.
     /// Native progress bars, meters, output statuses, selects, radios and checkboxes use

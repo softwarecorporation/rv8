@@ -2181,12 +2181,15 @@ mod tests {
             ]
         );
         renderer.navigate(concat!(
-            "data:text/html,<!doctype html><style>img{width:60px;height:20px}</style>",
+            "data:text/html,<!doctype html><style>img,svg{width:60px;height:20px}</style>",
             "<div role=group><details role=group><summary><img alt=Archive></summary>",
             "Private<button>Hidden</button></details></div>",
             "<details open><span>Body</span><summary>Show <span hidden>Private</span>",
             "<b>options</b></summary><summary>Other</summary><button>Shown</button>",
             "<details><summary>Inner</summary><button>Hidden</button></details></details>",
+            "<details><summary><svg aria-label='Shipping options'></svg></summary></details>",
+            "<details><summary><svg><title>Billing</title></svg></summary></details>",
+            "<details><summary><svg aria-hidden=true><title>Private</title></svg>Help</summary></details>",
             "<span id=account>Account settings</span>",
             "<details><summary aria-labelledby=account aria-label=Fallback>More</summary></details>"
         ))?;
@@ -2206,6 +2209,9 @@ mod tests {
                 ("button", "Show options"),
                 ("button", "Shown"),
                 ("button", "Inner"),
+                ("button", "Shipping options"),
+                ("button", "Billing"),
+                ("button", "Help"),
                 ("button", "Account settings"),
             ]
         );
