@@ -83,7 +83,13 @@ BLOB_URL_MINIMUMS = {
     'FileAPI/url/url-with-fetch.any.html': 16,
     'FileAPI/url/url-with-xhr.any.html': 14,
 }
+FORM_DATA_TESTS = {
+    'append': 7, 'constructor': 1, 'delete': 3, 'foreach': 4, 'get': 6,
+    'has': 3, 'iteration': 3, 'set-blob': 5, 'set': 7,
+}
+FORM_DATA_WORKERS = {f'xhr/formdata/{name}.any.worker.html': n for name, n in FORM_DATA_TESTS.items()}
 WORKER_MINIMUMS = {
+    **FORM_DATA_WORKERS,
     'dom/abort/AbortSignal.any.worker.html': 2,
     'dom/abort/abort-signal-any.any.worker.html': 14,
     'dom/abort/event.any.worker.html': 16,
@@ -2139,7 +2145,7 @@ SMOKE_MINIMUMS = {
     'webidl/ecmascript-binding/class-string-iterator-prototype-object.any.html': 5,
     'webidl/ecmascript-binding/default-iterator-object.html': 3,
     'webidl/ecmascript-binding/rv8-foreach-identity.html': 3,
-    'webidl/ecmascript-binding/rv8-live-iterator.html': 7,
+    'webidl/ecmascript-binding/rv8-live-iterator.html': 9,
     'webidl/ecmascript-binding/rv8-native-primitives.html': 11,
     'webidl/ecmascript-binding/rv8-string-arguments.html': 8,
     'webidl/ecmascript-binding/rv8-variadic.html': 4,
@@ -2153,11 +2159,16 @@ SMOKE_MINIMUMS = {
     'webmessaging/MessagePort_onmessage_start.any.html': 1,
     'webmessaging/rv8-detached-onmessage.any.html': 4,
     'webmessaging/rv8-detached-onmessage.any.worker.html': 4,
+    **FORM_DATA_WORKERS,
+    **{f'xhr/formdata/{name}.any.html': n for name, n in FORM_DATA_TESTS.items()},
+    'xhr/formdata/append-formelement.html': 8,
     'xhr/formdata/constructor-formelement.html': 1,
     'xhr/formdata/constructor-submitter.html': 9,
     'xhr/formdata/constructor-submitter-coordinate.html': 1,
-    'xhr/formdata/foreach.any.html': 4,
-    'xhr/formdata/iteration.any.html': 3,
+    'xhr/formdata/delete-formelement.html': 4,
+    'xhr/formdata/get-formelement.html': 6,
+    'xhr/formdata/has-formelement.html': 3,
+    'xhr/formdata/set-formelement.html': 8,
     'xhr/getallresponseheaders-cookies.htm': 1,
     'xhr/getallresponseheaders-status.htm': 1,
     'xhr/getresponseheader-case-insensitive.htm': 1,
@@ -3651,7 +3662,7 @@ def main():
     suites.add_argument('--blob-urls', action='store_const', dest='selection', const=BLOB_URL_MINIMUMS,
                         help='run Blob URL formatting, Fetch ranges, and Fetch and XHR lifetime tests')
     suites.add_argument('--workers', action='store_const', dest='selection', const=WORKER_MINIMUMS,
-                        help='run dedicated worker Blob URL, messaging, imports, structured clone and close tests')
+                        help='run dedicated worker FormData, Blob URL, messaging, imports, structured clone and close tests')
     suites.add_argument('--worker-microtasks', action='store_const', dest='selection',
                         const=WORKER_MICROTASK_MINIMUMS,
                         help='run queueMicrotask ordering and exception tests in dedicated workers')

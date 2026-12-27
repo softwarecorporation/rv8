@@ -268,7 +268,12 @@ Smoke includes those eight timer pages and runs `getRandomValues` in both
 environments. The offset-view check verifies the original buffer changes and
 the bytes on either side stay intact.
 
-`--workers` runs 193 checks on 24 pages. The smoke and worker suites each include
+`--workers` runs 234 checks on 34 pages. Smoke runs the same 39 `FormData`
+checks in a window and a dedicated worker. It also checks that replacing a
+name with `set()` preserves the first entry's position, removes later duplicates
+and keeps an iterator opened before the replacement in order.
+
+The smoke and worker suites each include
 116 `TextDecoder` checks from [WPT f004511](https://github.com/web-platform-tests/wpt/commit/f0045110fe5cd9736dbd4dee58ede80b0a753ef3).
 After a fatal streaming error, the next decode starts a new stream. These tests
 check discarded input, byte order marks and stateful encodings such as ISO-2022-JP.
