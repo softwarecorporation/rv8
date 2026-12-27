@@ -99,9 +99,15 @@ DOM_EXCEPTION_WORKERS = {
     'webidl/ecmascript-binding/es-exceptions/DOMException-stack-accessor.any.worker.html': 8,
     'webidl/ecmascript-binding/es-exceptions/rv8-domexception-name.any.worker.html': 1,
 }
+ENCODING_TESTS = {
+    'api-basics': 6, 'api-surrogates-utf8': 6,
+    'textencoder-utf16-surrogates': 7, 'textencoder-constructor-non-utf': 79,
+}
+ENCODING_WORKERS = {f'encoding/{name}.any.worker.html': n for name, n in ENCODING_TESTS.items()}
 WORKER_MINIMUMS = {
     **FORM_DATA_WORKERS,
     **DOM_EXCEPTION_WORKERS,
+    **ENCODING_WORKERS,
     'dom/abort/AbortSignal.any.worker.html': 2,
     'dom/abort/abort-signal-any.any.worker.html': 14,
     'dom/abort/event.any.worker.html': 16,
@@ -1556,12 +1562,10 @@ SMOKE_MINIMUMS = {
     'webidl/ecmascript-binding/observable-array-no-leak-of-internals.window.html': 1,
     'webidl/ecmascript-binding/observable-array-ownkeys.window.html': 1,
     'css/cssom/variable-names.html': 6,
-    'encoding/api-basics.any.html': 6,
-    'encoding/api-surrogates-utf8.any.html': 6,
+    **ENCODING_WORKERS,
+    **{f'encoding/{name}.any.html': n for name, n in ENCODING_TESTS.items()},
     'encoding/rv8-encode-into-prefix.any.html': 2,
     'encoding/textdecoder-utf16-surrogates.any.html': 10,
-    'encoding/textencoder-utf16-surrogates.any.html': 7,
-    'encoding/textencoder-constructor-non-utf.any.html': 79,
     'encoding/textdecoder-arguments.any.html': 4,
     'encoding/textdecoder-copy.any.html': 2,
     'encoding/textdecoder-fatal.any.html': 36,

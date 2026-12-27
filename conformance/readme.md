@@ -276,14 +276,19 @@ Smoke includes those eight timer pages and runs `getRandomValues` in both
 environments. The offset-view check verifies the original buffer changes and
 the bytes on either side stay intact.
 
-`--workers` runs 359 checks on 41 pages. The 125 `DOMException` checks cover
+`--workers` runs 457 checks on 45 pages. The 125 `DOMException` checks cover
 construction, constants, error identity, stack access, and names with lone
 surrogates. The window suite also tests a stack from `document.createElement()`,
 which workers lack.
-Smoke runs the same 39 `FormData`
-checks in a window and a dedicated worker. It also checks that replacing a
-name with `set()` preserves the first entry's position, removes later duplicates
-and keeps an iterator opened before the replacement in order.
+
+Smoke runs the same 98 encoding checks in a window and a dedicated worker.
+They cover default inputs, malformed UTF-16, and the difference between
+`TextDecoder`, which accepts encoding labels, and `TextEncoder`, which always
+produces UTF-8.
+
+Both environments also run the same 39 `FormData` checks. Smoke checks that
+`set()` preserves the first entry's position, removes later duplicates and
+keeps an iterator opened before the replacement in order.
 
 The smoke and worker suites each include
 116 `TextDecoder` checks from [WPT f004511](https://github.com/web-platform-tests/wpt/commit/f0045110fe5cd9736dbd4dee58ede80b0a753ef3).
