@@ -640,6 +640,7 @@ SMOKE_MINIMUMS = {
     'html/semantics/the-button-element/command-and-commandfor/command-reflection.html': 16,
     'html/semantics/the-button-element/command-and-commandfor/button-type-reflection.html': 27,
     'html/semantics/forms/the-form-element/form-autocomplete.html': 67,
+    'html/rendering/non-replaced-elements/tables/table-bgcolor-mutation.html': 1,
     'html/rendering/non-replaced-elements/tables/table-border-attributes-computed-style.html': 9,
     'html/semantics/tabular-data/the-table-element/table-rows.html': 5,
     'html/semantics/tabular-data/the-table-element/table-insertRow.html': 3,
