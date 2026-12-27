@@ -1557,6 +1557,7 @@ SMOKE_MINIMUMS = {
     'html/semantics/embedded-content/the-img-element/already-loaded-image-sync-width.html': 1,
     'html/semantics/embedded-content/the-img-element/update-src-complete.html': 1,
     'html/semantics/embedded-content/the-img-element/not-rendered-dimension-getter.html': 1,
+    'html/semantics/embedded-content/the-img-element/non-rendered-attribute-dimensions.html': 1,
     'html/semantics/embedded-content/the-audio-element/audio_constructor.html': 11,
     'html/obsolete/requirements-for-implementations/the-marquee-element-0/marquee-scrollamount.html': 3,
     'html/obsolete/requirements-for-implementations/the-marquee-element-0/marquee-scrolldelay.html': 4,
