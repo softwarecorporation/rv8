@@ -701,6 +701,7 @@ SMOKE_MINIMUMS = {
     'html/semantics/forms/the-fieldset-element/fieldset-willvalidate.html': 1,
     'html/semantics/selectors/pseudo-classes/valid-invalid-fieldset-disconnected.html': 2,
     'html/semantics/selectors/pseudo-classes/valid-invalid.html': 30,
+    'html/semantics/selectors/pseudo-classes/out-of-range-dynamic.html': 7,
     'html/semantics/selectors/pseudo-classes/readwrite-readonly.html': 25,
     'html/semantics/selectors/pseudo-classes/readwrite-readonly-type-change.html': 1,
     'html/editing/editing-0/contenteditable/contenteditable-enumerated-ascii-case-insensitive.html': 24,
