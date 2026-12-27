@@ -672,6 +672,7 @@ SMOKE_MINIMUMS = {
     'html/semantics/tabular-data/the-tr-element/insertCell.html': 7,
     'html/semantics/tabular-data/the-tr-element/deleteCell.html': 6,
     'html/semantics/tabular-data/attributes-common-to-td-and-th-elements/cellIndex.html': 6,
+    'html/semantics/tabular-data/attributes-common-to-td-and-th-elements/cell-index-order.html': 1,
     'html/semantics/tabular-data/the-tbody-element/deleteRow.html': 6,
     'html/semantics/tabular-data/the-tbody-element/insertRow.html': 6,
     'html/semantics/forms/the-meter-element/meter-leading-plus-sign.html': 12,
