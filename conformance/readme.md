@@ -476,12 +476,13 @@ The suite excludes whole pages rather than filtering individual subtests:
 
 ### DOM collections
 
-`--collections` runs 795 checks across 104 pages. `COLLECTION_MINIMUMS` lists
+`--collections` runs 809 checks across 115 pages. `COLLECTION_MINIMUMS` lists
 each page's minimum report size. The suite includes all testharness pages in
 `dom/collections` and `dom/lists`. It checks `classList` argument conversion,
 empty attributes added by `toggleAttribute`, exact UTF-16 tokens on 13 live
 lists, `blocking` tokens on link, script and style elements, live `getElementsByClassName`
-results after class and tree mutations, and `childNodes` while removing a tail
+results after class and tree mutations, tag and class lookups in foreign content,
+and `childNodes` while removing a tail
 past an earlier indexed read and then appending again. Duplicate IDs must stay
 in tree order after a first-match lookup in a document or shadow root. Live
 `getElementsByName` results must distinguish lone surrogates from U+FFFD.
