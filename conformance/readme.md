@@ -801,6 +801,22 @@ checks inherited properties, deletion, receiver identity and live mutations.
 `--smoke` verifies one round with no comparison. The full report shows page
 times and paired percentage changes, split by which RV8 build ran first.
 
+To [compare large class list writes](../docs/benchmarks.md#large-class-list-writes-preserve-token-order),
+run either command with release renderers:
+
+```sh
+python3 conformance/compare.py "$after" --token-writes --baseline "$before"
+python3 conformance/compare.py "$after" --token-writes --engines chromium webkit firefox
+```
+
+After four warmup pairs, each of 96 detached elements starts with 1,024
+classes. A 512-argument `add()` appends 256 new names among hits and
+duplicates. A 512-argument `remove()` drops 128 original and 128 new names
+among misses and duplicates. Page time includes checking the full class
+attribute after both writes on every element. Host time also includes setup,
+late invalid arguments that must leave the list unchanged without mutation
+records, and two no-op writes that must each queue a record.
+
 To [compare class token reads](../docs/benchmarks.md#small-class-lists-avoid-interning-long-queries),
 use Python 3.10 or newer. A single renderer runs the untimed checks. Use two
 release renderers for timing, or replace the second one with `chromium`:

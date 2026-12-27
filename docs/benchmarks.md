@@ -688,6 +688,12 @@ The [rendered text comparison](../conformance/readme.md#compare-synchronous-page
 
 All 192 timed batches matched the expected strings or widths. Both experimental builds incorrectly included a newline for two hidden `<br>` controls outside the timed workload. The separate line-break fix is covered by `rv8-rendered-br.window.html`. These timings exclude that fix and do not measure RSS or navigation.
 
+### Large class list writes preserve token order
+
+In a separate threshold sweep on an M1 Pro running macOS 26.5.1, the candidate beat the baseline in all 272 paired samples at or above 256 existing tokens and 128 arguments (34 cases, eight pairs each). For 12 add/remove cycles on one detached element with 4,096 initial classes and 2,048 arguments per call, median page time fell from 65.30 to 4.24 ms. The candidate uses a temporary set for membership and keeps the vector in DOM order.
+
+The [cross-engine workload](../conformance/readme.md#compare-synchronous-page-work) uses `--token-writes` to mix new, existing, repeated and missing names in the same batch. Its page timer includes exact attribute checks after each write. Compare results within this workload, separately from the sweep. Neither measures layout or paint.
+
 ### Small class lists avoid interning long queries
 
 On lists of six or eight classes, `classList.contains()` took **15–23% less time** for long names. All 48 paired comparisons improved across first hits, last hits and misses. The engine compares strings directly when the query exceeds seven bytes and the list has at most eight tokens. Short names already fit inline, and larger lists still compare interned names.

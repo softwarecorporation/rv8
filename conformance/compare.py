@@ -374,6 +374,62 @@ def token_reads(evaluate, warmup=False):
     return page_ms, elapsed
 
 
+def token_writes(evaluate, warmup=False):
+    count = 4 if warmup else 96
+    start = time.perf_counter()
+    result = evaluate('''(count => {
+        const base = Array.from({length: 1024}, (_, i) => 'a' + i);
+        const extra = Array.from({length: 256}, (_, i) => 'b' + (255 - i));
+        const add = [], remove = [];
+        for (let i = 0; i < 128; ++i) {
+            add.push(extra[2*i], base[1023-i], extra[2*i+1], extra[2*i]);
+            remove.push(base[8*i], 'missing' + i, extra[2*i], base[8*i]);
+        }
+        const initial = base.join(' ');
+        const added = base.concat(extra).join(' ');
+        const kept = base.filter((_, i) => i % 8 !== 0).concat(extra.filter((_, i) => i % 2));
+        const final = kept.join(' ');
+        const nodes = Array.from({length: count}, () => {
+            const node = document.createElement('div');
+            node.className = initial;
+            return node;
+        });
+        const lists = nodes.map(node => node.classList);
+        let matches = 0;
+        const start = performance.now();
+        for (let i = 0; i < count; ++i) {
+            lists[i].add(...add);
+            matches += nodes[i].getAttribute('class') === added;
+            lists[i].remove(...remove);
+            matches += nodes[i].getAttribute('class') === final;
+        }
+        const ms = performance.now() - start;
+        const node = nodes[0], list = lists[0];
+        const observer = new MutationObserver(() => {});
+        observer.observe(node, {attributes: true, attributeOldValue: true});
+        for (const [method, args, bad, error] of [['add', add, '', 'SyntaxError'],
+                                                  ['remove', kept.slice(0, 512), 'x y', 'InvalidCharacterError']]) {
+            let thrown;
+            try { list[method](...args, bad); } catch (e) { thrown = e.name; }
+            if (thrown !== error || observer.takeRecords().length || node.className !== final ||
+                list.length !== kept.length || !kept.every((name, i) => list.item(i) === name))
+                throw Error('non-atomic classList.' + method);
+        }
+        list.add(...kept.slice(0, 512));
+        list.remove(...extra.filter((_, i) => i % 2 === 0));
+        const records = observer.takeRecords();
+        observer.disconnect();
+        if (records.length !== 2 || records.some(r => r.attributeName !== 'class' || r.oldValue !== final) ||
+            node.className !== final) throw Error('incorrect class mutation records');
+        return JSON.stringify([ms, matches]);
+    })(''' + str(count) + ')')
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, matches = json.loads(result)
+    if matches != count * 2 or not 0 <= page_ms < float('inf') or (not warmup and page_ms == 0):
+        raise RuntimeError(f'invalid token writes: {result}')
+    return page_ms, elapsed
+
+
 def token_noops(evaluate, warmup=False):
     count = 256 if warmup else 8192
     start = time.perf_counter()
@@ -7205,6 +7261,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'list-properties': ('50,000 distinct missing NodeList names and 50,000 length reads', list_properties),
         'child-growth': ('4,096 appends with live childNodes tail, midpoint, bounds and length checks', child_growth),
         'token-reads': ('16,384 checked length, item and alternating hit/miss contains calls on a live 256-token class list', token_reads),
+        'token-writes': ('96 detached 1,024-token lists, each with a checked 512-argument add and remove', token_writes),
         'token-noops': ('8,192 checked forced-toggle pairs and absent replacements on 256 tokens, with mutation record controls', token_noops),
         'sparse-iterator': ('128 bidirectional SHOW_TEXT scans across 8,192 elements with 32 text nodes, checking 8,192 identities and 256 ends', sparse_iterator),
         'collection-names': ('32,768 namedItem hits and misses on 1,024 live children with 32 ID changes', collection_names),
@@ -7411,6 +7468,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'evaluations': '20 sequential calls',
               'sparse-iterator': 'four checked cycles on a separate tree',
               'token-reads': '256 checked iterations on a separate element',
+              'token-writes': 'four checked add/remove pairs on separate elements',
               'token-noops': '256 checked iterations on a separate element',
               **dict.fromkeys(COLLECTION_KEYS, 'two checked warmup calls on a separate collection of the same size'),
               'collection-ends': '32 checked inward reads and length checks on a separate detached fixture, with full bounds and mutation controls',
@@ -7600,6 +7658,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         page_label, host_label = 'page edits and height checks', 'host including construction, layout and cleanup'
     elif workload == 'receiver-pool':
         page_label, host_label = 'page identity reads and checks', 'host including setup and reparenting'
+    elif workload == 'token-writes':
+        page_label, host_label = 'page token writes and order checks', 'host including setup and mutation controls'
     elif workload == 'token-noops':
         page_label, host_label = 'page token no-ops and checks', 'host including setup and mutation controls'
     elif workload == 'token-reads':
@@ -7769,7 +7829,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                     evaluations(evaluate, 20)
                 elif workload in COLLECTION_KEYS:
                     measure(evaluate, warmup=True)
-                elif workload in ('token-noops', 'token-reads', 'sparse-iterator', 'collection-ends', 'collection-attributes', 'radio-selection', 'meter-updates', 'meter-clamped', 'table-section-rows', 'table-section-rows-retained', 'matrix-dictionary', 'slot-flatten', 'slot-wide', 'slot-bulk', 'caret-rects'):
+                elif workload in ('token-noops', 'token-reads', 'token-writes', 'sparse-iterator', 'collection-ends', 'collection-attributes', 'radio-selection', 'meter-updates', 'meter-clamped', 'table-section-rows', 'table-section-rows-retained', 'matrix-dictionary', 'slot-flatten', 'slot-wide', 'slot-bulk', 'caret-rects'):
                     measure(evaluate, warmup=True)
                 elif workload == 'manual-slots':
                     manual_slots(evaluate, warmup=True)
@@ -8025,6 +8085,8 @@ if __name__ == '__main__':
     for key, (n, mode, reads) in COLLECTION_KEYS.items():
         workloads.add_argument('--' + key, dest='workload', action='store_const', const=key,
                                help=f'check {reads:,} HTMLCollection ownKeys calls on {n:,} children ({mode})')
+    workloads.add_argument('--token-writes', dest='workload', action='store_const', const='token-writes',
+                           help='check mixed 512-argument classList.add and remove calls on 96 detached elements')
     workloads.add_argument('--token-noops', dest='workload', action='store_const', const='token-noops',
                            help='check forced toggle and absent replace without writing a live class list')
     workloads.add_argument('--token-reads', dest='workload', action='store_const', const='token-reads',
