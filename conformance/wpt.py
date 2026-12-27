@@ -2577,7 +2577,7 @@ COLLECTION_MINIMUMS = {
     'dom/nodes/NodeList-Iterable.html': 8,
     'dom/nodes/NodeList-live-mutations.window.html': 4,
     'dom/nodes/SameObject-collections.window.html': 7,
-    'dom/nodes/rv8-child-nodes.window.html': 1,
+    'dom/nodes/rv8-child-nodes.window.html': 3,
     'dom/nodes/rv8-fieldset-upgrade.window.html': 1,
     'dom/nodes/rv8-getElementById-order.window.html': 2,
     'dom/nodes/rv8-getElementsByName-utf16.window.html': 4,

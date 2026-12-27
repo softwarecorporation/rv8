@@ -501,7 +501,9 @@ The suite excludes whole pages rather than filtering individual subtests:
 
 ### DOM collections
 
-`--collections` runs 1,009 checks across 138 pages. It covers named option lookup,
+`--collections` runs 1,011 checks across 138 pages. Two cases hold a live
+`childNodes` list across `moveBefore()` within one parent or between parents.
+The suite also covers named option lookup,
 selection after inserting groups of options, indexed attribute writes without
 legacy mutation events, and tag lookups after caption changes, across shadow
 boundaries and in parsed SVG and MathML.
