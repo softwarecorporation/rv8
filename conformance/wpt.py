@@ -689,6 +689,7 @@ SMOKE_MINIMUMS = {
     'html/semantics/forms/resetting-a-form/reset-form.html': 12,
     'html/semantics/forms/resetting-a-form/reset-form-event-realm.html': 1,
     'html/semantics/forms/resetting-a-form/rv8-reset-order.html': 9,
+    'html/semantics/forms/the-select-element/rv8/placeholder-validity.html': 17,
     'html/semantics/forms/constraints/form-validation-checkValidity.html': 130,
     'html/semantics/forms/constraints/form-validation-reportValidity.html': 130,
     'html/semantics/forms/constraints/form-validation-validate.html': 8,
