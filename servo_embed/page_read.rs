@@ -111,7 +111,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
   }
 
   // Only direct text: a wrapping label also contains the changing result.
-  function outputName(element) {
+  function labelName(element, status) {
     var refs = element.getAttribute('aria-labelledby') || '';
     if (refs.length > 512) return '';
     var ids = clean(refs).split(' ', 9);
@@ -122,6 +122,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
       if (ref && !labels.includes(ref)) labels.push(ref);
     }
     if (!labels.length) {
+      if (!status) return '';
       var name = clean((element.getAttribute('aria-label') || '').slice(0, 512));
       if (name) return truncate(name);
       labels = element.labels;
@@ -135,9 +136,11 @@ pub const SCRIPT: &str = r#"function (width, height) {
           insideEditor(label) ||
           !Element.prototype.checkVisibility.call(label, {visibilityProperty: true}) ||
           getComputedStyle(label).contentVisibility === 'hidden') continue;
+      // Heading text split by comments still forms one word. Separate IDREFs.
+      if (!status) text += ' ';
       for (var node = label.firstChild; node && left; node = node.nextSibling) {
         --left;
-        if (node.nodeType === 3) text += ' ' + node.nodeValue.slice(0, 256);
+        if (node.nodeType === 3) text += (status ? ' ' : '') + node.nodeValue.slice(0, 256);
       }
     }
     return truncate(clean(text));
@@ -217,8 +220,10 @@ pub const SCRIPT: &str = r#"function (width, height) {
   function addItem(element, tag, role) {
     var landmark = role === 'navigation' || role === 'main';
     var status = tag === 'output' && role === 'status';
+    var heading = role === 'heading' && /^h[1-6]$/.test(tag);
     if ((landmark || status) && items.length + deferred.length >= MAX) return;
     if (status && (insideEditor(element) || element.closest('[hidden], [aria-hidden="true" i]'))) return;
+    if (heading && element.closest('[aria-hidden="true" i]')) return;
     var rect = element.getBoundingClientRect();
     // DOMRect fields cross into the engine. Read each at most once and
     // reject empty or below-viewport boxes before fetching the rest.
@@ -247,9 +252,10 @@ pub const SCRIPT: &str = r#"function (width, height) {
     var item = {
       role: role,
       // The host decodes JSON strings into UTF-8, including page-supplied labels.
-      name: status ? outputName(element).toWellFormed() :
+      name: status ? labelName(element, true).toWellFormed() :
         landmark ? clean(element.getAttribute('aria-label')).toWellFormed() :
-        nameOf(element, tag)?.toWellFormed(),
+        ((heading && element.hasAttribute('aria-labelledby') && labelName(element, false)) ||
+          nameOf(element, tag))?.toWellFormed(),
       tag: tag,
       x: x,
       y: y,
@@ -261,6 +267,11 @@ pub const SCRIPT: &str = r#"function (width, height) {
     if (landmark || status) deferred.push({index: items.length + deferred.length, item: item});
     else items.push(item);
     return item;
+  }
+
+  function appendText(collector, node) {
+    if (collector.text.length <= 200)
+      collector.text = (collector.text + node.nodeValue).replace(/\s+/g, ' ').trimStart().slice(0, 201);
   }
 
   function visit(element, shadow, naming, scan, collector) {
@@ -291,15 +302,18 @@ pub const SCRIPT: &str = r#"function (width, height) {
     // fallback. Check that text separately without emitting it as controls.
     var checkOnly = scan || host || !!assigned?.length;
     // A nested list describes its own rows, not the enclosing item's label.
-    if (collector?.row && (tag === 'ol' || tag === 'ul' || role === 'list')) collector = null;
+    if ((collector?.row || collector?.outer?.row) && (tag === 'ol' || tag === 'ul' || role === 'list')) collector = null;
     var row = tag === 'li' && role === 'listitem';
     // Only finish the last item's own name. Ancestors must still stop at MAX.
     var finish = items.length === MAX && (item ? item.name === undefined || group : naming);
     if (finish && host) sensitive = true;
-    var collectName = item && item.name === undefined && (row || range);
+    var heading = item && role === 'heading' && /^h[1-6]$/.test(tag);
+    var collectName = item && item.name === undefined && (row || range || heading);
     var nested = finish && item && !group && element.firstElementChild;
     var visibleText = nested || (item && tag === 'summary' && role === 'button' && item.name === undefined && element.firstElementChild);
-    if (collectName || visibleText) collector = {row: row, text: ''};
+    if (collectName || visibleText) collector = {
+      row: row, text: '', heading: heading, outer: heading && !collector?.heading ? collector : null
+    };
     if (collector && (checkOnly || sensitive || element.hasAttribute('hidden') ||
         clean(element.getAttribute('aria-hidden')).toLowerCase() === 'true')) collector = null;
     // A contents wrapper has no box. A hidden box suppresses its own text,
@@ -310,14 +324,24 @@ pub const SCRIPT: &str = r#"function (width, height) {
       if (style.display !== 'contents' && (!Element.prototype.checkVisibility.call(element) ||
           (style.display !== 'inline' && style.contentVisibility === 'hidden'))) collector = null;
       directText = style.visibility === 'visible';
+      // Keep the enclosing row or legend on its original visible-text path.
+      if (collector?.heading && directText && (tag === 'button' || tag === 'a')) {
+        var labelText = clean((element.getAttribute('aria-label') || '').slice(0, 512));
+        if (labelText) {
+          collector.text = (clean(collector.text + ' ' + labelText) + ' ').slice(0, 201);
+          collector = collector.outer;
+        }
+      }
     }
     for (var child = collector ? element.firstChild : element.firstElementChild; child && (items.length < MAX || finish);
          child = collector ? child.nextSibling : child.nextElementSibling) {
       if (finish && (sensitive || labelNodesLeft-- <= 0)) break;
       if (checkOnly && (!naming || sensitive)) break;
       if (collector && child.nodeType !== 1) {
-        if (directText && child.nodeType === 3 && collector.text.length <= 200)
-          collector.text = (collector.text + child.nodeValue).replace(/\s+/g, ' ').trimStart().slice(0, 201);
+        if (directText && child.nodeType === 3) {
+          appendText(collector, child);
+          if (collector.outer) appendText(collector.outer, child);
+        }
         continue;
       }
       if (finish && group && child.tagName !== 'LEGEND') continue;
@@ -397,6 +421,7 @@ pub struct PageItem {
     /// An `li` with role `listitem` skips hidden text and nested lists in its fallback name.
     /// Native progress and meter controls use only their aria-label, never their value.
     /// Output statuses use direct visible aria-labelledby text, aria-label or native label text.
+    /// Native headings prefer direct visible aria-labelledby text, then aria-label and visible contents.
     /// Navigation and main landmarks use only their aria-label, never their contents.
     pub name: String,
     /// The tag name, in lower case.

@@ -2415,6 +2415,38 @@ mod tests {
         assert_eq!(read.items[498].path, "output:499");
         assert_eq!(read.items[499].name, "Save");
 
+        // Heading references share the output budget, not its wrapping-label spacing.
+        renderer.evaluate_script_sync(r#"(() => {
+            document.body.innerHTML = `<style>*{margin:0;font:16px/20px sans-serif}</style>
+                <hgroup><h1>Daily<span aria-hidden=true> star</span></h1><p>Edition</p></hgroup>
+                <span id=a>Mar<!--split-->kets</span><span id=b>Asia</span><span hidden id=c>Private</span>
+                <h2 aria-labelledby='b c a b' aria-label=Other>Title</h2>
+                <h3 aria-labelledby=c aria-label=Fallback>Text</h3>
+                <h4 aria-hidden=true>Duplicate</h4><div aria-hidden=true><h5>Mirror</h5></div>
+                <h2><a href='/oil'>Oil</a> <button aria-label=Save>+</button><span hidden>Draft</span></h2>
+                <output aria-labelledby=a>21</output><output aria-labelledby=c aria-label=Other>22</output>
+                <ul><li role=listitem><h2>News<span hidden>Draft</span></h2><ul><li>Extra</li></ul></li></ul>
+                <fieldset><legend><h3>Region<button aria-label=Edit>+</button></h3></legend>
+                <legend>Later</legend></fieldset>`;
+        })()"#)?;
+        let read = renderer.read_page()?;
+        let names: Vec<_> = read.items.iter().map(|i| (i.role.as_str(), i.name.as_str())).collect();
+        assert_eq!(names, [
+            ("heading", "Daily"), ("heading", "Asia Markets"), ("heading", "Fallback"),
+            ("heading", "Oil Save"), ("link", "Oil"), ("button", "Save"),
+            ("status", "Mar kets"), ("status", ""), ("listitem", "News"), ("heading", "News"),
+            ("group", "Region+"), ("heading", "Region Edit"), ("button", "Edit"),
+        ]);
+        renderer.evaluate_script_sync(r#"(() => {
+            document.body.innerHTML = '<style>button{position:fixed;top:0;left:0}</style>' +
+                '<button>First</button>'.repeat(499) +
+                '<h2>Last<span hidden>Private</span> <button aria-label=Save>+</button></h2><h2>Extra</h2>';
+            document.body.lastElementChild.getBoundingClientRect = () => { throw Error('past limit'); };
+        })()"#)?;
+        let read = renderer.read_page()?;
+        assert_eq!(read.items.len(), 500);
+        assert_eq!(read.items[499].name, "Last Save");
+
         // Finish a nested label at the read limit without scanning the next control.
         renderer.evaluate_script_sync(r#"(() => {
             document.body.innerHTML = '<style>button{position:fixed;top:0;left:0}</style>' +
