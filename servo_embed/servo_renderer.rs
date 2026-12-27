@@ -2072,6 +2072,33 @@ mod tests {
             .collect();
         assert_eq!(names, ["Archive", "Delete", "Save", "", ""]);
         renderer.navigate(concat!(
+            "data:text/html,<!doctype html><style>input{width:48px;height:24px}</style>",
+            "<input type=image alt='Send  now' title=Hint value=Code>",
+            "<input type=image title=Hint value=Code><input type=image value=Go>",
+            "<input type=image alt='' title=Hint><input type=image aria-label=Save alt=Disk>",
+            "<input type=image><input type=submit alt=Ignored value=Post>",
+            "<input type=password alt=Ignored title=Ignored value=Private>"
+        ))?;
+        let read = renderer.read_page()?;
+        let controls: Vec<_> = read
+            .items
+            .iter()
+            .map(|item| (item.role.as_str(), item.name.as_str()))
+            .collect();
+        assert_eq!(
+            controls,
+            [
+                ("button", "Send now"),
+                ("button", "Code"),
+                ("button", "Go"),
+                ("button", "Hint"),
+                ("button", "Save"),
+                ("button", "Submit"),
+                ("button", "Post"),
+                ("textbox", ""),
+            ]
+        );
+        renderer.navigate(concat!(
             "data:text/html,<!doctype html><select><option>A</option></select>",
             "<select multiple><option>B</option></select>",
             "<select size=2><option>C</option></select>",

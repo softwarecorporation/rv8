@@ -60,6 +60,10 @@ pub const SCRIPT: &str = r#"function (width, height) {
     if (name) return name;
     if (tag === 'img') return clean(element.getAttribute('alt'));
     if (tag === 'input') {
+      if (element.type === 'image') {
+        return clean(element.getAttribute('alt')) || clean(element.getAttribute('value')) ||
+          clean(element.getAttribute('title')) || 'Submit';
+      }
       if (BUTTON_TYPES[element.type]) return clean(element.value);
       return clean(element.getAttribute('placeholder'));
     }
@@ -272,6 +276,7 @@ pub struct PageItem {
     /// What a person can read as the element's name: its `aria-label`, else
     /// the text of an input button or the placeholder of another input, else
     /// a textarea's placeholder, the `alt` text of an image, else text outside editors.
+    /// After `aria-label`, image inputs use `alt`, `value`, `title`, then "Submit".
     /// An unnamed button with a single visible image uses the image's name.
     pub name: String,
     /// The tag name, in lower case.
