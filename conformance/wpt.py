@@ -1675,6 +1675,7 @@ SMOKE_MINIMUMS = {
     'html/webappapis/dynamic-markup-insertion/html-unsafe-methods/Document-parseHTMLUnsafe-style-attribute.html': 4,
     'html/webappapis/dynamic-markup-insertion/html-unsafe-methods/Document-parseHTMLUnsafe-url.html': 6,
     'html/webappapis/dynamic-markup-insertion/html-unsafe-methods/Document-parseHTMLUnsafe-url-base.html': 6,
+    'domparsing/createContextualFragment.html': 35,
     'domparsing/DOMParser-parseFromString-html.html': 10,
     'domparsing/DOMParser-parseFromString-encoding.html': 4,
     'domparsing/DOMParser-parseFromString-stylesheets.html': 6,
