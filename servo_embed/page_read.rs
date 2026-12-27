@@ -24,6 +24,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
     if (role) return String(role).trim().toLowerCase().toWellFormed();
     if (tag === 'a') return element.hasAttribute('href') ? 'link' : '';
     if (tag === 'button') return 'button';
+    if (tag === 'fieldset') return 'group';
     if (tag === 'summary' && element.matches('details > summary:first-of-type')) return 'button';
     if (tag === 'textarea') return 'textbox';
     if (tag === 'select') return element.multiple || element.size > 1 ? 'listbox' : 'combobox';
@@ -86,6 +87,10 @@ pub const SCRIPT: &str = r#"function (width, height) {
         text = nameOf(image, 'img');
       }
     }
+    return truncate(text);
+  }
+
+  function truncate(text) {
     return text.slice(0, text.codePointAt(199) > 0xffff ? 199 : 200);
   }
 
@@ -198,7 +203,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
     return items[items.length - 1];
   }
 
-  function visit(element, shadow, naming, scan) {
+  function visit(element, shadow, naming, scan, legend) {
     if (scan && checked?.has(element)) return checked.get(element);
     branch.push(element);
     var sensitive = false;
@@ -207,6 +212,8 @@ pub const SCRIPT: &str = r#"function (width, height) {
       sensitive = naming && (tag === 'textarea' || tag === 'datalist' || tag === 'option' || editor(element));
       var role = !scan && roleOf(element, tag);
       var item = role && addItem(element, tag, role);
+      var group = item && tag === 'fieldset' && item.name === undefined;
+      if (group) item.name = '';
       if (item && item.name === undefined) naming = true;
       // Both the disclosure and its ancestors would copy the collapsed body.
       if (naming && tag === 'details' && !element.hasAttribute('open')) sensitive = true;
@@ -220,10 +227,24 @@ pub const SCRIPT: &str = r#"function (width, height) {
     // Names use DOM textContent, including unassigned children and replaced
     // fallback. Check that text separately without emitting it as controls.
     var checkOnly = scan || host || !!assigned?.length;
-    for (var child = element.firstElementChild; child && items.length < MAX;
-         child = child.nextElementSibling) {
+    // Collect visible text during the legend's own visit, never from the fieldset.
+    if (legend && (items.length >= MAX || checkOnly || sensitive || element.hasAttribute('hidden') ||
+        clean(element.getAttribute('aria-hidden')).toLowerCase() === 'true' ||
+        !Element.prototype.checkVisibility.call(element, {visibilityProperty: true}))) legend = null;
+    for (var child = legend ? element.firstChild : element.firstElementChild; child && items.length < MAX;
+         child = legend ? child.nextSibling : child.nextElementSibling) {
       if (checkOnly && (!naming || sensitive)) break;
-      if (visit(child, false, naming && !sensitive, checkOnly)) sensitive = true;
+      if (legend && child.nodeType !== 1) {
+        if (child.nodeType === 3 && legend.text.length <= 200)
+          legend.text = (legend.text + child.nodeValue).replace(/\s+/g, ' ').trimStart().slice(0, 201);
+        continue;
+      }
+      if (group && child.tagName === 'LEGEND') {
+        group = false;
+        var label = insideEditor(child) ? null : {text: ''};
+        if (visit(child, false, true, checkOnly, label)) sensitive = true;
+        else if (label && items.length < MAX) item.name = truncate(label.text.trim()).toWellFormed();
+      } else if (visit(child, false, naming && !sensitive, checkOnly, legend)) sensitive = true;
     }
     if (host) {
       if (naming && !sensitive) {
@@ -273,13 +294,14 @@ pub const SCRIPT: &str = r#"function (width, height) {
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct PageItem {
     /// `link`, `button`, `textbox`, `checkbox`, `radio`, `combobox`, `listbox`,
-    /// `heading` or `img`, or the element's `role` attribute.
+    /// `heading`, `group` or `img`, or the element's `role` attribute.
     pub role: String,
     /// What a person can read as the element's name: its `aria-label`, else
     /// the text of an input button or the placeholder of another input, else
     /// a textarea's placeholder, the `alt` text of an image, else text outside editors.
     /// After `aria-label`, image inputs use `alt`, `value`, `title`, then "Submit".
     /// An unnamed button or summary with a single visible image uses the image's name.
+    /// A fieldset without an aria-label uses its first direct legend's visible text.
     pub name: String,
     /// The tag name, in lower case.
     pub tag: String,

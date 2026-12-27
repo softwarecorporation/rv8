@@ -2192,6 +2192,17 @@ mod tests {
         );
         renderer.evaluate_script_sync("document.querySelector('datalist').remove()")?;
         assert_eq!(renderer.read_page()?.items[0].role, "textbox");
+        renderer.navigate(concat!(
+            "data:text/html,<!doctype html><fieldset disabled><legend>Outer <b>zone</b></legend>",
+            "<fieldset role=group><legend>Inner<span hidden>Private</span></legend><button>Go</button></fieldset>",
+            "<legend>Later</legend></fieldset><fieldset aria-label=Label><legend>Other</legend></fieldset>",
+            "<fieldset><legend>Draft<span contenteditable>Private</span></legend></fieldset>"
+        ))?;
+        let read = renderer.read_page()?;
+        let controls: Vec<_> = read.items.iter().map(|i| (i.role.as_str(), i.name.as_str())).collect();
+        assert_eq!(controls, [
+            ("group", "Outer zone"), ("group", "Inner"), ("button", "Go"), ("group", "Label"), ("group", ""),
+        ]);
         Ok(())
     }
 
@@ -2270,6 +2281,7 @@ mod tests {
             ("Fallback", "section:1/#shadow-root/slot:2/button:1"),
             ("Shown", "div:1/button:2"),
             ("Group", "form:1"),
+            ("", "form:1/fieldset:1"),
             ("Once", "form:1/fieldset:1/button:1"),
         ]);
 
