@@ -324,6 +324,11 @@ pub const SCRIPT: &str = r#"function (width, height) {
     return {x, y, width: w, height: h};
   }
 
+  function menuItem(tag, role) {
+    return (role === 'menuitem' || role === 'menuitemcheckbox' || role === 'menuitemradio') &&
+      /^(div|li|span|button|a)$/.test(tag);
+  }
+
   function addItem(element, tag, role) {
     var landmark = role === 'navigation' || role === 'main';
     var result = (tag === 'output' && role === 'status') ||
@@ -332,7 +337,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
     var action = (role === 'button' && (tag === 'summary' || tag === 'button' ||
       (tag === 'input' && BUTTON_TYPES[element.type]))) ||
       (role === 'link' && tag === 'a' && element.hasAttribute('href')) ||
-      (role === 'switch' && /^(div|span|button)$/.test(tag));
+      (role === 'switch' && /^(div|span|button)$/.test(tag)) || menuItem(tag, role);
     if ((landmark || result) && items.length + deferred.length >= MAX) return;
     if (result && (insideEditor(element) || element.closest('[hidden], [aria-hidden="true" i]'))) return;
     if (heading && element.closest('[aria-hidden="true" i]')) return;
@@ -399,19 +404,22 @@ pub const SCRIPT: &str = r#"function (width, height) {
     // A nested list describes its own rows, not the enclosing item's label.
     if ((collector?.row || collector?.outer?.row) && (tag === 'ol' || tag === 'ul' || role === 'list')) collector = null;
     var row = tag === 'li' && role === 'listitem';
+    // A submenu names its own commands, not the item that opens it.
+    if (role === 'menu' && collector?.menu) collector = collector.outer;
     // Only finish the last item's own name. Ancestors must still stop at MAX.
     var finish = items.length === MAX && (item ? item.name === undefined || group : naming);
     if (finish && host) sensitive = true;
     var heading = item && role === 'heading' && /^h[1-6]$/.test(tag);
     var option = role === 'option' && /^(div|li|span)$/.test(tag);
     var toggle = role === 'switch' && /^(div|span|button)$/.test(tag);
-    var collectName = item && item.name === undefined && (row || range || heading || option || toggle);
+    var menu = item && menuItem(tag, role);
+    var collectName = item && item.name === undefined && (row || range || heading || option || toggle || menu);
     var nested = finish && item && !group && element.firstElementChild;
     var visibleText = nested || (item && (role === 'tab' || (tag === 'summary' && role === 'button')) &&
       item.name === undefined && element.firstElementChild);
     if (collectName || visibleText) collector = {
-      row: row, text: '', heading: heading,
-      outer: (heading && !collector?.heading) || role === 'tab' || option || toggle ? collector : null
+      row: row, text: '', heading: heading, menu: menu,
+      outer: (heading && !collector?.heading) || role === 'tab' || option || toggle || menu ? collector : null
     };
     if (collector && (checkOnly || sensitive || element.hasAttribute('hidden') ||
         clean(element.getAttribute('aria-hidden')).toLowerCase() === 'true')) collector = null;
@@ -536,6 +544,8 @@ pub struct PageItem {
     /// Panels can use a reported tab's name. Only tabs fall back to their contents.
     /// Switches on div, span and button prefer visible references, then aria-label,
     /// then their visible contents.
+    /// Menu items (including checkbox and radio items) on div, li, span, button and a
+    /// use the same priority, excluding nested menus from their visible contents.
     /// ARIA options and groups on div, li and span prefer visible references, then
     /// aria-label. Only options fall back to visible text within the element.
     /// Navigation and main landmarks prefer direct visible aria-labelledby text from
