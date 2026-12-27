@@ -2603,6 +2603,12 @@ STORAGE_PROPERTY_MINIMUMS = {
 }
 TYPED_INPUT_MINIMUMS = {
     'css/selectors/invalidation/user-valid-user-invalid.html': 1,
+    **{f'editing/other/insertparagraph-in-child-of-{tag}.tentative.html?designMode={mode}&white-space={space}': 9
+       for tag in ('html', 'head') for mode in ('off', 'on')
+       for space in ('normal', 'pre', 'pre-line', 'pre-wrap')},
+    # Body scripts still split. Include both execCommand calls before each innerHTML check.
+    'editing/run/insertparagraph.html?1007-1010': 4,
+    'editing/run/insertparagraph.html?1023-1026': 4,
     'editing/other/printable-key-default.html': 8,
     'editing/other/delete-key-default.html': 10,
     'editing/other/restyle-textcontrol-during-beforeinput.html': 2,
@@ -2858,17 +2864,34 @@ INPUT_DRIVER = rb'''
 test_driver_internal.in_automation = true;
 // A keydown listener can start the next action before the previous keyup.
 window.__rv8_inputs = [];
-function rv8Input(element, command) {
-    if (element.ownerDocument !== document || !element.isConnected)
+function checkTarget(element) {
+    if (!(element instanceof Element) || element.ownerDocument !== document || !element.isConnected)
         throw Error('Expected an input target in the current document');
-    return new Promise(resolve => window.__rv8_inputs.push({command, resolve}));
+}
+function rv8Input(element, command) {
+    checkTarget(element);
+    if (window === top)
+        return new Promise(resolve => window.__rv8_inputs.push({command, resolve}));
+    // Keyboard input follows native focus. Child click coordinates are not top-level coordinates.
+    function checkFrame() {
+        if (parent !== top || !frameElement || frameElement.contentDocument !== document ||
+            top.document.activeElement !== frameElement || !document.hasFocus() ||
+            (command.startsWith('keys:') && document.activeElement !== element) ||
+            !(command.startsWith('keys:') || command.startsWith('actions:')))
+            throw Error('Expected keyboard input in the focused same-origin frame');
+    }
+    checkFrame();
+    return new Promise(resolve => top.__rv8_inputs.push({
+        get command() { checkFrame(); return command; }, resolve
+    }));
 }
 test_driver_internal.click = async (element, {x, y}) => {
     if (!Number.isFinite(x) || !Number.isFinite(y)) throw Error('Invalid click coordinates');
     return rv8Input(element, 'click:' + JSON.stringify([x, y]));
 };
 test_driver_internal.send_keys = async (element, keys) => {
-    if (!/^[ -~\uE003\uE004\uE007\uE017]+$/.test(keys)) throw Error('Expected printable ASCII, Tab, Enter, Backspace or Delete');
+    checkTarget(element);
+    if (typeof keys !== 'string' || !/^[ -~\uE003\uE004\uE007\uE017]+$/.test(keys)) throw Error('Expected printable ASCII, Tab, Enter, Backspace or Delete');
     element.focus();
     if (document.activeElement !== element) throw Error('Key target did not receive focus');
     return rv8Input(element, 'keys:' + keys);
@@ -2882,7 +2905,7 @@ test_driver_internal.action_sequence = async (sources, context) => {
         throw Error('Expected one keyboard and its tick source in the current document');
     const names = new Map([
         ['\uE003', 'Backspace'], ['\uE004', 'Tab'], ['\uE006', 'Enter'], ['\uE008', 'Shift'],
-        ['\uE012', 'ArrowLeft'], ['\uE013', 'ArrowUp'], ['\uE014', 'ArrowRight'],
+        ['\uE007', 'Enter'], ['\uE012', 'ArrowLeft'], ['\uE013', 'ArrowUp'], ['\uE014', 'ArrowRight'],
         ['\uE015', 'ArrowDown'], ['\uE017', 'Delete']
     ]);
     const pressed = new Set();
@@ -2896,6 +2919,7 @@ test_driver_internal.action_sequence = async (sources, context) => {
         if (down) pressed.add(value); else pressed.delete(value);
         const shift = pressed.has('\uE008');
         let key = names.get(value), code = key === 'Shift' ? 'ShiftLeft' : key;
+        if (value === '\uE007') code = 'NumpadEnter';
         if (!key) {
             if (shift || typeof value !== 'string' || !/^[a-z0-9 ]$/.test(value))
                 throw Error('Unsupported keyboard action');

@@ -568,9 +568,13 @@ page uses a detached form, and the selection pages also cover textareas.
 The suite needs no testdriver actions, file picker, HTTPS, or dynamic fixtures.
 The two FileList pages also run in smoke, so do not add their totals twice.
 
-`--typed-inputs` runs 159 checks on 32 pages and variants. It covers keyboard
+`--typed-inputs` runs 338 checks on 56 pages and variants. It covers keyboard
 editing, whitespace, textarea line joins, composed key events, tab order around
 table captions and whether cloned controls retain validity after a user edit.
+The paragraph tests send Enter in editable children of `html` and `head`
+with `designMode` on and off, under four `white-space` values. Two short
+`execCommand` variants check that body scripts still split into blocks.
+These cases do not establish support for Shift+Enter or plain-text editors.
 Tab must resume at the right place after a focused control loses focus, becomes
 disabled or leaves the tree. Arrow keys must follow tree order in radio groups.
 Enter waits for an uncanceled `keypress` and activates the first submit button
@@ -593,12 +597,14 @@ The testdriver vendor hook sends clicks at WPT's hit-tested coordinates and
 forwards printable ASCII, Backspace, Delete, Tab and keypad Enter to the renderer. For
 `test_driver.Actions`, it sends separate key presses and releases to the
 current focus. One keyboard can send lowercase ASCII letters, digits, space,
-arrows, Shift, Enter, Tab, Backspace and Delete. The hook rejects unsupported
+arrows, Shift, ordinary or keypad Enter, Tab, Backspace and Delete. The hook rejects unsupported
 sequences before sending any keys, including held keys at the end, shifted
 characters and ticks longer than one second. Reference browsers use Playwright
 mouse and keyboard input. The hook queues requests in the main document, so a
-listener can request a new sequence before the previous key is released. It
-does not implement the full WebDriver protocol.
+listener can request a new sequence before the previous key is released.
+A focused, same-origin child of the main document can queue keyboard input.
+The hook rechecks focus before dispatch. It does not forward child clicks,
+nested frame actions or cross-origin requests.
 
 ## Compare media query listener delivery
 
