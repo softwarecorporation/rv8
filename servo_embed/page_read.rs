@@ -73,6 +73,8 @@ pub const SCRIPT: &str = r#"function (width, height) {
   }
 
   function nameOf(element, tag, role) {
+    if (role === 'grid' || role === 'table')
+      return labelName(element, false, role) || truncate(clean((element.getAttribute('aria-label') || '').slice(0, 512)));
     if ((role === 'textbox' || role === 'searchbox') &&
         (tag === 'textarea' || (tag === 'input' && (element.type === 'text' || element.type === 'search')))) {
       var fieldName = labelName(element, true);
@@ -211,6 +213,10 @@ pub const SCRIPT: &str = r#"function (width, height) {
           'nav,main,[role~="navigation" i],[role~="main" i]'))) continue;
       if (dialog && Element.prototype.matches.call(label,
           'dialog,[role~="dialog" i],[role~="alertdialog" i],form')) continue;
+      if ((role === 'grid' || role === 'table') &&
+          (Element.prototype.matches.call(label, 'form,table,[role~="grid" i],[role~="table" i]') ||
+           Element.prototype.closest.call(label, 'tr,td,th,[role~="rowgroup" i],[role~="row" i],' +
+             '[role~="cell" i],[role~="gridcell" i],[role~="columnheader" i],[role~="rowheader" i]'))) continue;
       var tab = role === 'tabpanel' && tabs?.get(label);
       if (tabRole && !tab && (label === element || Element.prototype.matches.call(label,
           '[role~="tab" i],[role~="tablist" i],[role~="tabpanel" i]'))) continue;
@@ -571,6 +577,8 @@ pub struct PageItem {
     /// Navigation and main landmarks prefer direct visible aria-labelledby text from
     /// non-landmarks, then aria-label. Their contents are not a fallback name.
     /// Dialogs and alertdialogs use direct visible non-dialog label text, then aria-label.
+    /// Explicit grids and tables use direct visible label text outside rows and cells,
+    /// then aria-label. Their contents are not a fallback name.
     pub name: String,
     /// The tag name, in lower case.
     pub tag: String,

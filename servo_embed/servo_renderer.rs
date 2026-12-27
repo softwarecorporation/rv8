@@ -2445,6 +2445,18 @@ mod tests {
             ("dialog", "Save changes?"), ("button", "Save"), ("alertdialog", ""), ("button", "Cancel"),
         ]);
         renderer.navigate(concat!(
+            "data:text/html,<!doctype html><span id=t>Orders</span>",
+            "<div role=grid aria-labelledby='t c' aria-label=Backup><div role=row>",
+            "<div role=gridcell><span id=c>Amount</span><button>Sort</button></div></div></div>",
+            "<table role=table><tr><td>Private</td></tr></table>"
+        ))?;
+        let read = renderer.read_page()?;
+        let controls: Vec<_> = read.items.iter()
+            .filter(|i| matches!(i.role.as_str(), "grid" | "button" | "table"))
+            .map(|i| (i.role.as_str(), i.name.as_str()))
+            .collect();
+        assert_eq!(controls, [("grid", "Orders"), ("button", "Sort"), ("table", "")]);
+        renderer.navigate(concat!(
             "data:text/html,<!doctype html><fieldset disabled><legend>Outer <b>zone</b></legend>",
             "<fieldset role=group><legend>Inner<span hidden>Private</span></legend><button>Go</button></fieldset>",
             "<legend>Later</legend></fieldset><fieldset aria-label=Label><legend>Other</legend></fieldset>",
