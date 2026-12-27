@@ -1382,6 +1382,24 @@ python3 conformance/compare.py "$after" --option-index --baseline "$before"
 python3 conformance/compare.py "$after" --option-index --engines chromium webkit firefox
 ```
 
+To [compare sibling order and live Range updates](../docs/benchmarks.md#sibling-order-and-live-range-updates-take-less-time-on-both-macs), run:
+
+```sh
+for workload in order-cluster order-distant order-edges; do
+    python3 conformance/compare.py "$after" "--$workload" --baseline "$before"
+    python3 conformance/compare.py "$after" "--$workload" --engines chromium firefox webkit
+done
+```
+
+`--order-cluster` and `--order-distant` check 65,536 calls to
+`compareDocumentPosition` in both directions among 4,096 detached siblings.
+Index gaps are 2 to 9 and 1,536 to 1,543 respectively. A final move must reverse
+the reported order. `--order-edges` alternates 16,384 removals of the second
+and penultimate nodes, checking the live Range end after every removal.
+Host time includes setup and checks of the surviving nodes and detached ones.
+Each workload warms up with 128 operations on a separate tree. The measured
+nodes remain reachable when the runner samples RSS.
+
 `--textarea-values` assigns the same 64 KiB multiline string to a detached
 textarea 200 times. The harness checks that a backward selection survives,
 that the first write sets the dirty flag, and that a changed last character

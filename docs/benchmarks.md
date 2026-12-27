@@ -1103,3 +1103,45 @@ Use the [runner with the option workload](https://github.com/softwarecorporation
 python3 conformance/compare.py "$renderer" --option-index --baseline "$before"
 python3 conformance/compare.py "$renderer" --option-index --engines chromium webkit firefox
 ```
+
+### Sibling order and live Range updates take less time on both Macs
+
+[RV8 dcc4e78](https://github.com/softwarecorporation/rv8/commit/dcc4e786b6c6c3e49f174e95096a1487d4e64137) beat [e413d69](https://github.com/softwarecorporation/rv8/commit/e413d6911c63539cb01462843fd8f982f2f1bbf0) in all ten alternating release pairs per workload on each Mac. The [order check](https://github.com/softwarecorporation/servo/commit/2a4a6ad72a7f4bb1072f979883808ecf448516ac) walks nearby links and assigns groups only after a long walk. Later comparisons across groups can skip the walk. On removal, the [Range update](https://github.com/softwarecorporation/servo/commit/055cb56eb5a23c3c3e0be1b0b1ca5e90626bdb32) finds the child index from the nearer end. The revisions also differ in other code.
+
+| Mac and workload | Earlier page ms [min, max] | Later page ms [min, max] | Host median ms | Loaded renderer RSS MiB |
+| --- | ---: | ---: | ---: | ---: |
+| M1 Pro, nearby | 347.19 [341.18, 360.12] | 16.30 [15.65, 23.88] | 354.00 → 23.30 | 83.52 → 83.48 |
+| M1 Pro, distant | 348.63 [342.31, 370.89] | 15.50 [14.60, 21.25] | 355.72 → 22.38 | 83.43 → 83.53 |
+| M1 Pro, removals | 235.54 [229.88, 239.00] | 8.31 [7.55, 9.10] | 271.31 → 44.08 | 90.80 → 90.66 |
+| M5 Pro, nearby | 268.03 [235.55, 375.50] | 10.77 [8.47, 18.42] | 273.99 → 16.60 | 84.22 → 84.17 |
+| M5 Pro, distant | 403.26 [312.88, 521.61] | 20.36 [10.99, 29.40] | 411.68 → 28.14 | 84.41 → 84.22 |
+| M5 Pro, removals | 332.78 [280.56, 374.20] | 9.58 [6.05, 12.38] | 367.57 → 43.53 | 91.02 → 90.77 |
+
+The two comparison workloads check 65,536 results on a detached tree. The third checks a live Range after each of 16,384 removals. Loaded RSS ranges overlap on both Macs. The M5 Pro ran concurrent builds.
+
+In five rotating M5 Pro rounds, Firefox finished both comparison workloads faster than RV8. WebKit also finished the nearby comparisons faster. RV8 finished the removal workload fastest. These page times exclude launch, navigation and paint.
+
+| Page ms, median [min, max] | RV8 | Chromium 151 | Firefox 153 | WebKit 26.5 |
+| --- | ---: | ---: | ---: | ---: |
+| Nearby | 9.26 [8.57, 9.89] | 98.60 [91.70, 115.30] | 4 [3, 5] | 2 [1, 2] |
+| Distant | 11.19 [10.28, 18.53] | 248.90 [189.70, 256.60] | 4 [4, 5] | 213 [175, 247] |
+| Removals | 8.08 [6.56, 10.80] | 489.90 [441.80, 512.80] | 6,791 [6,178, 8,084] | 694 [551, 804] |
+
+Median RSS growth for nearby comparisons, distant comparisons and removals was 11.23, 11.20 and 18.08 MiB for the RV8 renderer. Chromium’s process tree grew by 5.81, 5.81 and 10.02 MiB. Firefox’s grew by 1.34, 1.50 and 17.64 MiB. Summed process trees can count shared pages twice. WebKit’s XPC processes were outside the measured tree. These snapshots cannot establish a whole-browser memory advantage.
+
+In a separate M5 Pro inbox task, the renderer built 2,000 rows, replaced 80 and sorted 600 selected rows. The host checked the preview after two animation frames, clicked the third entry and verified that the page chose `Alert #9`. Across ten alternating pairs, the time from setup through click verification fell from 147.09 ms [128.72, 199.43] to 79.46 ms [76.39, 86.30]. The sort alone fell from 72.50 to 2.22 ms for the same 4,766 comparisons. Sorting by stored index instead left the total time nearly unchanged at 76.76 and 78.93 ms. Loaded renderer RSS was 105.58 and 105.16 MiB. This synthetic task excludes launch and navigation.
+
+Use the [sibling workloads](../conformance/readme.md) in [07fa020](https://github.com/softwarecorporation/rv8/commit/07fa020e94c3fac06a0fbd20d015340169c70b5a) or newer with the two release binaries above:
+
+```sh
+for workload in order-cluster order-distant order-edges; do
+    python3 conformance/compare.py "$renderer" "--$workload" --baseline "$before"
+    python3 conformance/compare.py "$renderer" "--$workload" --engines chromium firefox webkit
+done
+```
+
+Run the [inbox task](../conformance/compare_order_flow.py) with the same binaries:
+
+```sh
+python3 conformance/compare_order_flow.py "$renderer" --baseline "$before" --runs 10
+```
