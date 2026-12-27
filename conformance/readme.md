@@ -256,7 +256,9 @@ worker-only tests. Numeric subsets such as `?1-1000` and `?1001-last` and
 scheme filters such as `?include=file` and `?exclude=(file|javascript|mailto)`
 run at separate URLs. Other variant formats are rejected.
 
-`--worker-microtasks` runs the two pinned microtask scripts in dedicated workers.
+`--worker-microtasks` checks microtask order and error reporting in dedicated
+workers. The DOMException cases check that a listener receives the original
+exception and useful message details without requiring a particular prefix.
 `--timers` checks cancellation in both windows and dedicated workers, including
 an earlier callback clearing a timeout and an interval that are already due.
 Smoke includes those eight timer pages and runs `getRandomValues` in both

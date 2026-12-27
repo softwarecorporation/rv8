@@ -109,6 +109,7 @@ WORKER_MINIMUMS = {
 WORKER_MICROTASK_MINIMUMS = {
     'html/webappapis/microtask-queuing/queue-microtask.any.worker.html': 6,
     'html/webappapis/microtask-queuing/queue-microtask-exceptions.any.worker.html': 1,
+    'html/webappapis/microtask-queuing/rv8-domexception-reporting.any.worker.html': 4,
 }
 TIMER_MINIMUMS = {
     f'html/webappapis/timers/{name}.any{realm}.html': count
@@ -1468,6 +1469,7 @@ SMOKE_MINIMUMS = {
     'html/webappapis/microtask-queuing/queue-microtask.any.html': 6,
     'html/webappapis/microtask-queuing/queue-microtask-exceptions.any.html': 1,
     'html/webappapis/microtask-queuing/queue-microtask-cross-realm-callback-report-exception.html': 1,
+    'html/webappapis/microtask-queuing/rv8-domexception-reporting.any.html': 4,
     'html/webappapis/scripting/event-loops/task_microtask_ordering.html': 2,
     'html/webappapis/scripting/event-loops/microtask_after_script.html': 1,
     'html/webappapis/scripting/event-loops/microtask_after_raf.html': 1,
