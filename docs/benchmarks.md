@@ -862,3 +862,24 @@ When 10,000 media queries changed together, skipping unused events cut the final
 The [listener comparison](../conformance/readme.md#compare-media-query-listener-delivery) used [RV8 b79e707](https://github.com/softwarecorporation/rv8/commit/b79e70742819a267b6d340223b72731b1d96cb68) and the same release build with only [the per-list listener check](https://github.com/softwarecorporation/servo/commit/25d80c147fed7c15a7fd0163cb646facb5b2f840) on an Apple M1 Pro running macOS 26.5.1. Each process contributed the median of six measured resizes after two warmups, or its last sample for final footprint. Before and after are medians across six processes per mode.
 
 The dispatch gap runs from the end of the first change handler to entry into the last. It excludes earlier query evaluation. Host time includes scheduling and 2 ms polling sleeps. Neither timer measures paint. A separate run sampled macOS `ri_phys_footprint` after each verification. These are absolute snapshots, not peak memory or RSS growth.
+
+### Reading text across 4,096 spans
+
+On an M1 Pro running macOS 26.5.1, a direct text walk with a shortcut for collapsed ranges took less time than [the baseline](https://github.com/softwarecorporation/rv8/commit/3d1f25d1a0b92e84b380e5962ce5bb079a32b9cf) in 64 of 66 paired samples. Each round started three fresh processes. The six rounds covered all six orders. These medians describe the isolated change, not the integrated renderer.
+
+| Checked `Range.toString()` call (µs) | RV8 baseline | Direct walk | WebKit 26.5 |
+| --- | ---: | ---: | ---: |
+| `all`: whole container | 188.385 | 99.319 | 104.911 |
+| `cross`: split both endpoint surrogate pairs | 179.974 | 75.179 | 75.893 |
+| `middle`: two spans at child 2,048 | 27.217 | 12.049 | 23.763 |
+| `empty`: collapsed at child 2,048 | 27.021 | 0.098 | 23.763 |
+| `same`: one emoji in one text node | 0.155 | 0.145 | 0.075 |
+
+The fixture checks 22 boundaries and times 11 cases. Compare µs/call: each batch doubles until at least 30 ms have elapsed. The timer includes exact string comparisons and UTF-16 length counts. A separate five-round check on a busy M5 Pro measured 204 µs for the whole container in the candidate, 103 in Chromium 151, 154 in WebKit 26.5 and 188 in Firefox 153. Median RSS growth was 11.03, 5.73 and 31.62 MiB in RV8, Chromium and Firefox respectively. WebKit RSS was unavailable. Variable call counts, process boundaries and build load preclude a memory ranking.
+
+Set `renderer` and `before` to matching release builds. The standard runner uses ten alternating pairs, then five rounds for the reference browsers in a separate run. It reports timings without enforcing the original acceptance rule (at least 15% lower `empty` median with no sample overlap, no other median over 10% slower).
+
+```sh
+python3 conformance/compare.py "$renderer" --range-strings --baseline "$before"
+python3 conformance/compare.py "$renderer" --range-strings --engines webkit chromium firefox
+```

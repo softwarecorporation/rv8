@@ -6124,6 +6124,90 @@ def range_tail(evaluate, count=4096):
     return page_ms, elapsed
 
 
+RANGE_BATCHES = dict(empty=512, emptyText=32768, emptyEnd=512, one=512, middle=512,
+                     edge=8192, tail=512, same=32768, adjacent=8192, all=64, cross=64)
+
+RANGE_FIXTURE = r'''(() => {
+    const root = document.createElement('div'), texts = [], parts = [], cases = {};
+    function add(key, start, from, end, to, expected) {
+        const range = document.createRange();
+        range.setStart(start, from);
+        range.setEnd(end, to);
+        if (range.toString() !== expected || range.collapsed !== key.startsWith('empty'))
+            throw Error('incorrect range: ' + key);
+        cases[key] = [range, expected];
+    }
+    for (let i = 0; i < 4096; i++) {
+        const span = root.appendChild(document.createElement('span'));
+        const part = i % 2 ? 'β中🚀e\u0301' : 'A🚀éZ';
+        parts.push(part);
+        texts.push(span.appendChild(document.createTextNode(part)));
+    }
+    add('all', root, 0, root, 4096, parts.join(''));
+    add('cross', texts[0], 2, texts[4095], 3, parts.join('').slice(2, -3));
+    for (const [key, i] of [['edge', 0], ['middle', 2048], ['tail', 4094]])
+        add(key, root, i, root, i + 2, parts[i] + parts[i + 1]);
+    add('adjacent', texts[2048], 3, texts[2049], 2, 'éZβ中');
+    add('same', texts[2048], 1, texts[2048], 3, '🚀');
+    add('empty', root, 2048, root, 2048, '');
+
+    const f = document.createDocumentFragment(), a = f.appendChild(document.createTextNode('x🚀'));
+    const c = f.appendChild(document.createComment('skip')), b = f.appendChild(document.createElement('b'));
+    b.appendChild(document.createTextNode('\ud800!'));
+    b.appendChild(document.createTextNode('中'));
+    f.appendChild(document.createTextNode('outside'));
+    add('partial', a, 2, b, 1, '\ude80\ud800!');
+    add('comment', c, 1, c, 4, '');
+    add('stop', f, 1, f, 3, '\ud800!中');
+    add('outside', f, 2, b.firstChild, 1, '\ud800');
+    add('split', a, 1, a, 2, '\ud83d');
+    const unique = document.createElement('div');
+    for (const digit of '0123456789') unique.appendChild(document.createTextNode(digit));
+    add('reverse', unique, 6, unique, 8, '67');
+    add('forward', unique, 1, unique, 4, '123');
+    add('climb', b, 2, f, 4, 'outside');
+    add('before', f, 0, b, 0, 'x🚀');
+    add('emptyText', a, 2, a, 2, '');
+    add('emptyComment', c, 2, c, 2, '');
+    add('emptyEnd', root, 4096, root, 4096, '');
+    add('equalOffsets', texts[0], 1, texts[1], 1, '🚀éZβ');
+    add('one', root, 2048, root, 2049, 'A🚀éZ');
+
+    globalThis.runRange = (key, batch) => {
+        const [range, expected] = cases[key];
+        for (let i = 0; i < 10; i++)
+            if (range.toString() !== expected) throw Error('warmup: ' + key);
+        let units = 0, hits = 0, calls = 0, ms = 0;
+        const start = performance.now();
+        do {
+            for (let i = 0; i < batch; i++) {
+                const value = range.toString();
+                units += value.length;
+                hits += Number(value === expected);
+            }
+            calls += batch;
+            ms = performance.now() - start;
+            batch *= 2;
+        } while (ms < 30 && calls < 4000000);
+        if (hits !== calls || units !== calls * expected.length || !(ms >= 30))
+            throw Error('invalid range batch: ' + key);
+        return JSON.stringify([ms, calls]);
+    };
+    return Object.keys(cases).length;
+})()'''
+
+
+def range_strings(evaluate, offset):
+    keys = list(RANGE_BATCHES)
+    times = {}
+    start = time.perf_counter()
+    for key in keys[offset:] + keys[:offset]:
+        ms, calls = json.loads(evaluate(f'runRange("{key}", {RANGE_BATCHES[key]})'))
+        times[key] = ms, ms * 1000 / calls
+    elapsed = (time.perf_counter() - start) * 1000
+    return sum(ms for ms, _ in times.values()), elapsed, *(times[k][1] for k in keys)
+
+
 def range_order(evaluate, count=4096):
     start = time.perf_counter()
     result = evaluate('''(count => {
@@ -7222,6 +7306,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'selection-font': ('64 alternating checked font queries after 1,024 unrelated spans', selection_font),
         'range-delete': ('16 checked two-node deletions near the start of 2,048 siblings', range_delete),
         'range-tail': ('4,096 last-child removals with a live Range endpoint check each time', range_tail),
+        'range-strings': ('checked Range.toString() calls in 4,096 detached spans', range_strings),
         'range-order': ('512 checked boundary comparisons walking backward among 4,096 sibling text nodes', range_order),
         'editable-reads': ('16,384 checked isContentEditable reads at depth 64 with 16 ancestor writes', editable_reads),
         'block-depth': ('128 checked width changes through 48 levels with two children each', block_layout),
@@ -7404,6 +7489,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'selection-font': '64 queries after 320 unrelated spans in a separate host',
               'range-delete': '16 deletions on a separate 320-node fragment',
               'range-tail': '320 checked removals from a separate fragment',
+              'range-strings': '22 boundary checks and ten warmup calls before each adaptive batch',
               'range-order': '512 comparisons on a separate 320-node fragment',
               'editable-reads': '2,048 checked reads with both inherited and blocked editing, then reparent',
               'block-depth': 'eight checked resizes on a separate narrow tree',
@@ -7592,6 +7678,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         page_label, host_label = 'page deletions and checks', 'host including fragment setup and tail check'
     elif workload == 'range-tail':
         page_label, host_label = 'page removals and endpoint checks', 'host including fragment setup and collapse check'
+    elif workload == 'range-strings':
+        page_label, host_label = 'adaptive batches (variable calls)', 'host including warmup calls'
     elif workload == 'range-order':
         page_label, host_label = 'page range updates and comparisons', 'host including setup and reorder check'
     elif workload == 'editable-reads':
@@ -7637,6 +7725,10 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
             with runners[name]() as (pid, evaluate, _):
                 if workload == 'row-phases':
                     row_phases(evaluate, 500)
+                elif workload == 'range-strings':
+                    if int(evaluate(RANGE_FIXTURE)) != 22:
+                        raise RuntimeError('incomplete Range fixture')
+                    measure = partial(range_strings, offset=i % len(RANGE_BATCHES))
                 elif workload == 'evaluations':
                     evaluations(evaluate, 20)
                 elif workload in COLLECTION_KEYS:
@@ -7869,6 +7961,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
     print('Summed RSS can double-count shared pages: standalone renderer vs whole headless browser.')
     phases = {'row-phases': ROW_PHASES, 'row-reflow': ('construction', 'first layout')}.get(workload, ())
     labels = [label + ' ms' for label in (page_label, host_label, *phases)]
+    if workload == 'range-strings':
+        labels.extend(f'{key} µs/call' for key in RANGE_BATCHES)
     labels.extend(('warm RSS MiB', 'loaded RSS MiB', 'RSS change MiB'))
     for name, runs in samples.items():
         print(name)
@@ -8153,6 +8247,8 @@ if __name__ == '__main__':
                            help='delete small ranges near the start of a wide sibling list')
     workloads.add_argument('--range-tail', dest='workload', action='store_const', const='range-tail',
                            help='remove the last child repeatedly and check a live Range after each removal')
+    workloads.add_argument('--range-strings', dest='workload', action='store_const', const='range-strings',
+                           help='time checked Range.toString() calls across Unicode text and collapsed boundaries')
     workloads.add_argument('--range-order', dest='workload', action='store_const', const='range-order',
                            help='compare moving range boundaries near the end of a wide sibling list')
     workloads.add_argument('--editable-reads', dest='workload', action='store_const', const='editable-reads',
