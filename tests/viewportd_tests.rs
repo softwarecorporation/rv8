@@ -758,6 +758,51 @@ fn slow_click_reports_uncertainty_before_a_queued_read_and_quit() {
 }
 
 #[test]
+fn image_map_clicks_select_the_matching_link_before_the_default() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("map.html");
+    std::fs::write(&path, r#"<!doctype html><title>ready</title><style>body{margin:0}</style>
+        <img width=240 height=100 usemap='#places' src='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYPgPAAEDAQAIicLsAAAAAElFTkSuQmCC'>
+        <map name=places>
+          <area shape=circle coords='110,80,12' href='#circle'>
+          <area shape=circle coords='1' href='#malformed'>
+          <area shape=polygon coords='0,0,80,0,0,80' href='#triangle'>
+          <area coords='90,0,130,60' href='#implicit'>
+          <area shape=default href='#fallback'>
+          <area shape=rect coords='150,0,210,60' href='#rectangle'>
+        </map>
+        <script>
+          document.addEventListener('click', e => {
+            document.title = e.target.localName + e.target.getAttribute('href');
+          });
+        </script>"#).unwrap();
+    let url = url::Url::from_file_path(path).unwrap();
+    let mut daemon = Daemon::start(&[]);
+    daemon.send(&format!("NAV {url}"));
+    wait_for_title(&mut daemon, "ready").unwrap();
+    for (x, y, fragment) in [
+        (110, 80, "circle"),
+        (15, 15, "triangle"),
+        (110, 30, "implicit"),
+        (180, 30, "rectangle"),
+        (65, 65, "fallback"),
+    ] {
+        daemon.send(&format!("CLICK {x} {y}"));
+        let target = format!("area#{fragment}");
+        let selected = daemon.wait_for(Duration::from_secs(5), |r| {
+            (r.title.as_deref() == Some(target.as_str())
+                && r.url.as_deref()?.split_once('#')?.1 == fragment)
+                .then_some(())
+        });
+        assert!(
+            selected.is_some(),
+            "click at {x},{y} did not select #{fragment}"
+        );
+    }
+    assert_eq!(daemon.quit(), Some(0));
+}
+
+#[test]
 fn a_read_queued_after_a_link_click_never_returns_the_outgoing_page() {
     use std::io::{BufRead, BufReader};
 
