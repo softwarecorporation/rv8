@@ -1368,6 +1368,7 @@ SMOKE_MINIMUMS = {
     'css/geometry/WebKitCSSMatrix.html': 3,
     'css/geometry/WebKitCSSMatrix.worker.html': 1,
     'css/geometry/historical.html': 39,
+    'css/geometry/rv8-rotation-axis.window.html': 2,
     'css/geometry/spec-examples.html': 7,
     'css/geometry/structured-serialization.html': 31,
     'css/cssom-view/DOMRectList.html': 2,
