@@ -2093,7 +2093,7 @@ mod tests {
             "data:text/html,<!doctype html><progress aria-label=Upload></progress>",
             "<progress aria-label=Upload value=0></progress><meter aria-label=Disk max=9 value=2></meter>",
             "<meter hidden aria-label=Hidden></meter><meter role=slider aria-label=Rating></meter>",
-            "<input type=range disabled role=slider aria-label=Volume value=42>",
+            "<input type=range disabled aria-label=Volume value=42>",
             "<progress role=progressbar>Private</progress><h2>Usage<meter>Private</meter></h2>",
             "<div role=meter aria-valuenow=12>Queue<span hidden>Private</span></div>"
         ))?;

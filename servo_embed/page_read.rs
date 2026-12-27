@@ -37,6 +37,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
       if (BUTTON_TYPES[type]) return 'button';
       if (type === 'checkbox') return 'checkbox';
       if (type === 'radio') return 'radio';
+      if (type === 'range') return 'slider';
       if (TEXT_TYPES[type]) return element.list ? 'combobox' : 'textbox';
     }
     return '';
@@ -306,7 +307,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct PageItem {
     /// `link`, `button`, `textbox`, `checkbox`, `radio`, `combobox`, `listbox`,
-    /// `heading`, `group`, `progressbar`, `meter` or `img`, or the element's `role` attribute.
+    /// `heading`, `group`, `progressbar`, `meter`, `slider` or `img`, or the element's `role` attribute.
     pub role: String,
     /// What a person can read as the element's name: its `aria-label`, else
     /// the text of an input button or the placeholder of another input, else
