@@ -52,7 +52,8 @@ pub const SCRIPT: &str = r#"function (width, height) {
 
   // A noneditable island can still hold part of the editor's value.
   function editor(node) {
-    return /^(?:true|plaintext-only)?$/i.test(node.getAttribute('contenteditable'));
+    return /^(?:true|plaintext-only)?$/i.test(node.getAttribute('contenteditable')) ||
+      /^(textbox|searchbox)$/i.test((node.getAttribute('role') || '').trim());
   }
 
   function insideEditor(node) {
@@ -330,7 +331,8 @@ pub const SCRIPT: &str = r#"function (width, height) {
     var heading = role === 'heading' && /^h[1-6]$/.test(tag);
     var action = (role === 'button' && (tag === 'summary' || tag === 'button' ||
       (tag === 'input' && BUTTON_TYPES[element.type]))) ||
-      (role === 'link' && tag === 'a' && element.hasAttribute('href'));
+      (role === 'link' && tag === 'a' && element.hasAttribute('href')) ||
+      (role === 'switch' && /^(div|span|button)$/.test(tag));
     if ((landmark || result) && items.length + deferred.length >= MAX) return;
     if (result && (insideEditor(element) || element.closest('[hidden], [aria-hidden="true" i]'))) return;
     if (heading && element.closest('[aria-hidden="true" i]')) return;
@@ -402,12 +404,14 @@ pub const SCRIPT: &str = r#"function (width, height) {
     if (finish && host) sensitive = true;
     var heading = item && role === 'heading' && /^h[1-6]$/.test(tag);
     var option = role === 'option' && /^(div|li|span)$/.test(tag);
-    var collectName = item && item.name === undefined && (row || range || heading || option);
+    var toggle = role === 'switch' && /^(div|span|button)$/.test(tag);
+    var collectName = item && item.name === undefined && (row || range || heading || option || toggle);
     var nested = finish && item && !group && element.firstElementChild;
     var visibleText = nested || (item && (role === 'tab' || (tag === 'summary' && role === 'button')) &&
       item.name === undefined && element.firstElementChild);
     if (collectName || visibleText) collector = {
-      row: row, text: '', heading: heading, outer: (heading && !collector?.heading) || role === 'tab' || option ? collector : null
+      row: row, text: '', heading: heading,
+      outer: (heading && !collector?.heading) || role === 'tab' || option || toggle ? collector : null
     };
     if (collector && (checkOnly || sensitive || element.hasAttribute('hidden') ||
         clean(element.getAttribute('aria-hidden')).toLowerCase() === 'true')) collector = null;
@@ -525,10 +529,13 @@ pub struct PageItem {
     /// Native range and number inputs also use associated labels before placeholders.
     /// Textareas and text/search inputs with textbox or searchbox roles prefer direct
     /// visible aria-labelledby text, then aria-label, associated labels and placeholder.
+    /// ARIA textboxes and searchboxes never supply their contents as fallback names.
     /// Native headings, disclosure summaries, buttons and links prefer direct visible
     /// aria-labelledby text over aria-label and their usual fallback names.
     /// Tabs, tablists and tabpanels prefer visible aria-labelledby text, then aria-label.
     /// Panels can use a reported tab's name. Only tabs fall back to their contents.
+    /// Switches on div, span and button prefer visible references, then aria-label,
+    /// then their visible contents.
     /// ARIA options and groups on div, li and span prefer visible references, then
     /// aria-label. Only options fall back to visible text within the element.
     /// Navigation and main landmarks prefer direct visible aria-labelledby text from

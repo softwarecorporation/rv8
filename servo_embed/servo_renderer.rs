@@ -2398,6 +2398,16 @@ mod tests {
         let names: Vec<_> = read.items.iter().map(|item| item.name.as_str()).collect();
         assert_eq!(names, ["Places", "", "South", "West", "West South", "Shown"]);
         renderer.navigate(concat!(
+            "data:text/html,<!doctype html><span id=a>Airplane</span>",
+            "<button role=switch aria-labelledby='a a' aria-label=Backup>Toggle</button>",
+            "<div role=switch>Wi<b>Fi</b><span hidden>Hidden</span></div>",
+            "<span role=switch>Draft<span role=textbox aria-label=Field>Private</span></span>",
+            "<div role=searchbox>Query</div>"
+        ))?;
+        let read = renderer.read_page()?;
+        let names: Vec<_> = read.items.iter().map(|item| item.name.as_str()).collect();
+        assert_eq!(names, ["Airplane", "WiFi", "", "Field", ""]);
+        renderer.navigate(concat!(
             "data:text/html,<!doctype html><fieldset disabled><legend>Outer <b>zone</b></legend>",
             "<fieldset role=group><legend>Inner<span hidden>Private</span></legend><button>Go</button></fieldset>",
             "<legend>Later</legend></fieldset><fieldset aria-label=Label><legend>Other</legend></fieldset>",
