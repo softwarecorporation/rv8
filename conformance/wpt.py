@@ -3,16 +3,19 @@
 import argparse
 import http.client
 import json
+import math
 import mimetypes
 import os
 import queue
 import re
 import runpy
+import select
 import subprocess
+import sys
 import threading
 import time
 from collections import Counter
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 from email.utils import formatdate
 from html import escape
 from html.parser import HTMLParser
@@ -3740,6 +3743,23 @@ def decode_report(result):
     return json.loads(result)
 
 
+def input_wait(seconds):
+    # macOS can coalesce a 16 ms sleep into 150 ms in a background runner.
+    # Limit precise timers to action ticks and the brief wait for follow-up input.
+    if sys.platform != 'darwin':
+        time.sleep(seconds)
+        return
+    # Darwin sys/event.h: Python exposes KQ_FILTER_TIMER but not its NOTE flags.
+    note_nseconds, note_critical = 0x04, 0x20
+    timer = select.kevent(1, filter=select.KQ_FILTER_TIMER,
+                          flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
+                          fflags=note_nseconds | note_critical, data=math.ceil(seconds * 1e9))
+    with closing(select.kqueue()) as events:
+        event, = events.control([timer], 1, None)
+        if event.flags & select.KQ_EV_ERROR:
+            raise OSError(event.data, os.strerror(event.data))
+
+
 def key_actions(command, deadline):
     for duration, action in json.loads(command.removeprefix('actions:')):
         tick_end = time.monotonic() + duration / 1000
@@ -3748,7 +3768,7 @@ def key_actions(command, deadline):
         yield action
         remaining = tick_end - time.monotonic()
         if remaining > 0:
-            time.sleep(remaining)
+            input_wait(remaining)
 
 
 def run(url, timeout, renderer, max_rss_mib, hosts):
@@ -3786,6 +3806,7 @@ def run(url, timeout, renderer, max_rss_mib, hosts):
         try:
             request(child, Navigate=url)
             stage = 'testharness completion'
+            active_until = 0.0
             while True:
                 try:
                     result = request(child, Evaluate=POLL)
@@ -3812,11 +3833,15 @@ def run(url, timeout, renderer, max_rss_mib, hosts):
                         else:
                             request(child, Type=keys)
                 elif result == 'pending':
-                    time.sleep(0.1)
+                    if time.monotonic() < active_until:
+                        input_wait(1 / 60)
+                    else:
+                        time.sleep(0.1)
                     continue
                 else:
                     return decode_report(result)
                 request(child, Evaluate=ACK)
+                active_until = time.monotonic() + 0.25
         except (RuntimeError, BrokenPipeError):
             if memory_error:
                 raise RuntimeError(f'{stage}: {memory_error}') from None

@@ -627,6 +627,12 @@ A focused, same-origin child of the main document can queue keyboard input.
 The hook rechecks focus before dispatch. It does not forward child clicks,
 nested frame actions or cross-origin requests.
 
+After RV8 acknowledges input, the runner checks for the next action about
+once per frame for 250 ms. It then resumes polling every 100 ms. On macOS
+the runner uses one-shot timers during that short window and for keyboard
+ticks, since background sleeps can take longer than the requested tick.
+The page and testharness deadlines stay the same.
+
 ## Compare media query listener delivery
 
 Build two release conformance renderers with the same flags. On an idle Mac,
