@@ -29,6 +29,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
     if (role) return String(role).trim().toLowerCase().toWellFormed();
     if (tag === 'a') return element.hasAttribute('href') ? 'link' : '';
     if (tag === 'button') return 'button';
+    if (tag === 'summary' && element.matches('details > summary:first-of-type')) return 'button';
     if (tag === 'textarea') return 'textbox';
     if (tag === 'select') return 'combobox';
     if (tag === 'img') return 'img';

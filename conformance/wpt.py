@@ -1497,6 +1497,7 @@ SMOKE_MINIMUMS = {
     'html/obsolete/requirements-for-implementations/other-elements-attributes-and-apis/document-color-03.html': 7,
     'html/obsolete/requirements-for-implementations/other-elements-attributes-and-apis/document-color-04.html': 6,
     'html/rendering/non-replaced-elements/the-page/body-link-color.html': 3,
+    'html/rendering/the-details-element/summary-slot-order.html': 1,
     'html/dom/documents/dom-tree-accessors/document.anchors.html': 1,
     'html/dom/documents/dom-tree-accessors/document.links.html': 1,
     'html/dom/documents/dom-tree-accessors/document.embeds-document.plugins-01.html': 5,
