@@ -1489,7 +1489,7 @@ SMOKE_MINIMUMS = {
     'shadow-dom/inline-style-after-flush.html': 4,
     'shadow-dom/rv8-retained-slot-style.html': 2,
     'shadow-dom/imperative-slot-api.html': 16,
-    'shadow-dom/imperative-slot-api-slotchange.html': 13,
+    'shadow-dom/imperative-slot-api-slotchange.html': 14,
     'shadow-dom/imperative-slot-fallback-clear.html': 2,
     'shadow-dom/imperative-slot-initial-fallback.html': 2,
     'shadow-dom/manual-slot-transfer-order.html': 1,

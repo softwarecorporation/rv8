@@ -883,3 +883,14 @@ Set `renderer` and `before` to matching release builds. The standard runner uses
 python3 conformance/compare.py "$renderer" --range-strings --baseline "$before"
 python3 conformance/compare.py "$renderer" --range-strings --engines webkit chromium firefox
 ```
+
+### Slot-free inserts in manual shadow trees
+
+On an M1 Pro running macOS 26.5.1, median time for 8,192 nested card inserts fell from **12.14 to 4.06 ms** across 12 alternating release pairs. The candidate took less time in every pair (median candidate/baseline 0.336, range 0.321–0.341). Named inserts, removals, direct host changes, reassignment and unrelated attribute edits each went both ways across pairs.
+
+Inserting a subtree without slots leaves the outer host’s children and slot order unchanged, so manual roots can skip redistribution. The fixture checks nested slots, assignment identity, fallback and `slotchange` separately. The page timer sums 256 batches of 32 reused cards per mode after warmup. It excludes setup, event delivery and paint. These results apply to synchronous DOM work on these builds.
+
+```sh
+python3 conformance/compare_shadow_distribution.py "$before" "$renderer" --check
+python3 conformance/compare_shadow_distribution.py "$before" "$renderer" > shadow.jsonl
+```
