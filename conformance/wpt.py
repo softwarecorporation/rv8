@@ -1523,6 +1523,7 @@ SMOKE_MINIMUMS = {
     'dom/nodes/Node-cloneNode-document-with-doctype.html': 3,
     'dom/nodes/Node-cloneNode-svg.html': 4,
     'html/semantics/document-metadata/the-style-element/historical.html': 1,
+    'html/semantics/document-metadata/the-style-element/mutations.window.html': 5,
     'html/semantics/document-metadata/the-style-element/non-parser-created-doc.html': 1,
     'html/semantics/document-metadata/the-style-element/style-child-text.html': 2,
     'html/semantics/document-metadata/the-style-element/style-load-mutate-while-parsing.xhtml': 1,
