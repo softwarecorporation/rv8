@@ -2413,6 +2413,8 @@ TYPED_INPUT_MINIMUMS = {
     **{f'html/interaction/focus/tab-table-caption.html?caption-side={side}': 6
        for side in ('top', 'bottom')},
     'html/semantics/forms/constraints/form-validation-validity-textarea-defaultValue.html': 5,
+    'html/semantics/forms/form-submission-0/implicit-submission.optional.html': 3,
+    'html/semantics/forms/form-submission-0/rv8-implicit-owner.html': 6,
     'html/semantics/forms/the-input-element/radio-keyboard-navigation-order.html': 1,
     'html/semantics/forms/the-textarea-element/change-to-empty-value.html': 1,
     'html/semantics/forms/textfieldselection/readonly-keyboard.html': 6,
@@ -2650,7 +2652,7 @@ test_driver_internal.click = async (element, {x, y}) => {
     return rv8Input(element, 'click:' + JSON.stringify([x, y]));
 };
 test_driver_internal.send_keys = async (element, keys) => {
-    if (!/^[ -~\uE003\uE004\uE017]+$/.test(keys)) throw Error('Expected printable ASCII, Tab, Backspace or Delete');
+    if (!/^[ -~\uE003\uE004\uE007\uE017]+$/.test(keys)) throw Error('Expected printable ASCII, Tab, Enter, Backspace or Delete');
     element.focus();
     if (document.activeElement !== element) throw Error('Key target did not receive focus');
     return rv8Input(element, 'keys:' + keys);
@@ -3417,11 +3419,14 @@ def run(url, timeout, renderer, max_rss_mib, hosts):
                     for action in key_actions(result, deadline):
                         request(child, Key=action)
                 elif result.startswith('keys:'):
-                    for keys in re.findall(r'[ -~]+|[\ue003\ue004\ue017]', result[5:]):
+                    for keys in re.findall(r'[ -~]+|[\ue003\ue004\ue007\ue017]', result[5:]):
                         if keys in ('\ue003', '\ue017'):
                             request(child, Delete={'backward': keys == '\ue003'})
                         elif keys == '\ue004':
                             request(child, Tab=None)
+                        elif keys == '\ue007':
+                            for down in (True, False):
+                                request(child, Key=dict(key='Enter', code='NumpadEnter', down=down, shift=False))
                         else:
                             request(child, Type=keys)
                 elif result == 'pending':
@@ -3464,11 +3469,13 @@ def run_reference(url, timeout, browser):
                 elif not result.startswith('keys:'):
                     return decode_report(result)
                 else:
-                    for keys in re.findall(r'[ -~]+|[\ue003\ue004\ue017]', result[5:]):
+                    for keys in re.findall(r'[ -~]+|[\ue003\ue004\ue007\ue017]', result[5:]):
                         if keys in ('\ue003', '\ue017'):
                             page.keyboard.press('Backspace' if keys == '\ue003' else 'Delete')
                         elif keys == '\ue004':
                             page.keyboard.press('Tab')
+                        elif keys == '\ue007':
+                            page.keyboard.press('NumpadEnter')
                         else:
                             page.keyboard.type(keys)
                 page.evaluate(ACK)
@@ -3621,7 +3628,7 @@ def main():
     suites.add_argument('--inputs', action='store_const', dest='selection', const=INPUT_MINIMUMS,
                         help='run input type, date, validity, reset, selection and FileList tests')
     suites.add_argument('--typed-inputs', action='store_const', dest='selection', const=TYPED_INPUT_MINIMUMS,
-                        help='run form and editing tests that send text, Tab, Backspace or Delete')
+                        help='run form and editing tests that send text, Tab, Enter, Backspace or Delete')
     suites.add_argument('--user-validity', action='store_const', dest='selection', const=USER_VALIDITY_MINIMUMS,
                         help='run :user-valid and :user-invalid tests with real clicks and keys')
     parser.add_argument('--timeout', type=int, help='override page budget (default 20s, 120s for long WPT pages)')

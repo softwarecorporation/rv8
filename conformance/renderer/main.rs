@@ -46,10 +46,10 @@ fn execute(view: &mut ServoRenderer, request: Request) -> Reply {
                 state: if down { KeyState::Down } else { KeyState::Up },
                 key: key.parse().map_err(|_| format!("Unknown key: {key}"))?,
                 code,
-                location: if code == Code::ShiftLeft {
-                    Location::Left
-                } else {
-                    Location::Standard
+                location: match code {
+                    Code::ShiftLeft => Location::Left,
+                    Code::NumpadEnter => Location::Numpad,
+                    _ => Location::Standard,
                 },
                 modifiers: if shift {
                     Modifiers::SHIFT
