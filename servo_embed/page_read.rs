@@ -229,10 +229,11 @@ pub const SCRIPT: &str = r#"function (width, height) {
 
   function addItem(element, tag, role) {
     var landmark = role === 'navigation' || role === 'main';
-    var status = tag === 'output' && role === 'status';
+    var result = (tag === 'output' && role === 'status') ||
+      (tag === 'progress' && role === 'progressbar') || (tag === 'meter' && role === 'meter');
     var heading = role === 'heading' && /^h[1-6]$/.test(tag);
-    if ((landmark || status) && items.length + deferred.length >= MAX) return;
-    if (status && (insideEditor(element) || element.closest('[hidden], [aria-hidden="true" i]'))) return;
+    if ((landmark || result) && items.length + deferred.length >= MAX) return;
+    if (result && (insideEditor(element) || element.closest('[hidden], [aria-hidden="true" i]'))) return;
     if (heading && element.closest('[aria-hidden="true" i]')) return;
     var rect = element.getBoundingClientRect();
     // DOMRect fields cross into the engine. Read each at most once and
@@ -262,7 +263,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
     var item = {
       role: role,
       // The host decodes JSON strings into UTF-8, including page-supplied labels.
-      name: status ? labelName(element, true).toWellFormed() :
+      name: result ? labelName(element, true).toWellFormed() :
         landmark ? clean(element.getAttribute('aria-label')).toWellFormed() :
         ((heading && element.hasAttribute('aria-labelledby') && labelName(element, false)) ||
           nameOf(element, tag))?.toWellFormed(),
@@ -274,7 +275,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
       path: pathOf()
     };
     // Neither landmarks nor results should displace controls at the read limit.
-    if (landmark || status) deferred.push({index: items.length + deferred.length, item: item});
+    if (landmark || result) deferred.push({index: items.length + deferred.length, item: item});
     else items.push(item);
     return item;
   }
@@ -429,9 +430,8 @@ pub struct PageItem {
     /// An unnamed button, summary or native link with a single visible image uses the image's name.
     /// A fieldset without an aria-label uses its first direct legend's visible text.
     /// An `li` with role `listitem` skips hidden text and nested lists in its fallback name.
-    /// Native progress and meter controls use only their aria-label, never their value.
-    /// Output statuses, selects, radios and checkboxes use direct visible aria-labelledby text,
-    /// aria-label or native label text.
+    /// Native progress bars, meters, output statuses, selects, radios and checkboxes use
+    /// direct visible aria-labelledby text, aria-label or native label text, never their value.
     /// Native headings prefer direct visible aria-labelledby text, then aria-label and visible contents.
     /// Navigation and main landmarks use only their aria-label, never their contents.
     pub name: String,

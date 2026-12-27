@@ -2111,6 +2111,26 @@ mod tests {
         assert_eq!(renderer.read_page()?.items, read.items);
         renderer.evaluate_script_sync("document.querySelector('progress').setAttribute('aria-label','Sent')")?;
         assert_eq!(renderer.read_page()?.items[0].name, "Sent");
+        renderer.evaluate_script_sync(r#"(() => {
+            document.body.innerHTML = `<label for=p>Upload</label><progress id=p>Private</progress>
+                <label>Disk <meter value=0.5>Private</meter><span>Private</span></label>
+                <span id=t>Queue</span><meter aria-labelledby=t aria-label=Other></meter>
+                <label hidden for=q>Private</label><progress id=q></progress>
+                <div aria-hidden=true><meter aria-label=Hidden></meter></div>`;
+        })()"#)?;
+        let read = renderer.read_page()?;
+        let gauges: Vec<_> = read.items.iter().map(|i| (i.role.as_str(), i.name.as_str())).collect();
+        assert_eq!(gauges, [
+            ("progressbar", "Upload"), ("meter", "Disk"), ("meter", "Queue"), ("progressbar", ""),
+        ]);
+        renderer.evaluate_script_sync(r#"(() => {
+            document.body.innerHTML = '<style>meter,progress,button{position:fixed;top:0;left:0}</style>' +
+                '<progress></progress><meter></meter>'.repeat(250) + '<button>Save</button>';
+        })()"#)?;
+        let read = renderer.read_page()?;
+        assert_eq!(read.items.len(), 500);
+        assert_eq!(read.items[498].path, "progress:250");
+        assert_eq!(read.items[499].name, "Save");
         renderer.navigate(concat!(
             "data:text/html,<!doctype html><style>img{width:18px;height:18px}</style>",
             "<button> <img alt='Archive'> </button><button><img alt='Delete'></button>",
