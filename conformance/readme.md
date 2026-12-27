@@ -446,9 +446,10 @@ identifies the split pages as authoritative. Failures count even when the
 test harness itself finishes successfully. Smoke runs eight of the split pages
 (47,946 assertions). Use `--reflection` to include metadata and sections.
 `--search-params` runs 97 checks on 13 URLSearchParams pages. Three local
-checks repeat sorting across edits, URL replacements and live iteration. Smoke shares
-72 checks on six pages covering construction, live iteration, size changes,
-stable sorting, serialization and updates between a URL and its parameter list.
+checks repeat sorting across edits, URL replacements and live iteration. Smoke
+runs 86 of those checks on 11 window pages and repeats 82 in dedicated workers.
+They cover construction, reads and writes, live iteration, stable sorting,
+serialization and updates between a URL and its parameter list.
 Smoke also checks all 128 ASCII values in one XHR URLSearchParams upload.
 Two upstream Request pages add 26 smoke checks across body types, including
 URLSearchParams serialization, default Content-Type and an explicit override.
