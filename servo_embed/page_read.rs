@@ -76,6 +76,11 @@ pub const SCRIPT: &str = r#"function (width, height) {
       var label = labelName(element, tag === 'input' && (element.type === 'range' || element.type === 'number'));
       if (label) return label;
     }
+    if ((role === 'option' || role === 'group') && /^(div|li|span)$/.test(tag)) {
+      var choice = labelName(element, false) || clean(element.getAttribute('aria-label'));
+      // A group contains choices, not its own fallback label.
+      return choice || (role === 'group' ? '' : null);
+    }
     // Name choices by their labels, never their values.
     if (tag === 'select' || (tag === 'input' && (element.type === 'radio' || element.type === 'checkbox')))
       return labelName(element, true);
@@ -396,12 +401,13 @@ pub const SCRIPT: &str = r#"function (width, height) {
     var finish = items.length === MAX && (item ? item.name === undefined || group : naming);
     if (finish && host) sensitive = true;
     var heading = item && role === 'heading' && /^h[1-6]$/.test(tag);
-    var collectName = item && item.name === undefined && (row || range || heading);
+    var option = role === 'option' && /^(div|li|span)$/.test(tag);
+    var collectName = item && item.name === undefined && (row || range || heading || option);
     var nested = finish && item && !group && element.firstElementChild;
     var visibleText = nested || (item && (role === 'tab' || (tag === 'summary' && role === 'button')) &&
       item.name === undefined && element.firstElementChild);
     if (collectName || visibleText) collector = {
-      row: row, text: '', heading: heading, outer: (heading && !collector?.heading) || role === 'tab' ? collector : null
+      row: row, text: '', heading: heading, outer: (heading && !collector?.heading) || role === 'tab' || option ? collector : null
     };
     if (collector && (checkOnly || sensitive || element.hasAttribute('hidden') ||
         clean(element.getAttribute('aria-hidden')).toLowerCase() === 'true')) collector = null;
@@ -523,6 +529,8 @@ pub struct PageItem {
     /// aria-labelledby text over aria-label and their usual fallback names.
     /// Tabs, tablists and tabpanels prefer visible aria-labelledby text, then aria-label.
     /// Panels can use a reported tab's name. Only tabs fall back to their contents.
+    /// ARIA options and groups on div, li and span prefer visible references, then
+    /// aria-label. Only options fall back to visible text within the element.
     /// Navigation and main landmarks prefer direct visible aria-labelledby text from
     /// non-landmarks, then aria-label. Their contents are not a fallback name.
     pub name: String,

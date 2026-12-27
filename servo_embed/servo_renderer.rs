@@ -2382,6 +2382,22 @@ mod tests {
         )?;
         assert_eq!(renderer.read_page()?.items, read.items);
         renderer.navigate(concat!(
+            "data:text/html,<!doctype html><span id=e>East</span><span id=w>West</span><span id=n>North</span>",
+            "<div role=listbox aria-label=Places><div role=group aria-labelledby=e>",
+            "<div role=option aria-labelledby='e n'>Springfield</div><div role=option hidden>Hidden</div></div>",
+            "<div role=group aria-labelledby=w><span role=option aria-labelledby='w n' aria-label=Other>Springfield</span></div>",
+            "<div role=option>Shown<span hidden>Secret</span></div></div>"
+        ))?;
+        let read = renderer.read_page()?;
+        let names: Vec<_> = read.items.iter().map(|item| item.name.as_str()).collect();
+        assert_eq!(names, ["Places", "East", "East North", "West", "West North", "Shown"]);
+        renderer.evaluate_script_sync(
+            "document.getElementById('e').hidden = true; document.getElementById('n').textContent = 'South'",
+        )?;
+        let read = renderer.read_page()?;
+        let names: Vec<_> = read.items.iter().map(|item| item.name.as_str()).collect();
+        assert_eq!(names, ["Places", "", "South", "West", "West South", "Shown"]);
+        renderer.navigate(concat!(
             "data:text/html,<!doctype html><fieldset disabled><legend>Outer <b>zone</b></legend>",
             "<fieldset role=group><legend>Inner<span hidden>Private</span></legend><button>Go</button></fieldset>",
             "<legend>Later</legend></fieldset><fieldset aria-label=Label><legend>Other</legend></fieldset>",
