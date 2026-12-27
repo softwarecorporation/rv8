@@ -294,7 +294,7 @@ done
 
 ### Single-class `closest()` calls take less time
 
-For a single class selector, RV8 walks the ancestors and checks the class directly. Other selectors still use the general matcher. Across ten alternating release pairs on an M1 Pro, **32,768 checked calls took 23.34 ms before and 12.69 ms after**. Every pair finished sooner. Mixed selectors and loaded renderer memory showed no clear improvement.
+For a single class selector, RV8 walks the ancestors and checks the class directly. Across ten alternating release pairs on an M1 Pro, **32,768 checked calls took 23.34 ms before and 12.69 ms after**. Every pair finished sooner. Mixed selectors and loaded renderer memory showed no clear improvement.
 
 | Work in the page | Page ms before → after [min, max] | Host ms before → after | Loaded RSS MiB before → after |
 | --- | --- | --- | --- |
@@ -308,6 +308,29 @@ Build [RV8 cabe2df](https://github.com/softwarecorporation/rv8/commit/cabe2dfd30
 ```sh
 python3 conformance/compare.py "$after" --closest-class --baseline "$before"
 python3 conformance/compare.py "$after" --selectors --baseline "$before"
+```
+
+### A single ID lookup skips the general ancestor matcher
+
+For `closest('#hit')`, RV8 now [checks each ancestor's ID directly](https://github.com/softwarecorporation/servo/commit/adf152d607df9441eebe0f79e1be41d551e4b06b), respecting the document's case rules. **The ID batch finished sooner in all 20 release pairs** on both the page and host clocks. The class control split evenly on the page clock. Neither Mac showed a clear memory saving.
+
+| Machine and selector | Page ms before → after [min, max] | Host ms before → after | Loaded renderer RSS MiB |
+| --- | --- | --- | --- |
+| M1 Pro, ID | 24.18 [20.01, 56.92] → 10.33 [8.37, 14.77] | 25.37 → 11.00 | 77.41 → 78.35 |
+| M5 Pro, ID | 26.36 [23.03, 28.23] → 10.54 [9.64, 13.48] | 27.42 → 11.22 | 78.11 → 78.14 |
+| M1 Pro, class | 14.33 [12.71, 23.29] → 14.19 [12.58, 28.78] | 16.00 → 15.35 | 78.16 → 78.40 |
+| M5 Pro, class | 15.64 [14.18, 17.56] → 15.93 [13.35, 17.95] | 16.08 → 16.61 | 78.87 → 78.93 |
+
+Each row summarizes ten alternating pairs on a busy Mac. A fresh renderer warms up on a separate tree, then checks 32,768 hits and misses on shallow and deep nodes. The host clock includes swapping the matching ancestor halfway through. Both clocks exclude tree construction, navigation and paint.
+
+In five separate M5 Pro runs, the same ID batch took a median 11.17 ms in RV8, 35.20 ms in Chromium 151, 54.00 ms in WebKit 26.5 and 33.00 ms in Firefox 153. RSS grew by 8.56 MiB for RV8's renderer, 5.59 MiB for Chromium's process tree and 3.22 MiB for Firefox's. These scopes differ, and the harness cannot attribute WebKit RSS on macOS. This comparison covers one selector workload only.
+
+Build [RV8 c5d96a5](https://github.com/softwarecorporation/rv8/commit/c5d96a535724ecd7f948df53eb43cff659929c06) and [RV8 3d74536](https://github.com/softwarecorporation/rv8/commit/3d7453633cd029855b652da3e0adec429f446263) with their recorded pins. These builds include other changes. Use the [same harness](https://github.com/softwarecorporation/rv8/commit/55e9c05b82502088f7839ca7aa356c113394c31c) for both:
+
+```sh
+python3 conformance/compare.py "$after" --closest-id --baseline "$before"
+python3 conformance/compare.py "$after" --closest-class --baseline "$before"
+python3 conformance/compare.py "$after" --closest-id --engines chromium webkit firefox
 ```
 
 ### Editing one row no longer rebuilds all 4,096 blocks
