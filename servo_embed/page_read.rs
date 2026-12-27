@@ -86,11 +86,8 @@ pub const SCRIPT: &str = r#"function (width, height) {
     }
     if (customChoice(tag, role))
       return labelName(element, false) || truncate(clean((element.getAttribute('aria-label') || '').slice(0, 512))) || null;
-    if ((role === 'option' || role === 'group' || role === 'treeitem') && /^(div|li|span)$/.test(tag)) {
-      var choice = labelName(element, false) || clean(element.getAttribute('aria-label'));
-      // A group contains choices, not its own fallback label.
-      return choice || (role === 'group' ? '' : null);
-    }
+    if ((role === 'option' || role === 'treeitem') && /^(div|li|span)$/.test(tag))
+      return labelName(element, false) || clean(element.getAttribute('aria-label')) || null;
     // Name choices by their labels, never their values.
     if (tag === 'select' || (tag === 'input' && (element.type === 'radio' || element.type === 'checkbox')))
       return labelName(element, true);
@@ -186,6 +183,10 @@ pub const SCRIPT: &str = r#"function (width, height) {
     return text.slice(0, text.codePointAt(199) > 0xffff ? 199 : 200);
   }
 
+  function commandGroup(role) {
+    return role === 'toolbar' || role === 'menu' || role === 'menubar';
+  }
+
   // Only direct text: a wrapping label can also contain the changing value.
   function labelName(element, nativeLabels, role) {
     var refs = element.getAttribute('aria-labelledby') || '';
@@ -209,6 +210,10 @@ pub const SCRIPT: &str = r#"function (width, height) {
     for (var i = 0; i < 8 && left && text.length <= 200; ++i) {
       var label = labels?.[i];
       if (!label) break;
+      if (commandGroup(role) && (label === element || Element.prototype.matches.call(label,
+          'form,[role~="toolbar" i],[role~="menu" i],[role~="menubar" i],' +
+          'a[href],[role~="button" i],[role~="link" i],' +
+          '[role~="menuitem" i],[role~="menuitemcheckbox" i],[role~="menuitemradio" i]'))) continue;
       if (landmark && (label === element || Element.prototype.matches.call(label,
           'nav,main,[role~="navigation" i],[role~="main" i]'))) continue;
       if (dialog && Element.prototype.matches.call(label,
@@ -347,9 +352,9 @@ pub const SCRIPT: &str = r#"function (width, height) {
       /^(div|li|span|button|a)$/.test(tag);
   }
 
-  function addItem(element, tag, role) {
+  function addItem(element, tag, role, settings) {
     var landmark = role === 'navigation' || role === 'main';
-    var dialog = role === 'dialog' || role === 'alertdialog';
+    var container = settings || commandGroup(role) || role === 'dialog' || role === 'alertdialog';
     var result = (tag === 'output' && role === 'status') ||
       (tag === 'progress' && role === 'progressbar') || (tag === 'meter' && role === 'meter');
     var heading = role === 'heading' && /^h[1-6]$/.test(tag);
@@ -357,18 +362,18 @@ pub const SCRIPT: &str = r#"function (width, height) {
       (tag === 'input' && BUTTON_TYPES[element.type]))) ||
       (role === 'link' && tag === 'a' && element.hasAttribute('href')) ||
       (role === 'switch' && /^(div|span|button)$/.test(tag)) || menuItem(tag, role);
-    var defer = landmark || result || dialog;
+    var defer = landmark || result || container;
     if (defer && items.length + deferred.length >= MAX) return;
-    if (dialog && (Element.prototype.closest.call(element, 'dialog:not([open]),[hidden],[aria-hidden="true" i]') ||
+    if (container && (Element.prototype.closest.call(element, 'dialog:not([open]),[hidden],[aria-hidden="true" i]') ||
         getComputedStyle(element).contentVisibility === 'hidden')) return;
     if (result && (insideEditor(element) || element.closest('[hidden], [aria-hidden="true" i]'))) return;
     if (heading && element.closest('[aria-hidden="true" i]')) return;
     var box = visibleBox(element, branch.length - 1);
     if (!box) return;
     var tabRole = role === 'tab' || role === 'tablist' || role === 'tabpanel';
-    var referenced = (heading || action || landmark || dialog || (tabRole && role !== 'tabpanel')) &&
+    var referenced = (heading || action || landmark || container || (tabRole && role !== 'tabpanel')) &&
       element.hasAttribute('aria-labelledby') && labelName(element, false, role);
-    if ((tabRole || dialog) && !referenced) {
+    if ((tabRole || container) && !referenced) {
       referenced = truncate(clean((element.getAttribute('aria-label') || '').slice(0, 512)));
       if (!referenced && role === 'tab' && !/^(input|textarea|select|output|progress|meter|option|datalist)$/.test(tag))
         referenced = null;
@@ -377,7 +382,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
       role: role,
       // The host decodes JSON strings into UTF-8, including page-supplied labels.
       name: result ? labelName(element, true).toWellFormed() :
-        (tabRole || dialog) ? referenced?.toWellFormed() :
+        (tabRole || container) ? referenced?.toWellFormed() :
         (referenced || (landmark ? clean(element.getAttribute('aria-label')) : nameOf(element, tag, role)))?.toWellFormed(),
       tag: tag,
       ...box,
@@ -385,7 +390,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
     };
     if (role === 'tab') (tabs ??= new WeakMap()).set(element, item);
     if (role === 'tabpanel' && element.hasAttribute('aria-labelledby')) panels.push({element, item});
-    // Landmarks, dialogs and results should not displace controls at the read limit.
+    // Containers and results should not displace controls at the read limit.
     if (defer) deferred.push({index: items.length + deferred.length, item: item});
     else items.push(item);
     return item;
@@ -396,7 +401,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
       collector.text = (collector.text + node.nodeValue).replace(/\s+/g, ' ').trimStart().slice(0, 201);
   }
 
-  function visit(element, shadow, naming, scan, collector) {
+  function visit(element, shadow, naming, scan, collector, parentGroup) {
     if (scan && checked?.has(element)) return checked.get(element);
     branch.push(element);
     var sensitive = false;
@@ -407,7 +412,9 @@ pub const SCRIPT: &str = r#"function (width, height) {
       var role = !scan && roleOf(element, tag);
       var range = role && /^(progressbar|meter|slider|spinbutton|scrollbar)$/.test(role);
       if (naming && range && element.firstElementChild) sensitive = true;
-      var item = role && items.length < MAX && addItem(element, tag, role);
+      var settings = (role === 'group' || role === 'radiogroup') && /^(div|li|span)$/.test(tag);
+      var item = role && items.length < MAX && addItem(element, tag, role, settings);
+      var title = settings && item && !item.name && !element.shadowRoot ? {count: 0} : null;
       var group = item && tag === 'fieldset' && item.name === undefined;
       if (group) item.name = '';
       if (item && item.name === undefined) naming = true;
@@ -482,8 +489,10 @@ pub const SCRIPT: &str = r#"function (width, height) {
         if (visit(child, false, true, checkOnly, label)) sensitive = true;
         else if (label && (items.length < MAX || finish)) item.name = truncate(label.text.trim()).toWellFormed();
         if (finish) break;
-      } else if (visit(child, false, naming && !sensitive, checkOnly, collector)) sensitive = true;
+      } else if (visit(child, false, naming && !sensitive, checkOnly, collector, title)) sensitive = true;
     }
+    // A truncated walk cannot tell whether another heading follows.
+    if (title && !child && title.count === 1) item.name = title.name;
     if (host) {
       if (naming && !sensitive) {
         for (var node = element.firstChild; node; node = node.nextSibling) {
@@ -513,6 +522,10 @@ pub const SCRIPT: &str = r#"function (width, height) {
       item.name = sensitive || insideEditor(element) ? '' :
         (collectName ? truncate(collector?.text.trim() || '') :
           textName(element, tag, item, visibleText ? collector?.text || '' : undefined)).toWellFormed();
+    if (parentGroup && heading && !element.closest('[hidden]') && !insideEditor(element)) {
+      parentGroup.count++;
+      parentGroup.name = item.name;
+    }
     if (positions.length === branch.length) {
       // Page getters can reparent a group after we've reused its path.
       var origin = projected?.get(element);
@@ -571,9 +584,11 @@ pub struct PageItem {
     /// then their visible contents.
     /// Menu items (including checkbox and radio items) on div, li, span, button and a
     /// use the same priority, excluding nested menus from their visible contents.
+    /// Menus, menubars and toolbars use visible references or aria-label, never their commands.
     /// Treeitems on div, li and span follow that priority, excluding nested groups.
-    /// ARIA options, checkboxes, radios and groups on div, li and span prefer visible
-    /// references, then aria-label. All except groups fall back to visible text.
+    /// ARIA options, checkboxes, radios, groups and radiogroups on div, li and span prefer visible
+    /// references, then aria-label. Groups fall back only to a unique direct visible native
+    /// heading. Options, checkboxes and radios fall back to visible text.
     /// Navigation and main landmarks prefer direct visible aria-labelledby text from
     /// non-landmarks, then aria-label. Their contents are not a fallback name.
     /// Dialogs and alertdialogs use direct visible non-dialog label text, then aria-label.

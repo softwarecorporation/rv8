@@ -2382,6 +2382,29 @@ mod tests {
         )?;
         assert_eq!(renderer.read_page()?.items, read.items);
         renderer.navigate(concat!(
+            "data:text/html,<!doctype html><style>*{margin:0;font:16px/20px sans-serif}</style>",
+            "<div role=group><h2>Work</h2><button>Edit</button></div>",
+            "<div role=group><h2>Home</h2><button>Edit</button></div>",
+            "<span id=b>Billing</span><div role=radiogroup aria-labelledby=b aria-label=Other><div role=radio>On</div></div>",
+            "<div role=radiogroup><h2 hidden>Secret</h2><h2>Wi<b>Fi</b></h2><div role=radio>On</div></div>",
+            "<div role=radiogroup><h2>A</h2><h2>B</h2><input value=Private></div>"
+        ))?;
+        let read = renderer.read_page()?;
+        let names: Vec<_> = read.items.iter().map(|i| i.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["Work", "Work", "Edit", "Home", "Home", "Edit", "Billing", "On", "WiFi", "WiFi", "On", "", "A", "B", ""]
+        );
+        renderer.evaluate_script_sync(
+            r#"document.body.innerHTML =
+                '<style>div,button{position:fixed;top:0;left:0;width:80px;height:18px}</style>' +
+                '<div role=group aria-label=Work></div><div role=toolbar aria-label=Home></div>'.repeat(250) +
+                '<button>Save</button>'; void 0"#,
+        )?;
+        let read = renderer.read_page()?;
+        assert_eq!(read.items.len(), 500);
+        assert_eq!(read.items[499].name, "Save");
+        renderer.navigate(concat!(
             "data:text/html,<!doctype html><span id=e>East</span><span id=w>West</span><span id=n>North</span>",
             "<div role=listbox aria-label=Places><div role=group aria-labelledby=e>",
             "<div role=option aria-labelledby='e n'>Springfield</div><div role=option hidden>Hidden</div></div>",
@@ -2425,6 +2448,15 @@ mod tests {
         let read = renderer.read_page()?;
         let names: Vec<_> = read.items.iter().map(|item| item.name.as_str()).collect();
         assert_eq!(names, ["More", "Commands", "Grid", "Save"]);
+        renderer.navigate(concat!(
+            "data:text/html,<!doctype html><span id=t>Editor</span><span id=h hidden>Hidden</span>",
+            "<div role=toolbar aria-labelledby='h t t' aria-label=Other><button>Save</button></div>",
+            "<div role=menubar aria-labelledby='item' aria-label=File><div role=menuitem id=item>Open</div></div>",
+            "<div role=menu><div role=menuitem>Close</div><span hidden>Secret</span></div>"
+        ))?;
+        let read = renderer.read_page()?;
+        let names: Vec<_> = read.items.iter().map(|item| item.name.as_str()).collect();
+        assert_eq!(names, ["Editor", "Save", "File", "Open", "", "Close"]);
         renderer.navigate(concat!(
             "data:text/html,<!doctype html><span id=label>Main</span>",
             "<div role=treeitem>src<span hidden>Hidden</span><div role=group>",
