@@ -1117,6 +1117,36 @@ collection. Loaded RSS retains both measured trees and their live observer.
 Short page times may report zero.
 For example, run `python3 conformance/compare.py target/release/rv8-conformance-renderer --observer --engines chromium webkit firefox`.
 
+`--normalize-history` merges 2,048 adjacent 64-byte text nodes. An observer
+on the first node requests `characterDataOldValue`. The page timer covers
+`normalize()` alone. The host timer includes setup, draining the records and
+checking the merged text and record count. The runner keeps all 2,047 records
+alive through the RSS sample, then changes the surviving node and checks every
+old value against the expected prefix. Reading those strings earlier would
+include conversion to JavaScript strings in the memory measurement.
+
+```sh
+python3 conformance/compare.py "$after" --normalize-history --baseline "$before"
+python3 conformance/compare.py "$after" --normalize-history --engines chromium webkit firefox
+```
+
+On a busy M5 Pro, five fresh processes per engine gave these medians **before**
+the shared-prefix change. RV8 used release `310d661` with Servo `2b6697ad2`.
+RSS covers the RV8 renderer or the reference browser's process tree, so compare
+changes within an engine. The runner has no WebKit process-tree sample.
+
+| Engine | Page ms [min, max] | Host ms | RSS change MiB |
+|---|---:|---:|---:|
+| RV8 | 43.21 [34.67, 55.88] | 57.65 | 155.83 |
+| Chromium 151 | 21.90 [21.20, 22.60] | 30.57 | 144.16 |
+| WebKit 26.5 | 34.00 [32.00, 36.00] | 51.63 | unavailable |
+| Firefox 153 | 121.00 [82.00, 161.00] | 155.38 | 286.50 |
+
+In a separate ten-pair **debug** experiment, the candidate shared text prefixes
+across consecutive records. Median RSS growth fell from 155.64 to 7.73 MiB
+and page time from 96.18 to 55.56 ms. Both fell in every pair. These builds
+also contained other experimental changes. They do not establish release speed.
+
 Use `--observer-filter` to time 2,000 alternating text writes under 128 detached
 elements. An attributes-only observer watches the entire subtree. Before timing,
 an attribute change must reach the observer. After timing, the runner checks

@@ -3605,6 +3605,38 @@ def normalize_runs(evaluate, warmup=False):
     return page_ms, elapsed
 
 
+def normalize_history(evaluate, warmup=False):
+    size = 32 if warmup else 2048
+    start = time.perf_counter()
+    result = evaluate('''(size => {
+        const root = document.createDocumentFragment();
+        const parts = Array.from({length: size}, (_, i) => String.fromCharCode(65 + i % 26).repeat(64));
+        for (const part of parts) root.append(part);
+        const head = root.firstChild;
+        const observer = new MutationObserver(() => {});
+        observer.observe(head, {characterDataOldValue: true});
+        const start = performance.now();
+        root.normalize();
+        const elapsed = performance.now() - start;
+        const records = observer.takeRecords();
+        observer.disconnect();
+        const text = parts.join('');
+        if (root.firstChild !== head || head.nextSibling || head.data !== text || records.length !== size - 1)
+            throw Error('incorrect normalized text or mutation count');
+        // Keep records live, but materialize their strings only after sampling RSS.
+        window.checkHistory = () => {
+            head.data = 'changed';
+            return records.every((r, i) => r.target === head && r.type === 'characterData' &&
+                r.oldValue === text.slice(0, (i + 1) * 64));
+        };
+        return String(elapsed);
+    })(''' + str(size) + ')')
+    elapsed = (time.perf_counter() - start) * 1000
+    if not float(result) >= 0:
+        raise RuntimeError(f'invalid normalize time: {result}')
+    return float(result), elapsed
+
+
 def text_splits(evaluate, warmup=False, *, interior=False):
     size, count = (32, 16) if warmup else (16384, 256)
     start = time.perf_counter()
@@ -7589,6 +7621,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'text-joins': ('textContent, wholeText and Range reads across 2,048 split emoji', text_joins),
         'text-normalize': ('normalize 4,096 text nodes containing 2,048 split emoji', partial(text_joins, normalize=True)),
         'normalize-runs': ('normalize 2,048 pairs of text nodes separated by br under a live Range', normalize_runs),
+        'normalize-history': ('normalize 2,048 adjacent 64-byte text nodes and retain 2,047 characterDataOldValue records', normalize_history),
         'split-tail': ('256 splitText calls after 16,384 siblings with a live Range at the tail', text_splits),
         'split-interior': ('256 splitText calls with a live Range and one trailing comment', partial(text_splits, interior=True)),
         'text-append': ('8,192 mixed Unicode appends, checking UTF-16 length after each', text_append),
@@ -7821,6 +7854,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'text-joins': 'three checked reads across 64 split emoji',
               'text-normalize': 'normalize a separate fragment of 64 split emoji',
               'normalize-runs': 'normalize a separate fragment of 64 pairs with checked endpoints',
+              'normalize-history': 'normalize 32 text nodes, check the old values and release the records',
               'split-tail': '16 splits at the end of a separate fragment after 32 siblings',
               'split-interior': '16 splits before a comment in a separate fragment after 32 siblings',
               'text-append': '64 checked appends to a separate text node',
@@ -8014,6 +8048,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         page_label, host_label = 'page replacements and substring checks', 'host including setup, text and Range checks'
     elif workload in ('text-normalize', 'normalize-runs'):
         page_label, host_label = 'page normalize', 'host including fragment setup and exact checks'
+    elif workload == 'normalize-history':
+        page_label, host_label = 'page normalize', 'host including setup, takeRecords, text and count checks'
     elif workload in ('split-tail', 'split-interior'):
         page_label, host_label = 'page splitText loop', 'host including fragment setup, sibling and Range checks'
     elif workload == 'html-serialization':
@@ -8237,6 +8273,10 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                     query_appends(evaluate, 128)
                 elif workload in ('query-sorts', 'query-resorts', 'xml-serialization', 'html-serialization', 'text-joins', 'text-normalize', 'normalize-runs', 'split-tail', 'split-interior', 'text-append', 'text-replace', 'text-replace-unpaired'):
                     measure(evaluate, warmup=True)
+                elif workload == 'normalize-history':
+                    measure(evaluate, warmup=True)
+                    if evaluate('String(checkHistory() && delete window.checkHistory)') != 'true':
+                        raise RuntimeError('incorrect warmup mutation history')
                 elif workload == 'window-names':
                     window_names(evaluate, 5)
                     evaluate("document.querySelector('main').textContent = ''; delete window.compareWindowNames")
@@ -8372,6 +8412,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                     after, processes = tree_rss(pid)
                     sample += (before, after, after - before)
                     line += f', tree RSS {before:.1f} -> {after:.1f} MiB (PIDs: {processes})'
+                if workload == 'normalize-history' and evaluate('String(checkHistory())') != 'true':
+                    raise RuntimeError('incorrect mutation history after sampling')
                 print(line, flush=True)
                 samples[name].append(sample)
 
@@ -8502,6 +8544,8 @@ if __name__ == '__main__':
                            help='repeat the same edits with lone high surrogates in the untouched tail')
     workloads.add_argument('--normalize-runs', dest='workload', action='store_const', const='normalize-runs',
                            help='merge separated text runs and check live Range endpoints')
+    workloads.add_argument('--normalize-history', dest='workload', action='store_const', const='normalize-history',
+                           help='retain observer records through the RSS sample and then check every old value')
     workloads.add_argument('--split-tail', dest='workload', action='store_const', const='split-tail',
                            help='split a final text node repeatedly and verify the live Range follows it')
     workloads.add_argument('--split-interior', dest='workload', action='store_const', const='split-interior',
