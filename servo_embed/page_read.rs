@@ -78,7 +78,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
     var raw = element.textContent;
     var text = raw && raw.length > 256 ? clean(raw.slice(0, 256)) : '';
     if (text.length <= 200) text = clean(raw);
-    if (!text && tag === 'button') {
+    if (!text && (tag === 'button' || tag === 'summary')) {
       var image = element.firstElementChild;
       if (image && image.tagName === 'IMG' && !image.nextElementSibling &&
           clean(image.getAttribute('aria-hidden')).toLowerCase() !== 'true' &&
@@ -208,6 +208,8 @@ pub const SCRIPT: &str = r#"function (width, height) {
       var role = !scan && roleOf(element, tag);
       var item = role && addItem(element, tag, role);
       if (item && item.name === undefined) naming = true;
+      // Both the disclosure and its ancestors would copy the collapsed body.
+      if (naming && tag === 'details' && !element.hasAttribute('open')) sensitive = true;
     }
     var root = !shadow && element.shadowRoot;
     var host = root && root.nodeType === 11;
@@ -277,7 +279,7 @@ pub struct PageItem {
     /// the text of an input button or the placeholder of another input, else
     /// a textarea's placeholder, the `alt` text of an image, else text outside editors.
     /// After `aria-label`, image inputs use `alt`, `value`, `title`, then "Submit".
-    /// An unnamed button with a single visible image uses the image's name.
+    /// An unnamed button or summary with a single visible image uses the image's name.
     pub name: String,
     /// The tag name, in lower case.
     pub tag: String,

@@ -2105,6 +2105,31 @@ mod tests {
             .collect();
         assert_eq!(names, ["Archive", "Delete", "Save", "", ""]);
         renderer.navigate(concat!(
+            "data:text/html,<!doctype html><style>img{width:60px;height:20px}</style>",
+            "<div role=group><details role=group><summary><img alt=Archive></summary>",
+            "Private<button>Hidden</button></details></div>",
+            "<details open><summary>Open</summary><button>Shown</button>",
+            "<details><summary>Inner</summary><button>Hidden</button></details></details>"
+        ))?;
+        let read = renderer.read_page()?;
+        let controls: Vec<_> = read
+            .items
+            .iter()
+            .map(|item| (item.role.as_str(), item.name.as_str()))
+            .collect();
+        assert_eq!(
+            controls,
+            [
+                ("group", ""),
+                ("group", ""),
+                ("button", "Archive"),
+                ("img", "Archive"),
+                ("button", "Open"),
+                ("button", "Shown"),
+                ("button", "Inner"),
+            ]
+        );
+        renderer.navigate(concat!(
             "data:text/html,<!doctype html><style>input{width:48px;height:24px}</style>",
             "<input type=image alt='Send  now' title=Hint value=Code>",
             "<input type=image title=Hint value=Code><input type=image value=Go>",
