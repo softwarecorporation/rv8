@@ -22,6 +22,8 @@ pub const SCRIPT: &str = r#"function (width, height) {
   function roleOf(element, tag) {
     var role = element.getAttribute('role');
     if (role) return String(role).trim().toLowerCase().toWellFormed();
+    if (tag === 'nav') return 'navigation';
+    if (tag === 'main') return 'main';
     if (tag === 'a') return element.hasAttribute('href') ? 'link' : '';
     if (tag === 'button') return 'button';
     if (tag === 'progress') return 'progressbar';
@@ -109,6 +111,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
   }
 
   var items = [];
+  var landmarks = [];
   var branch = [];
   var paths = [''];
   var positions = [];
@@ -178,6 +181,8 @@ pub const SCRIPT: &str = r#"function (width, height) {
   }
 
   function addItem(element, tag, role) {
+    var landmark = role === 'navigation' || role === 'main';
+    if (landmark && items.length + landmarks.length >= MAX) return;
     var rect = element.getBoundingClientRect();
     // DOMRect fields cross into the engine. Read each at most once and
     // reject empty or below-viewport boxes before fetching the rest.
@@ -203,18 +208,22 @@ pub const SCRIPT: &str = r#"function (width, height) {
       h = bottom - y;
       if (!(w >= 1 && h >= 1)) return;
     }
-    items.push({
+    var item = {
       role: role,
       // The host decodes JSON strings into UTF-8, including page-supplied labels.
-      name: nameOf(element, tag)?.toWellFormed(),
+      name: landmark ? clean(element.getAttribute('aria-label')).toWellFormed() :
+        nameOf(element, tag)?.toWellFormed(),
       tag: tag,
       x: x,
       y: y,
       width: w,
       height: h,
       path: pathOf()
-    });
-    return items[items.length - 1];
+    };
+    // Landmarks give context, but must not displace controls at the read limit.
+    if (landmark) landmarks.push({index: items.length + landmarks.length, item: item});
+    else items.push(item);
+    return item;
   }
 
   function visit(element, shadow, naming, scan, collector) {
@@ -309,6 +318,10 @@ pub const SCRIPT: &str = r#"function (width, height) {
   }
 
   visit(document.body);
+  for (var entry of landmarks) {
+    if (items.length === MAX) break;
+    items.splice(entry.index, 0, entry.item);
+  }
   return JSON.stringify({ title: document.title.toWellFormed(), elements: items });
 }"#;
 
@@ -316,7 +329,8 @@ pub const SCRIPT: &str = r#"function (width, height) {
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct PageItem {
     /// `link`, `button`, `textbox`, `searchbox`, `checkbox`, `radio`, `combobox`, `listbox`,
-    /// `heading`, `group`, `progressbar`, `meter`, `slider`, `spinbutton` or `img`, or the element's `role` attribute.
+    /// `heading`, `group`, `navigation`, `main`, `progressbar`, `meter`, `slider`, `spinbutton`
+    /// or `img`, or the element's `role` attribute.
     pub role: String,
     /// What a person can read as the element's name: its `aria-label`, else
     /// the text of an input button or the placeholder of another input, else
@@ -327,6 +341,7 @@ pub struct PageItem {
     /// A fieldset without an aria-label uses its first direct legend's visible text.
     /// An `li` with role `listitem` skips hidden text and nested lists in its fallback name.
     /// Native progress and meter controls use only their aria-label, never their value.
+    /// Navigation and main landmarks use only their aria-label, never their contents.
     pub name: String,
     /// The tag name, in lower case.
     pub tag: String,

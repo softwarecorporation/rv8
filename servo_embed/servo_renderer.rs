@@ -2365,6 +2365,29 @@ mod tests {
             ("Once", "form:1/fieldset:1/button:1"),
         ]);
 
+        renderer.evaluate_script_sync(r#"(() => {
+            document.body.innerHTML = `<nav hidden>Hidden</nav><nav aria-label=" Site  links "><a href="/">Home</a></nav>
+                <main><button>Save</button><textarea>PRIVATE</textarea></main>
+                <div role=" NAVIGATION ">Links<span hidden>PRIVATE</span></div>
+                <div role="main" aria-label="Article">Body</div><nav role="button">Menu</nav>`;
+        })()"#)?;
+        let read = renderer.read_page()?;
+        let landmarks: Vec<_> = read.items.iter().map(|i| (i.role.as_str(), i.name.as_str(), i.path.as_str())).collect();
+        assert_eq!(landmarks, [
+            ("navigation", "Site links", "nav:2"), ("link", "Home", "nav:2/a:1"),
+            ("main", "", "main:1"), ("button", "Save", "main:1/button:1"),
+            ("textbox", "", "main:1/textarea:1"), ("navigation", "", "div:1"),
+            ("main", "Article", "div:2"), ("button", "Menu", "nav:3"),
+        ]);
+        renderer.evaluate_script_sync(r#"(() => {
+            document.body.innerHTML = '<style>nav,button{position:fixed;top:0;left:0}</style>' +
+                '<nav>Links</nav>'.repeat(500) + '<button>Save</button>';
+        })()"#)?;
+        let read = renderer.read_page()?;
+        assert_eq!(read.items.len(), 500);
+        assert_eq!(read.items[498].path, "nav:499");
+        assert_eq!(read.items[499].name, "Save");
+
         // An editor's value is not a name, even through a wrapper or a label.
         renderer.evaluate_script_sync(r#"(() => {
             document.body.innerHTML = `<div role="group">Prefix<span contenteditable="PLAINTEXT-ONLY">PRIVATE_A</span></div>
