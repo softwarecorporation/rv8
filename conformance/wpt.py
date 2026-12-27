@@ -838,6 +838,7 @@ SMOKE_MINIMUMS = {
     'orientation-event/motion/create-event.https.html': 1,
     'orientation-event/orientation/create-event.https.html': 1,
     'pointerevents/rv8-pointer-dimensions.html': 2,
+    'pointerevents/pointerevent_fractional_coordinates_untrusted.html': 1032,
     'html/editing/dnd/synthetic/001.html': 16,
     **SMOKE_SEARCH_PARAMS,
     'html/infrastructure/urls/dynamic-changes-to-base-urls/dynamic-urls.sub.html': 19,
