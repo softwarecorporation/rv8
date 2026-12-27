@@ -1083,3 +1083,23 @@ Use the [runner with the cell workload](https://github.com/softwarecorporation/r
 python3 conformance/compare.py "$renderer" --cell-index --baseline "$before"
 python3 conformance/compare.py "$renderer" --cell-index --engines chromium webkit firefox
 ```
+
+### Reading adjacent option indexes takes less time on both Macs
+
+The [Servo change](https://github.com/softwarecorporation/servo/commit/85f107b93162bc35e3da09d25ff1ceff0ee58b2c) reuses the last position in an unchanged select instead of counting from the start for each `option.index` read. [RV8 6e99b75](https://github.com/softwarecorporation/rv8/commit/6e99b7551940539f9ee9cfe89d87aee39ee68399) beat [303f079](https://github.com/softwarecorporation/rv8/commit/303f07938935c408231b046e052d0c77cfe8ac99) in all ten alternating release pairs on each Mac. The releases also include other changes. RSS growth was similar, and the later renderer had slightly higher median loaded RSS on both machines.
+
+| Mac | Earlier page ms [min, max] | Later page ms [min, max] | Host median ms | Median RSS growth MiB |
+| --- | ---: | ---: | ---: | ---: |
+| M1 Pro | 21.91 [21.54, 22.94] | 2.82 [2.64, 3.08] | 29.54 → 10.66 | 4.26 → 4.22 |
+| M5 Pro, concurrent builds | 35.78 [26.77, 122.81] | 4.07 [2.92, 8.74] | 44.91 → 13.61 | 4.23 → 4.19 |
+
+Each page checks 16,384 positions in eight forward and reverse walks over 1,024 options. The detached select alternates groups of 16 direct children and 16 options inside an `optgroup`. Host time includes setup and 12 checks covering repeated reads, reordering, moves between selects and removal. The test does not open or paint a menu.
+
+In five rotating M5 Pro rounds, median page times were 3.29 ms [2.80, 4.77] for RV8, 25.90 [25.40, 33.80] for Chromium 151, 15 [12, 18] for WebKit 26.5 and 3 [2, 4] for Firefox 153. RV8 and Firefox overlapped. Median RSS growth was 4.20 MiB for the RV8 renderer, 5.92 MiB for Chromium’s process tree and 1.58 MiB for Firefox’s. The process trees can count shared pages twice. WebKit’s XPC processes were outside the measured tree.
+
+Use the [runner with the option workload](https://github.com/softwarecorporation/rv8/commit/5eb779924bec6ddb978c31a56bb1c862ea3673b3) or newer with the two release binaries above:
+
+```sh
+python3 conformance/compare.py "$renderer" --option-index --baseline "$before"
+python3 conformance/compare.py "$renderer" --option-index --engines chromium webkit firefox
+```
