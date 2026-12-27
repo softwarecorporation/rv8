@@ -708,6 +708,17 @@ On lists of six or eight classes, `classList.contains()` took **15–23% less ti
 
 The [token comparison](../conformance/readme.md#compare-synchronous-page-work) used eight release pairs on an M1 Pro running macOS 26.5.1. Build [RV8 0c8c6bb](https://github.com/softwarecorporation/rv8/commit/0c8c6bbaefa37e01337217b324dbe2b37b9d5aea) with `experimental-indexeddb`, then apply only [the token lookup change](https://github.com/softwarecorporation/servo/commit/426e55fe92d4ad327103e305ef9835875eb559ad) to its Servo pin and rebuild. The table shows separate medians for each binary and the distribution of paired changes. Short names and `item()` showed no consistent gain. The timer excludes setup, layout and navigation. This run did not measure memory.
 
+### Repeated query sorts skip work until key order changes
+
+The [query sort workloads](../conformance/readme.md#compare-synchronous-page-work) time 500 calls to `URLSearchParams.sort()` on 256 pairs. RV8 remembers when a sort has already put the keys in order. Appending a pair or replacing the entire query clears that state. Deleting a key or changing only its value preserves order.
+
+| Debug renderer, median of ten pairs | Before (ms) | After (ms) | Pairs faster |
+| --- | ---: | ---: | ---: |
+| `--query-sorts`, unchanged query | 435.19 | 1.79 | 10/10 |
+| `--query-resorts`, 400 delete/append cycles | 446.38 | 376.71 | 10/10 |
+
+These are **debug results**, not release or navigation timings. Each sample used a fresh renderer on an M1 Pro running macOS 26.5.1. Launch order alternated. Both builds passed all 97 `--search-params` assertions. The candidate also changed select reset behavior, which these URL-only pages never exercise. Each batch checked the full serialized URL and duplicate-key order outside the timer. Median paired change in renderer RSS growth was zero in both workloads. The snapshots do not measure peak memory.
+
 ### Ordinary hyperlink origins reuse the serialized URL
 
 Reading `a.origin` took **41% less time** on ordinary links. The engine still resolves the link against the current base, then copies the canonical prefix up to the path. Links with user information and URLs with special origin rules such as `blob:` still use the URL library’s origin serializer.
