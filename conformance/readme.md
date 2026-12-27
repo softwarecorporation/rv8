@@ -476,8 +476,16 @@ The suite excludes whole pages rather than filtering individual subtests:
 
 ### DOM collections
 
-`--collections` runs 809 checks across 115 pages. `COLLECTION_MINIMUMS` lists
-each page's minimum report size. The suite includes all testharness pages in
+`--collections` runs 956 checks across 127 pages. It covers named option lookup,
+indexed attribute writes without legacy mutation events, and tag lookups after
+caption changes, across shadow boundaries and in parsed SVG and MathML.
+On the 12 added upstream pages, RV8 and Firefox 153 passed all 147 checks.
+WebKit 26.5 and Chromium 151.0.7922.34 missed a namespaced dataset attribute
+count. Chromium also missed four SVG case checks and two `document.applets`
+lengths. These results cover those pages only.
+
+`COLLECTION_MINIMUMS` lists each page's minimum report size.
+The suite includes all testharness pages in
 `dom/collections` and `dom/lists`. It checks `classList` argument conversion,
 empty attributes added by `toggleAttribute`, exact UTF-16 tokens on 13 live
 lists, `blocking` tokens on link, script and style elements, live `getElementsByClassName`
