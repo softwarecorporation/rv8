@@ -1577,6 +1577,8 @@ SMOKE_MINIMUMS = {
     'dom/traversal/TreeWalker-traversal-skip.html': 6,
     'dom/traversal/TreeWalker-walking-outside-a-tree.html': 1,
     'dom/traversal/TreeWalker.html': 761,
+    'dom/ranges/Range-cloneContents-around-shadow.html': 25,
+    'dom/ranges/Range-cloneContents-in-ShadowRoot.html': 4,
     'dom/ranges/Range-deleteContents-around-shadow.html': 27,
     'dom/ranges/Range-deleteContents-in-ShadowRoot.html': 4,
     'dom/ranges/Range-extractContents-around-shadow.html': 44,
