@@ -594,6 +594,7 @@ SMOKE_MINIMUMS = {
     'WebCryptoAPI/rv8-random-view.any.worker.html': 1,
     'html/dom/elements/the-innertext-and-outertext-properties/multiple-text-nodes.window.html': 1,
     'html/dom/elements/the-innertext-and-outertext-properties/rv8-adjacent-whitespace.window.html': 7,
+    'html/dom/elements/the-innertext-and-outertext-properties/rv8-details-rendered-text.html': 4,
     'html/dom/elements/the-innertext-and-outertext-properties/rv8-rendered-br.window.html': 12,
     'resize-observer/calculate-depth-for-node.html': 1,
     'resize-observer/change-layout-in-error.html': 1,
