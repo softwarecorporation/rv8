@@ -2541,6 +2541,7 @@ TYPED_INPUT_MINIMUMS = {
     'html/semantics/forms/constraints/form-validation-validity-textarea-defaultValue.html': 5,
     'html/semantics/forms/form-submission-0/implicit-submission.optional.html': 3,
     'html/semantics/forms/form-submission-0/rv8-implicit-owner.html': 6,
+    'html/semantics/forms/the-input-element/radio-double-activate-pseudo.html': 1,
     'html/semantics/forms/the-input-element/radio-keyboard-navigation-order.html': 1,
     'html/semantics/forms/the-textarea-element/change-to-empty-value.html': 1,
     'html/semantics/forms/textfieldselection/readonly-keyboard.html': 6,
@@ -2568,6 +2569,8 @@ USER_VALIDITY_MINIMUMS = {
 # Static scripted controls only; no file picker or testdriver actions.
 INPUT_MINIMUMS = {
     **{f'html/semantics/forms/{page}.html': count for page, count in (
+        ('form-control-infrastructure/form', 17),
+        ('the-input-element/checkable-active-space-key-untrusted-event', 2),
         ('the-input-element/type-change-state', 380),
         ('the-input-element/input-type-change-value', 2),
         ('the-input-element/text', 18),
