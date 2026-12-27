@@ -476,10 +476,11 @@ The suite excludes whole pages rather than filtering individual subtests:
 
 ### DOM collections
 
-`--collections` runs 957 checks across 127 pages. It covers named option lookup,
-indexed attribute writes without legacy mutation events, and tag lookups after
-caption changes, across shadow boundaries and in parsed SVG and MathML.
-On the 12 added upstream pages, RV8 and Firefox 153 passed all 147 checks.
+`--collections` runs 996 checks across 137 pages. It covers named option lookup,
+selection after inserting groups of options, indexed attribute writes without
+legacy mutation events, and tag lookups after caption changes, across shadow
+boundaries and in parsed SVG and MathML.
+On 12 upstream collection pages, RV8 and Firefox 153 passed all 147 checks.
 WebKit 26.5 and Chromium 151.0.7922.34 missed a namespaced dataset attribute
 count. Chromium also missed four SVG case checks and two `document.applets`
 lengths. These results cover those pages only.
