@@ -1872,6 +1872,7 @@ SMOKE_MINIMUMS = {
     'html/rendering/non-replaced-elements/the-page/body-link-color.html': 3,
     'html/rendering/the-details-element/summary-slot-order.html': 1,
     'html/semantics/interactive-elements/contextmenu-historical.html': 11,
+    'html/semantics/interactive-elements/the-details-element/auto-expand-details-element-fragment.html': 1,
     'html/semantics/interactive-elements/the-details-element/details.html': 5,
     'html/semantics/interactive-elements/the-details-element/details-name-exclusivity-fragment-insertion.html': 1,
     'html/semantics/interactive-elements/the-details-element/name-attribute.html': 18,
