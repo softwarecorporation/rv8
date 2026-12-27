@@ -2822,6 +2822,7 @@ INPUT_MINIMUMS = {
        for editor in ('input', 'textarea') for target in ('editor', 'parent')},
     'html/semantics/forms/textfieldselection/selection-not-application.html?default': 183,
     'html/semantics/forms/textfieldselection/selection-not-application.html?week,month': 79,
+    'html/semantics/forms/textfieldselection/textarea-selection-while-parsing.xhtml': 1,
     'selection/textcontrols/selectionchange.html': 60,
     **{f'html/semantics/forms/constraints/form-validation-validity-{name}.html': count
        for name, count in {
