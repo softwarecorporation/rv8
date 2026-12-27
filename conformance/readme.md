@@ -1040,6 +1040,16 @@ for workload in query-sorts query-resorts; do
 done
 ```
 
+Use `--node-contains` for six 10,000-call batches on trees of depth 512.
+It checks identity, parent and distant ancestor hits, a leaf miss, a
+connectivity mismatch and an unrelated subtree in the same document. Each
+case warms up with 2,000 calls. `--node-equality` warms up with 256 calls
+per case, then compares a detached 16-card tree and an eight-attribute leaf
+with themselves, an equal clone, and clones with a changed first or last
+text node. Read the call count next to each result before comparing cases.
+Both modes rotate case order and check every batch's hit count. Page timing
+excludes tree setup and host timing includes evaluation and result checks.
+
 Use `--collections` for 50 warmup and 20,000 timed `querySelectorAll` calls
 on two children. The selectors alternate. Each result must be a distinct
 one-element list containing the expected node. Compare with `--indexed`,

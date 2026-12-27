@@ -916,6 +916,35 @@ python3 conformance/compare.py "$renderer" --range-strings --baseline "$before"
 python3 conformance/compare.py "$renderer" --range-strings --engines webkit chromium firefox
 ```
 
+### Node comparisons that can stop early
+
+On an M1 Pro running macOS 26.5.1, two isolated release changes saved time in all 12 alternating pairs on the cases they target. Neither showed a consistent memory saving. These are synchronous DOM operations, not navigation times.
+
+| Checked operation | Before | After | What the engine skips |
+| --- | ---: | ---: | --- |
+| `contains`, 10,000 misses on a leaf | 7.05 ms | 1.23 ms | Walking 512 ancestors when the receiver has no children |
+| `contains`, 10,000 disconnected-tree misses | 6.99 ms | 1.25 ms | Walking from a detached descendant to a connected receiver |
+| `isEqualNode`, 50,000 self comparisons on a tree | 210.27 ms | 6.48 ms | Reading the same 16 cards twice |
+| `isEqualNode`, 500,000 self comparisons on a leaf | 128.52 ms | 61.65 ms | Matching eight attributes to themselves |
+
+Containment rows use median page time. All six cases together, including four controls and the host round trips, took 32.26 → 20.34 ms (paired savings 10.53–15.52 ms). Distant hits and misses in the same tree still require a walk. Equality rows use median host time. The tree self comparison took 4.109–4.215 → 0.124–0.129 µs per call on the page. Comparing distinct equal trees still took about 3.5 µs per call.
+
+The four-engine check below used the same call counts and results in five rounds on a busy M5 Pro. The RV8 candidates were separate builds. The page timer excludes tree construction. RSS covers the process tree between warmup and completion; WebKit process accounting was unavailable. Build contention, different process models and timer resolution rule out a browser ranking.
+
+| Median page time / RSS change | RV8 | Chromium 151 | WebKit 26.5 | Firefox 153 |
+| --- | ---: | ---: | ---: | ---: |
+| Six containment cases | 56.53 ms / 0.00 MiB | 25.10 ms / 0.98 MiB | 19 ms / n/a | 48 ms / 0.56 MiB |
+| Five equality cases | 259.02 ms / 8.06 MiB | 299.90 ms / 4.91 MiB | 65 ms / n/a | 130 ms / 1.78 MiB |
+
+For a fresh comparison, set `before` and `renderer` to matching release builds. Use the same revisions for both modes to measure their combined effect. The standard runner runs ten pairs by default, separately from the reference browsers.
+
+```sh
+for workload in node-contains node-equality; do
+    python3 conformance/compare.py "$renderer" --"$workload" --baseline "$before"
+    python3 conformance/compare.py "$renderer" --"$workload" --engines chromium webkit firefox
+done
+```
+
 ### Slot-free inserts in manual shadow trees
 
 On an M1 Pro running macOS 26.5.1, median time for 8,192 nested card inserts fell from **12.14 to 4.06 ms** across 12 alternating release pairs. The candidate took less time in every pair (median candidate/baseline 0.336, range 0.321–0.341). Named inserts, removals, direct host changes, reassignment and unrelated attribute edits each went both ways across pairs.

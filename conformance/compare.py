@@ -6367,6 +6367,80 @@ def range_strings(evaluate, offset):
     return sum(ms for ms, _ in times.values()), elapsed, *(times[k][1] for k in keys)
 
 
+NODE_BATCHES = {
+    'node-contains': dict(self=(10000, True), parent=(10000, True), leaf=(10000, False),
+                          connectivity=(10000, False), sameTree=(10000, False), deepHit=(10000, True)),
+    'node-equality': dict(identity=(50000, True), leafIdentity=(500000, True),
+                          distinct=(12000, True), early=(120000, False), late=(12000, False)),
+}
+
+NODE_FIXTURE = '''(contains => {
+    const el = tag => document.createElement(tag);
+    let cases;
+    if (contains) {
+        const root = el('div'), leaf = el('div'), other = el('div'), detached = el('div');
+        document.body.append(root, leaf, other);
+        other.append(el('div'));
+        function chain(node) {
+            for (let i = 0; i < 512; ++i) node = node.appendChild(el('div'));
+            return node;
+        }
+        const deep = chain(root), free = chain(detached);
+        if (!deep.isConnected || free.isConnected || !other.hasChildNodes() || leaf.hasChildNodes())
+            throw Error('unexpected containment fixture');
+        cases = {self: [deep, deep], parent: [deep.parentNode, deep], leaf: [leaf, deep],
+                 connectivity: [other, free], sameTree: [other, deep], deepHit: [root, deep]};
+    } else {
+        const root = el('section');
+        for (let i = 0; i < 16; ++i) {
+            const card = root.appendChild(el('article'));
+            for (const [key, value] of Object.entries({'class': 'product featured', 'data-sku': 'A' + i,
+                    lang: 'en', 'aria-label': 'Canvas bag', 'data-price': '29.95', 'data-stock': '12',
+                    title: 'Canvas bag in blue', 'data-size': 'medium'})) card.setAttribute(key, value);
+            for (const [tag, text] of [['h2', 'Canvas bag ' + i], ['p', 'Blue, medium'], ['button', 'Add to cart']])
+                card.appendChild(el(tag)).textContent = text;
+        }
+        const copy = root.cloneNode(true), early = root.cloneNode(true), late = root.cloneNode(true);
+        early.firstChild.firstChild.firstChild.data = 'Canvas bag X';
+        late.lastChild.lastChild.firstChild.data = 'Add to list';
+        const leaf = root.firstChild.cloneNode(false);
+        if (root === copy || copy.childNodes.length !== 16 || leaf.attributes.length !== 8 || leaf.hasChildNodes())
+            throw Error('unexpected equality fixture');
+        cases = {identity: [root, root], leafIdentity: [leaf, leaf], distinct: [root, copy],
+                 early: [root, early], late: [root, late]};
+    }
+    window.runNodeQuery = (name, calls) => {
+        const [a, b] = cases[name];
+        let hits = 0;
+        const start = performance.now();
+        if (contains) {
+            for (let i = 0; i < calls; ++i) hits += a.contains(b);
+        } else {
+            for (let i = 0; i < calls; ++i) hits += a.isEqualNode(b);
+        }
+        return JSON.stringify([performance.now() - start, hits]);
+    };
+    return JSON.stringify(Object.keys(cases));
+})'''
+
+
+def node_queries(evaluate, workload, offset, warmup=False):
+    cases = NODE_BATCHES[workload]
+    keys = list(cases)
+    times = {}
+    start = time.perf_counter()
+    for key in keys[offset:] + keys[:offset]:
+        calls, expected = cases[key]
+        if warmup:
+            calls = 2000 if workload == 'node-contains' else 256
+        ms, hits = json.loads(evaluate(f'runNodeQuery("{key}", {calls})'))
+        if hits != calls * expected or not ms >= 0:
+            raise RuntimeError(f'invalid {key} batch: {hits} hits in {ms} ms')
+        times[key] = ms
+    elapsed = (time.perf_counter() - start) * 1000
+    return sum(times.values()), elapsed, *(times[key] for key in keys)
+
+
 def range_order(evaluate, count=4096):
     start = time.perf_counter()
     result = evaluate('''(count => {
@@ -7473,6 +7547,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'range-delete': ('16 checked two-node deletions near the start of 2,048 siblings', range_delete),
         'range-tail': ('4,096 last-child removals with a live Range endpoint check each time', range_tail),
         'range-strings': ('checked Range.toString() calls in 4,096 detached spans', range_strings),
+        'node-contains': ('six batches of 10,000 Node.contains queries at depth 512', node_queries),
+        'node-equality': ('Node.isEqualNode on self, equal copies and first or last differing text', node_queries),
         'range-order': ('512 checked boundary comparisons walking backward among 4,096 sibling text nodes', range_order),
         'editable-reads': ('16,384 checked isContentEditable reads at depth 64 with 16 ancestor writes', editable_reads),
         'block-depth': ('128 checked width changes through 48 levels with two children each', block_layout),
@@ -7663,6 +7739,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'range-delete': '16 deletions on a separate 320-node fragment',
               'range-tail': '320 checked removals from a separate fragment',
               'range-strings': '22 boundary checks and ten warmup calls before each adaptive batch',
+              'node-contains': '2,000 checked calls per case on the same trees',
+              'node-equality': '256 checked calls per case on the same detached trees',
               'range-order': '512 comparisons on a separate 320-node fragment',
               'editable-reads': '2,048 checked reads with both inherited and blocked editing, then reparent',
               'block-depth': 'eight checked resizes on a separate narrow tree',
@@ -7859,6 +7937,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         page_label, host_label = 'page removals and endpoint checks', 'host including fragment setup and collapse check'
     elif workload == 'range-strings':
         page_label, host_label = 'adaptive batches (variable calls)', 'host including warmup calls'
+    elif workload in NODE_BATCHES:
+        page_label, host_label = 'page query loops', 'host including evaluation and result checks'
     elif workload == 'range-order':
         page_label, host_label = 'page range updates and comparisons', 'host including setup and reorder check'
     elif workload == 'editable-reads':
@@ -7908,6 +7988,12 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                     if int(evaluate(RANGE_FIXTURE)) != 22:
                         raise RuntimeError('incomplete Range fixture')
                     measure = partial(range_strings, offset=i % len(RANGE_BATCHES))
+                elif workload in NODE_BATCHES:
+                    fixture = NODE_FIXTURE + '(' + json.dumps(workload == 'node-contains') + ')'
+                    if json.loads(evaluate(fixture)) != list(NODE_BATCHES[workload]):
+                        raise RuntimeError('incomplete node fixture')
+                    measure = partial(node_queries, workload=workload, offset=i % len(NODE_BATCHES[workload]))
+                    measure(evaluate, warmup=True)
                 elif workload == 'evaluations':
                     evaluations(evaluate, 20)
                 elif workload in COLLECTION_KEYS:
@@ -8142,6 +8228,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
     labels = [label + ' ms' for label in (page_label, host_label, *phases)]
     if workload == 'range-strings':
         labels.extend(f'{key} µs/call' for key in RANGE_BATCHES)
+    if workload in NODE_BATCHES:
+        labels.extend(f'{key} ({calls:,} calls) ms' for key, (calls, _) in NODE_BATCHES[workload].items())
     labels.extend(('warm RSS MiB', 'loaded RSS MiB', 'RSS change MiB'))
     for name, runs in samples.items():
         print(name)
@@ -8442,6 +8530,10 @@ if __name__ == '__main__':
                            help='remove the last child repeatedly and check a live Range after each removal')
     workloads.add_argument('--range-strings', dest='workload', action='store_const', const='range-strings',
                            help='time checked Range.toString() calls across Unicode text and collapsed boundaries')
+    workloads.add_argument('--node-contains', dest='workload', action='store_const', const='node-contains',
+                           help='compare containment for leaves, ancestors and unrelated subtrees')
+    workloads.add_argument('--node-equality', dest='workload', action='store_const', const='node-equality',
+                           help='compare self equality with equal and unequal copies of a product list')
     workloads.add_argument('--range-order', dest='workload', action='store_const', const='range-order',
                            help='compare moving range boundaries near the end of a wide sibling list')
     workloads.add_argument('--editable-reads', dest='workload', action='store_const', const='editable-reads',
