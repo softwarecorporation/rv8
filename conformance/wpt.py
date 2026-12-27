@@ -630,12 +630,13 @@ SMOKE_MINIMUMS = {
     RENDERED_TEXT + 'dynamic-getter.html': 7,
     RENDERED_TEXT + 'getter-first-letter-marker-multicol.html': 1,
     RENDERED_TEXT + 'innertext-setter.html': 126,
+    RENDERED_TEXT + 'innertext-whitespace-pre-line.html': 2,
     RENDERED_TEXT + 'outertext-setter.html': 43,
     **{f'{RENDERED_TEXT}innertext-with-white-spaces.html?white-space={space}{host}': 79
        for host in ('', '&contenteditable=true', '&contenteditable=plaintext-only')
-       for space in ('normal', 'pre', 'pre-wrap')},
+       for space in ('normal', 'pre', 'pre-line', 'pre-wrap')},
     RENDERED_TEXT + 'multiple-text-nodes.window.html': 1,
-    RENDERED_TEXT + 'rv8-adjacent-whitespace.window.html': 7,
+    RENDERED_TEXT + 'rv8-adjacent-whitespace.window.html': 16,
     RENDERED_TEXT + 'rv8-details-rendered-text.html': 4,
     RENDERED_TEXT + 'rv8-rendered-br.window.html': 12,
     'resize-observer/calculate-depth-for-node.html': 1,
