@@ -1707,6 +1707,25 @@ mod tests {
             "2028-02-29|false",
             "a script assignment replaces the previous date segments",
         )?;
+        // Each blur redirects focus to a field that immediately hides itself.
+        // A single redirect can settle during the frame before keydown.
+        renderer.evaluate_script_sync(
+            "window.fields = Array.from({length: 6}, () =>
+                 document.body.appendChild(document.createElement('input')));
+             fields.slice(0, -1).forEach((field, i) => {
+                 field.onfocus = () => { field.hidden = true };
+                 field.onblur = () => fields[i + 1].focus();
+             });
+             fields[0].focus()",
+        )?;
+        renderer.key_press_and_wait("x")?;
+        expect_page_value(
+            renderer.evaluate_script_sync(
+                "fields.every(field => field.value === (field.hidden ? '' : 'x'))",
+            )?,
+            "true",
+            "only the visible destination receives the key after blur redirects focus",
+        )?;
         renderer.evaluate_script_sync("window.clicks = 0; box.onclick = e => { if (e.isTrusted) clicks++ }")?;
         for x in 1..=10 {
             renderer.handle_mouse_move(x as f32, 20.);
