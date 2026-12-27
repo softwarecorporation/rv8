@@ -681,6 +681,20 @@ The host timer also includes setup, transport and checks of node order, old
 children and range endpoints. RSS covers the process tree after the checks,
 with nodes and ranges still held. It measures neither growth nor peak memory.
 
+To [compare indexed NodeList checks](../docs/benchmarks.md#indexed-nodelist-checks-reuse-the-binding),
+pass two different release renderers. The third engine is Playwright Chromium:
+
+```sh
+python3 conformance/compare_node_list.py "$before" "$after" --smoke
+python3 conformance/compare_node_list.py "$before" "$after" >lists.jsonl 2>lists.txt
+```
+
+Each of 12 rounds launches a fresh process per engine. All six launch orders
+run twice. The timed loops query a static list of 64 elements. Setup also
+checks inherited properties, deletion, receiver identity and live mutations.
+`--smoke` verifies one round with no comparison. The full report shows page
+times and paired percentage changes, split by which RV8 build ran first.
+
 To [compare class token reads](../docs/benchmarks.md#small-class-lists-avoid-interning-long-queries),
 use Python 3.10 or newer. A single renderer runs the untimed checks. Use two
 release renderers for timing, or replace the second one with `chromium`:

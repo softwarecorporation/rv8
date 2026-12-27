@@ -717,3 +717,17 @@ Moving a fragment with a live range in each child took **5.78 ms instead of 28.6
 The [fragment comparison](../conformance/readme.md#compare-synchronous-page-work) used 216 fresh processes on an M1 Pro with macOS 26.5.1 and Chromium 151.0.7922.34. The release builds were [RV8 0c8c6bb](https://github.com/softwarecorporation/rv8/commit/0c8c6bbaefa37e01337217b324dbe2b37b9d5aea) with `experimental-indexeddb` and the same build with only the range optimization (SHA-256 prefixes `952d9b831913` and `009c83ec2b36`). The [integrated version](https://github.com/softwarecorporation/servo/commit/5f008b0dc203a1e90fb3028794e48e7216021a13) reuses an existing offset reset helper. The table reports the isolated candidate. Both launch orders favored it in every range case.
 
 **Chromium still finished the whole workload faster.** In the first case, setup, transport, moves and checks together took 131.93 ms before, 112.16 ms after and 30.11 ms in Chromium. The candidate's median paired renderer RSS change stayed within 0.3 MiB of baseline in all six cases. These are retained snapshots, not peak memory. Chromium's process tree includes its browser and helpers.
+
+### Indexed NodeList checks reuse the binding
+
+When `index in list` succeeds, RV8 now reuses the native binding it already found to read the property's flags. Successful lookups took **12.2% less time** across matched pairs. Misses took **2.3% longer**. Chromium still led in every case below.
+
+| Median page time in ms | Before | After | Chromium 151 | After faster than before |
+| --- | ---: | ---: | ---: | ---: |
+| Present index | 43.02 | 37.90 | 17.60 | 12/12 |
+| Missing index | 57.25 | 58.56 | 38.85 | 2/12 |
+| Check then read | 94.49 | 88.94 | 35.80 | 12/12 |
+| `Array.prototype.indexOf.call` | 103.77 | 94.95 | 39.60 | 12/12 |
+| Manual search | 48.99 | 48.85 | 18.20 | 5/12 |
+
+The [NodeList comparison](../conformance/readme.md#compare-synchronous-page-work) used [RV8 0c8c6bb](https://github.com/softwarecorporation/rv8/commit/0c8c6bbaefa37e01337217b324dbe2b37b9d5aea) with `experimental-indexeddb`, the same release build with only [the indexed binding change](https://github.com/softwarecorporation/servo/commit/e474a4ee048dc156b9f5809f2bfe6d5c40edc66b), and Chromium 151.0.7922.34 on an M1 Pro running macOS 26.5.1. Each batch ran 1,048,576 queries or 32,768 searches ending at index 31. The two search loops did the same number of element visits. The manual loop skipped presence checks and showed no consistent change. This run did not measure memory.
