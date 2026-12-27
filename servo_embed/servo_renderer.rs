@@ -2389,6 +2389,22 @@ mod tests {
         assert_eq!(read.items[498].path, "nav:499");
         assert_eq!(read.items[499].name, "Save");
 
+        // Finish a nested label at the read limit without scanning the next control.
+        renderer.evaluate_script_sync(r#"(() => {
+            document.body.innerHTML = '<style>button{position:fixed;top:0;left:0}</style>' +
+                '<button>First</button>'.repeat(499) +
+                '<button>Go <span hidden>PRIVATE</span><b>now</b></button><button>Extra</button>';
+            document.body.lastElementChild.getBoundingClientRect = () => { throw Error('past limit'); };
+        })()"#)?;
+        let read = renderer.read_page()?;
+        assert_eq!(read.items.len(), 500);
+        assert_eq!(read.items[499].name, "Go now");
+        renderer.evaluate_script_sync(r#"(() => {
+            document.querySelectorAll('button')[499].innerHTML =
+                'Go' + '<i></i>'.repeat(300) + '<span contenteditable>PRIVATE</span>';
+        })()"#)?;
+        assert_eq!(renderer.read_page()?.items[499].name, "");
+
         // An editor's value is not a name, even through a wrapper or a label.
         renderer.evaluate_script_sync(r#"(() => {
             document.body.innerHTML = `<div role="group">Prefix<span contenteditable="PLAINTEXT-ONLY">PRIVATE_A</span></div>

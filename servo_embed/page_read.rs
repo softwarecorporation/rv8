@@ -89,10 +89,9 @@ pub const SCRIPT: &str = r#"function (width, height) {
     return null;
   }
 
-  function textName(element, tag, role) {
+  function textName(element, tag, role, raw = element.textContent) {
     // Skip normalizing the tail only if the prefix also settles whether
     // the 200th UTF-16 unit starts a surrogate pair.
-    var raw = element.textContent;
     var text = raw && raw.length > 256 ? clean(raw.slice(0, 256)) : '';
     if (text.length <= 200) text = clean(raw);
     if (!text && (role === 'button' || tag === 'button' || tag === 'summary')) {
@@ -112,6 +111,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
 
   var items = [];
   var landmarks = [];
+  var labelNodesLeft = 256;
   var branch = [];
   var paths = [''];
   var positions = [];
@@ -237,7 +237,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
       var role = !scan && roleOf(element, tag);
       var range = role && /^(progressbar|meter|slider|spinbutton|scrollbar)$/.test(role);
       if (naming && range && element.firstElementChild) sensitive = true;
-      var item = role && addItem(element, tag, role);
+      var item = role && items.length < MAX && addItem(element, tag, role);
       var group = item && tag === 'fieldset' && item.name === undefined;
       if (group) item.name = '';
       if (item && item.name === undefined) naming = true;
@@ -256,9 +256,13 @@ pub const SCRIPT: &str = r#"function (width, height) {
     // A nested list describes its own rows, not the enclosing item's label.
     if (collector?.row && (tag === 'ol' || tag === 'ul' || role === 'list')) collector = null;
     var row = tag === 'li' && role === 'listitem';
+    // Only finish the last item's own name. Ancestors must still stop at MAX.
+    var finish = items.length === MAX && (item ? item.name === undefined || group : naming);
+    if (finish && host) sensitive = true;
     var collectName = item && item.name === undefined && (row || range);
-    if (collectName) collector = {row: row, text: ''};
-    if (collector && (items.length >= MAX || checkOnly || sensitive || element.hasAttribute('hidden') ||
+    var nested = finish && item && !group && element.firstElementChild;
+    if (collectName || nested) collector = {row: row, text: ''};
+    if (collector && (checkOnly || sensitive || element.hasAttribute('hidden') ||
         clean(element.getAttribute('aria-hidden')).toLowerCase() === 'true')) collector = null;
     // A contents wrapper has no box. A hidden box suppresses its own text,
     // but descendants can override visibility.
@@ -269,19 +273,22 @@ pub const SCRIPT: &str = r#"function (width, height) {
           (style.display !== 'inline' && style.contentVisibility === 'hidden'))) collector = null;
       directText = style.visibility === 'visible';
     }
-    for (var child = collector ? element.firstChild : element.firstElementChild; child && items.length < MAX;
+    for (var child = collector ? element.firstChild : element.firstElementChild; child && (items.length < MAX || finish);
          child = collector ? child.nextSibling : child.nextElementSibling) {
+      if (finish && (sensitive || labelNodesLeft-- <= 0)) break;
       if (checkOnly && (!naming || sensitive)) break;
       if (collector && child.nodeType !== 1) {
         if (directText && child.nodeType === 3 && collector.text.length <= 200)
           collector.text = (collector.text + child.nodeValue).replace(/\s+/g, ' ').trimStart().slice(0, 201);
         continue;
       }
+      if (finish && group && child.tagName !== 'LEGEND') continue;
       if (group && child.tagName === 'LEGEND') {
         group = false;
         var label = insideEditor(child) ? null : {text: ''};
         if (visit(child, false, true, checkOnly, label)) sensitive = true;
-        else if (label && items.length < MAX) item.name = truncate(label.text.trim()).toWellFormed();
+        else if (label && (items.length < MAX || finish)) item.name = truncate(label.text.trim()).toWellFormed();
+        if (finish) break;
       } else if (visit(child, false, naming && !sensitive, checkOnly, collector)) sensitive = true;
     }
     if (host) {
@@ -311,7 +318,8 @@ pub const SCRIPT: &str = r#"function (width, height) {
     if (scan) (checked ??= new WeakMap()).set(element, sensitive);
     if (item && item.name === undefined)
       item.name = sensitive || insideEditor(element) ? '' :
-        (collectName ? truncate(collector?.text.trim() || '') : textName(element, tag, role)).toWellFormed();
+        (collectName ? truncate(collector?.text.trim() || '') :
+          textName(element, tag, role, nested ? collector?.text || '' : undefined)).toWellFormed();
     if (positions.length === branch.length) {
       // Page getters can reparent a group after we've reused its path.
       var origin = projected?.get(element);
@@ -322,7 +330,8 @@ pub const SCRIPT: &str = r#"function (width, height) {
     if (paths.length === branch.length) paths.pop();
     if (clips.length === branch.length) clips.pop();
     branch.pop();
-    return sensitive;
+    // The bounded label does not authorize an ancestor's raw textContent.
+    return sensitive || !!nested;
   }
 
   visit(document.body);
