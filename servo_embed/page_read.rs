@@ -24,6 +24,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
     if (role) return String(role).trim().toLowerCase().toWellFormed();
     if (tag === 'nav') return 'navigation';
     if (tag === 'main') return 'main';
+    if (tag === 'dialog') return 'dialog';
     if (tag === 'a') return element.hasAttribute('href') ? 'link' : '';
     if (tag === 'button') return 'button';
     if (tag === 'output') return 'status';
@@ -184,7 +185,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
   }
 
   // Only direct text: a wrapping label can also contain the changing value.
-  function labelName(element, nativeLabels, landmark = false, tabRole) {
+  function labelName(element, nativeLabels, role) {
     var refs = element.getAttribute('aria-labelledby') || '';
     if (refs.length > 512) return '';
     var ids = refs.match(/[^ \t\n\f\r]+/g) || [];
@@ -200,12 +201,17 @@ pub const SCRIPT: &str = r#"function (width, height) {
       if (name) return truncate(name);
       labels = element.labels;
     }
+    var landmark = role === 'navigation' || role === 'main';
+    var dialog = role === 'dialog' || role === 'alertdialog';
+    var tabRole = role === 'tab' || role === 'tablist' || role === 'tabpanel';
     for (var i = 0; i < 8 && left && text.length <= 200; ++i) {
       var label = labels?.[i];
       if (!label) break;
       if (landmark && (label === element || Element.prototype.matches.call(label,
           'nav,main,[role~="navigation" i],[role~="main" i]'))) continue;
-      var tab = tabRole === 'tabpanel' && tabs?.get(label);
+      if (dialog && Element.prototype.matches.call(label,
+          'dialog,[role~="dialog" i],[role~="alertdialog" i],form')) continue;
+      var tab = role === 'tabpanel' && tabs?.get(label);
       if (tabRole && !tab && (label === element || Element.prototype.matches.call(label,
           '[role~="tab" i],[role~="tablist" i],[role~="tabpanel" i]'))) continue;
       if (label.shadowRoot || Element.prototype.closest.call(label,
@@ -337,6 +343,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
 
   function addItem(element, tag, role) {
     var landmark = role === 'navigation' || role === 'main';
+    var dialog = role === 'dialog' || role === 'alertdialog';
     var result = (tag === 'output' && role === 'status') ||
       (tag === 'progress' && role === 'progressbar') || (tag === 'meter' && role === 'meter');
     var heading = role === 'heading' && /^h[1-6]$/.test(tag);
@@ -344,15 +351,18 @@ pub const SCRIPT: &str = r#"function (width, height) {
       (tag === 'input' && BUTTON_TYPES[element.type]))) ||
       (role === 'link' && tag === 'a' && element.hasAttribute('href')) ||
       (role === 'switch' && /^(div|span|button)$/.test(tag)) || menuItem(tag, role);
-    if ((landmark || result) && items.length + deferred.length >= MAX) return;
+    var defer = landmark || result || dialog;
+    if (defer && items.length + deferred.length >= MAX) return;
+    if (dialog && (Element.prototype.closest.call(element, 'dialog:not([open]),[hidden],[aria-hidden="true" i]') ||
+        getComputedStyle(element).contentVisibility === 'hidden')) return;
     if (result && (insideEditor(element) || element.closest('[hidden], [aria-hidden="true" i]'))) return;
     if (heading && element.closest('[aria-hidden="true" i]')) return;
     var box = visibleBox(element, branch.length - 1);
     if (!box) return;
     var tabRole = role === 'tab' || role === 'tablist' || role === 'tabpanel';
-    var referenced = (heading || action || landmark || (tabRole && role !== 'tabpanel')) &&
-      element.hasAttribute('aria-labelledby') && labelName(element, false, landmark, tabRole && role);
-    if (tabRole && !referenced) {
+    var referenced = (heading || action || landmark || dialog || (tabRole && role !== 'tabpanel')) &&
+      element.hasAttribute('aria-labelledby') && labelName(element, false, role);
+    if ((tabRole || dialog) && !referenced) {
       referenced = truncate(clean((element.getAttribute('aria-label') || '').slice(0, 512)));
       if (!referenced && role === 'tab' && !/^(input|textarea|select|output|progress|meter|option|datalist)$/.test(tag))
         referenced = null;
@@ -361,7 +371,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
       role: role,
       // The host decodes JSON strings into UTF-8, including page-supplied labels.
       name: result ? labelName(element, true).toWellFormed() :
-        tabRole ? referenced?.toWellFormed() :
+        (tabRole || dialog) ? referenced?.toWellFormed() :
         (referenced || (landmark ? clean(element.getAttribute('aria-label')) : nameOf(element, tag, role)))?.toWellFormed(),
       tag: tag,
       ...box,
@@ -369,8 +379,8 @@ pub const SCRIPT: &str = r#"function (width, height) {
     };
     if (role === 'tab') (tabs ??= new WeakMap()).set(element, item);
     if (role === 'tabpanel' && element.hasAttribute('aria-labelledby')) panels.push({element, item});
-    // Neither landmarks nor results should displace controls at the read limit.
-    if (landmark || result) deferred.push({index: items.length + deferred.length, item: item});
+    // Landmarks, dialogs and results should not displace controls at the read limit.
+    if (defer) deferred.push({index: items.length + deferred.length, item: item});
     else items.push(item);
     return item;
   }
@@ -514,7 +524,7 @@ pub const SCRIPT: &str = r#"function (width, height) {
   visit(document.body);
   // Resolve panels after their tabs, in either DOM order, without following IDREF chains.
   for (var panel of panels) {
-    var name = labelName(panel.element, false, false, 'tabpanel');
+    var name = labelName(panel.element, false, 'tabpanel');
     if (name) panel.item.name = name.toWellFormed();
   }
   for (var entry of deferred) {
@@ -528,8 +538,8 @@ pub const SCRIPT: &str = r#"function (width, height) {
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct PageItem {
     /// `link`, `button`, `textbox`, `searchbox`, `checkbox`, `radio`, `combobox`, `listbox`,
-    /// `heading`, `group`, `navigation`, `main`, `status`, `progressbar`, `meter`, `slider`, `spinbutton`
-    /// or `img`, or the element's `role` attribute.
+    /// `heading`, `group`, `navigation`, `main`, `status`, `progressbar`, `meter`, `slider`, `spinbutton`,
+    /// `img`, `dialog`, or the element's `role` attribute.
     pub role: String,
     /// What a person can read as the element's name: its `aria-label`, else
     /// the text of an input button or the placeholder of another input, else
@@ -560,6 +570,7 @@ pub struct PageItem {
     /// references, then aria-label. All except groups fall back to visible text.
     /// Navigation and main landmarks prefer direct visible aria-labelledby text from
     /// non-landmarks, then aria-label. Their contents are not a fallback name.
+    /// Dialogs and alertdialogs use direct visible non-dialog label text, then aria-label.
     pub name: String,
     /// The tag name, in lower case.
     pub tag: String,

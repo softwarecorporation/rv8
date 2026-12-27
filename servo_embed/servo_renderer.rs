@@ -2434,6 +2434,17 @@ mod tests {
         let names: Vec<_> = read.items.iter().map(|item| item.name.as_str()).collect();
         assert_eq!(names, ["src", "", "Main"]);
         renderer.navigate(concat!(
+            "data:text/html,<!doctype html><dialog open aria-labelledby=t aria-label=Backup>",
+            "<span id=t>Save changes?</span><button>Save</button></dialog>",
+            "<div role=alertdialog>Body<button>Cancel</button></div>",
+            "<dialog aria-label=Closed></dialog>"
+        ))?;
+        let read = renderer.read_page()?;
+        let controls: Vec<_> = read.items.iter().map(|i| (i.role.as_str(), i.name.as_str())).collect();
+        assert_eq!(controls, [
+            ("dialog", "Save changes?"), ("button", "Save"), ("alertdialog", ""), ("button", "Cancel"),
+        ]);
+        renderer.navigate(concat!(
             "data:text/html,<!doctype html><fieldset disabled><legend>Outer <b>zone</b></legend>",
             "<fieldset role=group><legend>Inner<span hidden>Private</span></legend><button>Go</button></fieldset>",
             "<legend>Later</legend></fieldset><fieldset aria-label=Label><legend>Other</legend></fieldset>",
