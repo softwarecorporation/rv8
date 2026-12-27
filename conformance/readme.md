@@ -514,7 +514,7 @@ It does not cover quotas, persistence or storage events across windows.
 
 ### Input controls
 
-`--inputs` runs 1,259 checks on 40 pages in the pinned WPT checkout, including
+`--inputs` runs 1,262 checks on 41 pages in the pinned WPT checkout, including
 fork regressions for UTF-16 edits and default selections. `INPUT_MINIMUMS`
 lists each page and its minimum report size. The suite covers type transitions,
 `valueAsDate`, Unicode Sets patterns, empty entries in email lists,
@@ -525,9 +525,12 @@ page uses a detached form, and the selection pages also cover textareas.
 The suite needs no testdriver actions, file picker, HTTPS, or dynamic fixtures.
 The two FileList pages also run in smoke, so do not add their totals twice.
 
-`--typed-inputs` runs 99 checks on 17 pages and variants. It covers keyboard
-editing, whitespace handling and whether cloned controls retain the original
-control's validity after a user edit. `--user-validity` runs 18 checks on five
+`--typed-inputs` runs 101 checks on 18 pages and variants. It covers keyboard
+editing, whitespace, textarea line joins and whether cloned controls retain
+the original control's validity after a user edit. Chromium 151 and Firefox 153
+agree on the two new textarea cases. WebKit 26.5 moves the caret past a joined
+pair and emits another `input` event when a key exceeds `maxlength`.
+`--user-validity` runs 18 checks on five
 pages, including the same computed-style check after an invalid email loses
 focus and the user corrects it. Three tentative checks assume a particular
 order for editing parts of dates and times.
