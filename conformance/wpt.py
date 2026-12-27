@@ -738,6 +738,7 @@ SMOKE_MINIMUMS = {
     'html/interaction/focus/processing-model/focus-fixup-rule-one-no-dialogs.html': 8,
     'html/interaction/focus/processing-model/iframe-focus-confirmation.html': 1,
     'inert/dynamic-inert-on-focused-element.html': 6,
+    'inert/inert-editing-boundaries.html': 14,
     'inert/inert-and-contenteditable.html': 2,
     'inert/inert-canvas-fallback-content.html': 12,
     'inert/inert-computed-style.html': 1,
