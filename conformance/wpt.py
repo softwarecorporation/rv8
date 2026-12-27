@@ -1790,6 +1790,7 @@ SMOKE_MINIMUMS = {
     'html/semantics/forms/the-label-element/labelable-elements.html': 26,
     'html/semantics/forms/the-label-element/control-tree-order.html': 6,
     'html/semantics/forms/the-option-element/option-element-constructor.html': 11,
+    'html/semantics/forms/the-option-element/rv8-text-utf16.html': 8,
     'html/semantics/scripting-1/the-script-element/module/imports.html': 5,
     'html/semantics/scripting-1/the-script-element/module/duplicated-imports-1.html': 1,
     'html/semantics/scripting-1/the-script-element/module/compilation-error-1.html': 1,
