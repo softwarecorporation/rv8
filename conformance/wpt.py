@@ -109,6 +109,7 @@ ENCODING_TESTS = {
 ENCODING_WORKERS = {f'encoding/{name}.any.worker.html': n for name, n in ENCODING_TESTS.items()}
 JSON_WORKERS = {
     'fetch/api/response/json.any.worker.html': 2,
+    'fetch/api/response/rv8-json-bom.any.worker.html': 1,
     'xhr/json.any.worker.html': 2,
 }
 WORKER_MINIMUMS = {
