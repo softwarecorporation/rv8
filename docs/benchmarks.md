@@ -844,3 +844,21 @@ done
 ```
 
 In a separate five-round run on a busy M5 Pro, the 16-call unique-ID batch took 164.67 ms in the candidate, 7.60 ms in Chromium 151, 41 ms in Firefox 153 and 7 ms in WebKit 26.5. Median RSS growth was 7.47, 2.64 and 4.02 MiB respectively for RV8, Chromium and Firefox. The harness cannot attribute WebKit RSS on macOS. These measurements include different process trees and concurrent build load. They show a remaining timing gap, not a memory ranking or an estimate of the patch's saving.
+
+### Media queries without listeners
+
+When 10,000 media queries changed together, skipping unused events cut the final renderer footprint by **46.2 MiB** at the paired median. The host saw a faster resize in only one of six pairs. This is a memory and callback-delivery improvement, not a measured page speedup.
+
+| Workload | Metric | Before | After | Paired change, median [min, max] |
+|---|---|---:|---:|---:|
+| Crossing | Dispatch gap (ms) | 12.775 | 0.030 | −12.745 [−13.385, −12.445] |
+| Crossing | Host (ms) | 19.754 | 23.705 | +2.914 [−12.638, +10.311] |
+| Crossing | Footprint (MiB) | 123.526 | 86.518 | −37.126 [−37.360, −36.712] |
+| Crossing | Final footprint (MiB) | 132.761 | 86.604 | −46.235 [−46.595, −45.735] |
+| Unchanged | Dispatch gap (ms) | 0.020 | 0.020 | −0.005 [−0.025, 0.000] |
+| Unchanged | Host (ms) | 24.334 | 22.991 | −0.309 [−6.204, +1.058] |
+| Unchanged | Footprint (MiB) | 86.686 | 86.397 | −0.305 [−0.430, +0.148] |
+
+The [listener comparison](../conformance/readme.md#compare-media-query-listener-delivery) used [RV8 b79e707](https://github.com/softwarecorporation/rv8/commit/b79e70742819a267b6d340223b72731b1d96cb68) and the same release build with only [the per-list listener check](https://github.com/softwarecorporation/servo/commit/25d80c147fed7c15a7fd0163cb646facb5b2f840) on an Apple M1 Pro running macOS 26.5.1. Each process contributed the median of six measured resizes after two warmups, or its last sample for final footprint. Before and after are medians across six processes per mode.
+
+The dispatch gap runs from the end of the first change handler to entry into the last. It excludes earlier query evaluation. Host time includes scheduling and 2 ms polling sleeps. Neither timer measures paint. A separate run sampled macOS `ri_phys_footprint` after each verification. These are absolute snapshots, not peak memory or RSS growth.

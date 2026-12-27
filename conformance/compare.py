@@ -63,9 +63,9 @@ def tree_rss(pid):
 
 
 @contextmanager
-def rv8(binary, url=URL):
+def rv8(binary, url=URL, *, env=None):
     with subprocess.Popen([binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                          text=True) as proc:
+                          text=True, env=env) as proc:
         def request(key, value):
             print(json.dumps({key: value}), file=proc.stdin, flush=True)
             for line in proc.stdout:

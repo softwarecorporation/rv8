@@ -528,6 +528,35 @@ forwards printable ASCII, Backspace and Tab to the renderer. Reference browsers
 use Playwright mouse and keyboard input. The hook supports one request at a
 time in the main document. It does not implement the full WebDriver protocol.
 
+## Compare media query listener delivery
+
+Build two release conformance renderers with the same flags. On an idle Mac,
+set `before` and `renderer` to their paths. Run timing and physical footprint
+separately so sampling memory doesn't affect the timing run:
+
+```sh
+bench=conformance/compare_media_queries.py
+python3 -Bu "$bench" "$before" "$renderer" > timing.jsonl
+python3 -Bu "$bench" "$before" "$renderer" --footprint > footprint.jsonl
+for engine in chromium webkit firefox; do
+    python3 -B "$bench" --reference "$engine" --lists 128 || break
+done
+```
+
+Check the renderer hashes, exit status and final `passed: true` in each log.
+For a quick check, add `--pairs 2 --lists 128` to the RV8 commands. The full
+run alternates six pairs of fresh processes per mode, each with a private home.
+An iframe changes width between 100 and 220 CSS pixels. Its 10,000 retained
+media queries either cross their thresholds (150–199 px) or stay below them
+(300–349 px). Control listeners fire in both modes. The runner checks match
+counts, callback order, event values, `once`, and listener removal.
+
+The Playwright commands check behavior only. An earlier handler registers a
+listener on another query during the first resize. RV8 and WebKit 26.5 fire it
+in the same cycle; Chromium 151 and Firefox 153 first fire it on the next resize.
+The reference check records `same_cycle` and allows only this difference.
+See the [timing and memory results](../docs/benchmarks.md#media-queries-without-listeners).
+
 ## Compare synchronous page work
 
 The [release measurements](../docs/benchmarks.md) cover row creation, flattened slot reads (`--slot-bulk`) and geometry lists (`--rect-lists`). Use the same workload and build flags on both sides of a comparison.
