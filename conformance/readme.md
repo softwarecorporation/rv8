@@ -727,6 +727,29 @@ UTF-16 length and renderer RSS in MiB before setup and after validation
 Stderr reports median times, paired B/A ratios overall and by launch order,
 and the number of pairs where B took less time. No timing threshold gates success.
 
+To compare event dispatch, use two matched release renderers and Python
+Playwright with Chromium, WebKit and Firefox installed:
+
+```sh
+python3 conformance/compare_event_path.py "$before" "$after" --smoke
+python3 conformance/compare_event_path.py "$before" "$after" >event-path.jsonl 2>event-path.txt
+```
+
+Smoke runs all twelve cases once on each engine. The full run uses six fresh
+rounds, reversing launch order and rotating case order each round. A window
+listener reads `composedPath()` zero or sixteen times per bubbling, composed
+dispatch in light DOM or an open or closed shadow root. All engines use eight
+warmups and the same counts: at depth 64, 4,096 dispatches without reads or
+512 with reads; at depth 1,024, 256 dispatches either way.
+
+The page timer includes listener checks and excludes setup, transport and full
+path checks at the leaf, host and window before and after each batch. Invalid
+counts, checksums and nonpositive times fail the run. JSONL records batch ms,
+µs per dispatch and before/after suite RSS in MiB. RV8 renderer and Chromium or
+Firefox process-tree snapshots have different scopes. WebKit RSS is unavailable
+on macOS. Stderr reports medians, paired B/A ratios overall and by launch order,
+and how often B took less time. Timing differences do not gate success.
+
 To [compare indexed NodeList checks](../docs/benchmarks.md#indexed-nodelist-checks-reuse-the-binding),
 pass two different release renderers. The third engine is Playwright Chromium:
 

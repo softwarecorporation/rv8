@@ -789,3 +789,19 @@ Transferring the same 1 MiB resizable buffer 32 times in one request took **0.56
 The copy control took longer in five pairs. Its median difference was +4.49 ms with the baseline first and +0.07 ms with the candidate first. The transfer improvement held in both orders. Memory covers the entire renderer process, measured before and after each request. Its lifetime peak, which includes startup, fell by 2.01 MiB at the median for resizable transfers.
 
 The [transfer comparison](../conformance/readme.md#compare-synchronous-page-work) times a single host request, including checks for detachment and aliasing. It checks every byte afterward. The table uses six alternating release pairs per case on an M1 Pro running macOS 26.5.1. Build [RV8 b79e707](https://github.com/softwarecorporation/rv8/commit/b79e70742819a267b6d340223b72731b1d96cb68) with `experimental-indexeddb` and rebuild with only [the native transfer change](https://github.com/softwarecorporation/servo/commit/164bc050cf9ceb2cee77174078326a1ab5f45906) applied to its Servo pin. The runner also checks Chromium, Firefox and WebKit. Their host requests include different automation overhead, so these numbers compare RV8 builds only.
+
+### Deep event dispatch skips repeated walks to the root
+
+At a depth of 1,024 elements, a bubbling event with one window listener took **257 µs instead of 1,676 µs** in light DOM. RV8 can advance to an ordinary parent without looking up the root again. Reading the full path repeatedly still costs more than dispatch itself. A closed shadow root exposes only five path entries to the window listener.
+
+| Median µs per dispatch | Before | After | Chromium 151 | WebKit 26.5 | Firefox 153 |
+|---|---:|---:|---:|---:|---:|
+| 64 elements, light DOM, no path reads | 9.78 | 3.95 | 1.01 | 2.08 | 3.17 |
+| 1,024 elements, light DOM, no path reads | 1,676.43 | 257.48 | 11.13 | 31.25 | 35.16 |
+| 1,024 elements, light DOM, 16 reads | 6,877.97 | 5,378.91 | 107.03 | 246.09 | 642.58 |
+| 1,024 elements, open shadow root, 16 reads | 6,882.62 | 5,432.31 | 111.91 | 238.28 | 650.39 |
+| 1,024 elements, closed shadow root, 16 reads | 1,695.98 | 305.80 | 16.99 | 46.88 | 56.64 |
+
+The [event comparison](../conformance/readme.md#compare-synchronous-page-work) ran six rounds on an M1 Pro with macOS 26.5.1. Each engine dispatched 92,160 timed events and read `composedPath()` 221,184 times. Both launch orders favored the change in all twelve cases, across all 72 RV8 pairs. All three reference engines had lower medians in every case. The change in final renderer RSS ranged from −0.31 to +0.27 MiB, with a median of +0.11 MiB. This run shows no consistent memory saving.
+
+Build [RV8 3d1f25d](https://github.com/softwarecorporation/rv8/commit/3d1f25d1a0b92e84b380e5962ce5bb079a32b9cf) with `experimental-indexeddb`, then rebuild with only [the event path change](https://github.com/softwarecorporation/servo/commit/1537577a38411eb40baeb1c01b8111feabac29df) applied to its Servo pin. Renderer SHA-256 prefixes were `6b6a45960254` and `b662402f8d8e`. These timings exclude setup and transport. Both builds passed 721 assertions and failed the same five across 91 event and shadow DOM WPT pages.
