@@ -588,9 +588,10 @@ page uses a detached form, and the selection pages also cover textareas.
 The suite needs no testdriver actions, file picker, HTTPS, or dynamic fixtures.
 The two FileList pages also run in smoke, so do not add their totals twice.
 
-`--typed-inputs` runs 2,621 checks on 87 pages and variants. It covers keyboard
+`--typed-inputs` runs 2,622 checks on 88 pages and variants. It covers keyboard
 editing, whitespace, textarea line joins, composed key events, tab order around
 table captions and whether cloned controls retain validity after a user edit.
+The first mouse move fires `pointerenter` on each element it enters without bubbling.
 Disabled controls still receive pointer events. Native mouse presses, releases
 and clicks stop before reaching a disabled control, even if a handler disables
 it during the sequence. Clicks on a disabled fieldset itself still propagate.
@@ -627,13 +628,14 @@ order for editing parts of dates and times.
 The testdriver vendor hook sends clicks at WPT's hit-tested coordinates and
 forwards printable ASCII, Backspace, Delete, Tab and keypad Enter to the renderer. For
 `test_driver.Actions`, it accepts one mouse or one keyboard per sequence.
-The mouse moves to viewport coordinates or an offset from an element's visible
-center in the top document, then presses and releases the primary button.
+Each mouse move can end with a primary button press and release. The driver
+resolves viewport coordinates or offsets from an element's visible center in
+the top document after the preceding move or click finishes.
 The keyboard sends separate presses and releases to the current focus for
 lowercase ASCII letters, digits, space, arrows, Shift, ordinary or keypad Enter,
-Tab, Backspace and Delete. The hook rejects unsupported sequences before sending
-any events, including held keys at the end, shifted
-characters and ticks longer than one second. Reference browsers use Playwright
+Tab, Backspace and Delete. The hook rejects unsupported actions before sending
+any events, including drags, held keys at the end, shifted characters and ticks
+longer than one second. Reference browsers use Playwright
 mouse and keyboard input. The hook queues requests in the main document, so a
 listener can request a new sequence before the previous key is released.
 A focused, same-origin child of the main document can queue keyboard input.

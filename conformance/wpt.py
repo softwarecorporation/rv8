@@ -2787,6 +2787,7 @@ TYPED_INPUT_MINIMUMS = {
     'html/semantics/forms/textfieldselection/textarea-line-join.html': 2,
     'html/semantics/selectors/pseudo-classes/invalid-after-clone.html': 1,
     'inert/inert-node-is-uneditable.html': 3,
+    'pointerevents/pointerevent_pointerenter_does_not_bubble.html': 1,
     'selection/fire-selectionchange-event-on-textcontrol-element-on-pressing-backspace.html': 1,
     'selection/selection-focused-element-becomes-nonfocusable.html': 2,
     'uievents/keyboard/keyboardevent-composed.html': 3,
@@ -3069,28 +3070,42 @@ test_driver_internal.action_sequence = async (sources, context) => {
         return duration;
     });
     if (device.type === 'pointer') {
-        const [move, down, up] = device.actions;
-        if (window !== top || device.parameters?.pointerType !== 'mouse' || device.actions.length !== 3 ||
-            move.type !== 'pointerMove' || (move.duration ?? 0) !== 0 ||
-            !Number.isSafeInteger(move.x) || !Number.isSafeInteger(move.y) ||
-            down.type !== 'pointerDown' || down.button !== 0 || up.type !== 'pointerUp' || up.button !== 0 ||
-            Object.keys(move).some(k => !['type','origin','x','y','duration'].includes(k)) ||
-            Object.keys(down).length !== 2 || Object.keys(up).length !== 2)
-            throw Error('Expected one mouse move and a primary button press and release');
-        let {x, y, origin} = move;
-        if (origin !== 'viewport') {
-            checkTarget(origin);
-            const rect = origin.getClientRects()[0];
-            if (!rect) throw Error('Mouse origin has no rectangle');
-            x += Math.floor((Math.max(0, rect.left) + Math.min(innerWidth, rect.right)) / 2);
-            y += Math.floor((Math.max(0, rect.top) + Math.min(innerHeight, rect.bottom)) / 2);
+        if (window !== top || device.parameters?.pointerType !== 'mouse')
+            throw Error('Expected a mouse in the top document');
+        const moves = [];
+        for (let i = 0; i < device.actions.length;) {
+            const move = device.actions[i];
+            if (move.type !== 'pointerMove' || (move.duration ?? 0) !== 0 ||
+                !Number.isSafeInteger(move.x) || !Number.isSafeInteger(move.y) ||
+                Object.keys(move).some(k => !['type','origin','x','y','duration'].includes(k)))
+                throw Error('Expected an instantaneous mouse move');
+            if (move.origin !== 'viewport') checkTarget(move.origin);
+            const down = device.actions[i + 1], up = device.actions[i + 2];
+            const click = down?.type === 'pointerDown';
+            if (click && (down.button !== 0 || up?.type !== 'pointerUp' || up.button !== 0 ||
+                          Object.keys(down).length !== 2 || Object.keys(up).length !== 2))
+                throw Error('Expected a primary button press and release');
+            moves.push({i, move, click});
+            i += click ? 3 : 1;
         }
-        if (x < 0 || x >= innerWidth || y < 0 || y >= innerHeight)
-            throw Error('Mouse destination outside viewport');
-        return rv8Input(document.documentElement, 'pointer:' + JSON.stringify([
-            [durations[0], {x, y}], [durations[1], {x, y, button: 0, down: true}],
-            [durations[2], {x, y, button: 0, down: false}]
-        ]));
+        // A preceding click can move or disconnect the next origin.
+        for (const {i, move, click} of moves) {
+            let {x, y, origin} = move;
+            if (origin !== 'viewport') {
+                checkTarget(origin);
+                const rect = origin.getClientRects()[0];
+                if (!rect) throw Error('Mouse origin has no rectangle');
+                x += Math.floor((Math.max(0, rect.left) + Math.min(innerWidth, rect.right)) / 2);
+                y += Math.floor((Math.max(0, rect.top) + Math.min(innerHeight, rect.bottom)) / 2);
+            }
+            if (x < 0 || x >= innerWidth || y < 0 || y >= innerHeight)
+                throw Error('Mouse destination outside viewport');
+            const actions = [[durations[i], {x, y}]];
+            if (click) actions.push([durations[i + 1], {x, y, button: 0, down: true}],
+                                    [durations[i + 2], {x, y, button: 0, down: false}]);
+            await rv8Input(document.documentElement, 'pointer:' + JSON.stringify(actions));
+        }
+        return;
     }
     const names = new Map([
         ['\uE003', 'Backspace'], ['\uE004', 'Tab'], ['\uE006', 'Enter'], ['\uE008', 'Shift'],
