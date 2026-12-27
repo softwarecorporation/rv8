@@ -2086,6 +2086,8 @@ COLLECTION_MINIMUMS = {
     'dom/lists/DOMTokenList-live-reflection.window.html': 3,
     'dom/lists/DOMTokenList-stringifier.html': 1,
     'dom/lists/DOMTokenList-value.html': 1,
+    'dom/lists/rv8-token-list-units.html': 195,
+    'dom/lists/toggle-token-lists.window.html': 13,
     'dom/nodes/Document-getElementsByClassName.html': 1,
     'dom/nodes/Element-getElementsByClassName.html': 3,
     'dom/nodes/getElementsByClassName-03.htm': 1,
