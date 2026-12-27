@@ -604,6 +604,7 @@ SMOKE_MINIMUMS = {
     'page-visibility/onvisibilitychange.html': 1,
     'page-visibility/iframe-session-history.html': 1,
     'page-visibility/iframe-unload.html': 1,
+    'html/browsers/browsing-the-web/navigating-across-documents/multiple-globals/location-href-promise-entry.html': 4,
     'html/browsers/browsing-the-web/unloading-documents/unload/001.html': 1,
     'html/browsers/browsing-the-web/unloading-documents/unload/004.html': 1,
     'html/browsers/browsing-the-web/unloading-documents/unload/008.html': 1,
