@@ -4795,43 +4795,46 @@ def fragment_ids(evaluate, iterations=10000):
     return page_ms, elapsed
 
 
-def closest_class(evaluate, iterations=4096):
-    result = evaluate('''(() => {
+def closest(evaluate, iterations=4096, *, by_id=False):
+    result = evaluate('''(byId => {
+        const property = byId ? 'id' : 'className';
+        const primary = byId ? '#hit' : '.hit';
+        const alternate = byId ? '#other' : '.other';
         const root = document.createElement('div');
-        root.className = 'hit';
+        root[property] = 'hit';
         let deep = root;
         for (let i = 0; i < 129; ++i) {
             deep = deep.appendChild(document.createElement('div'));
-            deep.className = 'row';
+            deep[property] = byId ? 'row' + i : 'row';
         }
         const next = root.firstChild, shallow = next.firstChild;
-        window.compareClosestClass = n => {
+        window.compareClosest = n => {
             let calls = 0;
             function batch(hit, other) {
                 const start = performance.now();
                 for (let i = 0; i < n; ++i) {
-                    if (shallow.closest('.hit') !== hit || deep.closest('.hit') !== hit ||
-                        shallow.closest('.other') !== other || deep.closest('.other') !== other)
-                        throw new Error('incorrect closest class identity at call group ' + calls);
+                    if (shallow.closest(primary) !== hit || deep.closest(primary) !== hit ||
+                        shallow.closest(alternate) !== other || deep.closest(alternate) !== other)
+                        throw new Error('incorrect closest identity at call group ' + calls);
                     calls += 4;
                 }
                 return performance.now() - start;
             }
             const first = batch(root, null);
-            root.className = 'row';
-            next.className = 'other';
+            root[property] = 'row';
+            next[property] = 'other';
             return JSON.stringify([first + batch(null, next), calls]);
         };
         return 'ready';
-    })()''')
+    })(''' + json.dumps(by_id) + ')')
     if result != 'ready':
-        raise RuntimeError(f'closest class setup failed: {result}')
+        raise RuntimeError(f'closest setup failed: {result}')
     start = time.perf_counter()
-    result = evaluate(f'window.compareClosestClass({iterations})')
+    result = evaluate(f'window.compareClosest({iterations})')
     elapsed = (time.perf_counter() - start) * 1000
     page_ms, calls = json.loads(result)
     if calls != 8 * iterations or not page_ms >= 0:
-        raise RuntimeError(f'invalid closest class batch: {result}')
+        raise RuntimeError(f'invalid closest batch: {result}')
     return page_ms, elapsed
 
 
@@ -7670,7 +7673,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'query-resorts': ('500 sorts and pathname reads on 256 URL query pairs after 400 delete/append edits', partial(query_sorts, mutate=True)),
         'window-names': ('10,000 live window[name] reads over 100 unique div IDs', window_names),
         'fragment-ids': ('10,000 detached DocumentFragment.getElementById reads over 1,000 unique div IDs', fragment_ids),
-        'closest-class': ('32,768 checked closest calls on shallow and deep nodes, swapping class hits and misses', closest_class),
+        'closest-class': ('32,768 checked closest calls on shallow and deep nodes, swapping class hits and misses', closest),
+        'closest-id': ('32,768 checked closest calls on shallow and deep nodes, swapping ID hits and misses', partial(closest, by_id=True)),
         'selectors': ('16,000 querySelector/matches/closest calls alternating four complex selectors on six detached elements', selectors),
         'live-tags': ('20,000 alternating getElementsByTagName calls on one detached root with live mutation checks', live_tags),
         'observer': ('10,000 unrelated text data changes at depth 100 with a live detached MutationObserver', observer),
@@ -7866,6 +7870,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'window-names': '500 named reads, then remove warmup DOM and closure',
               'fragment-ids': '100 ID reads, then release warmup fragment closure',
               'closest-class': '512 warmup calls on a separate detached chain',
+              'closest-id': '512 warmup calls on a separate detached chain',
               'selectors': '200 selector calls, then release warmup detached DOM closure',
               'live-tags': '80 tag calls, then release warmup detached DOM closure',
               'observer': '100 changes, then disconnect and release warmup observer and trees',
@@ -8104,8 +8109,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         page_label, host_label = 'page push/pop and return checks', 'host including identity and cascade checks'
     elif workload == 'css-rule-scan':
         page_label, host_label = 'page scans and checks', 'host including selector mutation checks'
-    elif workload == 'closest-class':
-        page_label, host_label = 'page closest calls and checks', 'host including class replacement'
+    elif workload in ('closest-class', 'closest-id'):
+        page_label, host_label = 'page closest calls and checks', 'host including attribute replacement'
     elif workload == 'editing-spaces':
         page_label, host_label = 'page insertions and input events', 'host including setup, text and caret checks and removal'
     elif workload == 'unlink-selection':
@@ -8283,9 +8288,9 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                 elif workload == 'fragment-ids':
                     fragment_ids(evaluate, 100)
                     evaluate('delete window.compareFragmentIds')
-                elif workload == 'closest-class':
-                    closest_class(evaluate, 64)
-                    evaluate('delete window.compareClosestClass')
+                elif workload in ('closest-class', 'closest-id'):
+                    measure(evaluate, 64)
+                    evaluate('delete window.compareClosest')
                 elif workload == 'selectors':
                     selectors(evaluate, 50)
                     evaluate('delete window.compareSelectors')
@@ -8704,6 +8709,8 @@ if __name__ == '__main__':
                            help='repeat four complex selectors on a tiny detached DOM and validate querySelector/matches/closest after mutations')
     workloads.add_argument('--closest-class', dest='workload', action='store_const', const='closest-class',
                            help='check shallow and deep closest class hits and misses before and after class replacement')
+    workloads.add_argument('--closest-id', dest='workload', action='store_const', const='closest-id',
+                           help='check shallow and deep closest ID hits and misses before and after ID replacement')
     workloads.add_argument('--events', dest='workload', action='store_const', const='events',
                            help='measure real Event construction and validate identity, values and own isTrusted descriptors')
     workloads.add_argument('--listeners', dest='workload', action='store_const', const='listeners',
