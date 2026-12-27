@@ -67,8 +67,8 @@ pub const SCRIPT: &str = r#"function (width, height) {
   }
 
   function nameOf(element, tag) {
-    // Option text is a value, never the select's name.
-    if (tag === 'select') return labelName(element, true);
+    // Name choices by their labels, never their values.
+    if (tag === 'select' || (tag === 'input' && element.type === 'radio')) return labelName(element, true);
     var name = clean(element.getAttribute('aria-label'));
     if (name) return name;
     // A native gauge's children are fallback content, not the displayed label.

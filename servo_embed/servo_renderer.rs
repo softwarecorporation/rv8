@@ -2256,6 +2256,14 @@ mod tests {
         ))?;
         assert_eq!(renderer.read_page()?.items[0].name, "Destination");
         renderer.navigate(concat!(
+            "data:text/html,<!doctype html><label>Standard <input type=radio name=plan value=s></label>",
+            "<label for=b>Express</label><input id=b type=radio name=plan value=x>",
+            "<input type=radio name=plan value=private>"
+        ))?;
+        let read = renderer.read_page()?;
+        let names: Vec<_> = read.items.iter().map(|i| i.name.as_str()).collect();
+        assert_eq!(names, ["Standard", "Express", ""]);
+        renderer.navigate(concat!(
             "data:text/html,<!doctype html><h2>Area<select multiple>",
             "<option>Open</option><optgroup hidden><option>Private</option></optgroup></select></h2>",
             "<h2>Trip<select aria-label='Routes'><option hidden>Unshown</option></select></h2>",
