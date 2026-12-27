@@ -980,3 +980,34 @@ python3 conformance/compare.py "$renderer" --encoding-prefix --baseline "$before
 python3 conformance/compare.py "$renderer" --encoding-prefix --engines chromium webkit firefox
 python3 conformance/compare.py "$renderer" --encoding --baseline "$before"
 ```
+
+### Reading only the ends of a rectangle list saves work
+
+[RV8 4cdac9b](https://github.com/softwarecorporation/rv8/commit/4cdac9b873e2517a0aa97d608367ec4603774faa) snapshots every coordinate, but creates a JavaScript `DOMRect` only when the page asks for that index. Compared with [49d93dc](https://github.com/softwarecorporation/rv8/commit/49d93dc458884678f81d0be1029d844bcfda631a), reading only the first and last entries took less time in all ten release pairs on an M1 Pro. Median paired RSS growth fell by 5.17 MiB (4.86–5.30 MiB less). Reading **every** entry took longer on the page in eight pairs. Full-read host times went both ways.
+
+Each pair alternated which release ran first. Each sample used a fresh, warmed renderer. Values are medians [min, max] in milliseconds. The eight-core Mac had a one-minute load average of 8.0–10.9. These are release comparisons, so they include other engine changes between the two pins.
+
+| Workload | Earlier page | Later page | Earlier host | Later host |
+| --- | ---: | ---: | ---: | ---: |
+| Rectangle endpoints | 6.01 [5.64, 7.37] | 0.48 [0.41, 0.70] | 29.35 [27.74, 39.54] | 22.98 [22.82, 29.52] |
+| All rectangles | 12.97 [11.81, 14.97] | 13.91 [12.75, 17.05] | 36.59 [35.28, 41.22] | 36.12 [35.16, 43.44] |
+| Form validation | 10.51 [10.03, 10.84] | 8.22 [7.93, 8.98] | 13.66 [13.15, 14.11] | 11.51 [11.07, 12.58] |
+
+Both rectangle modes alternate four `Element` and `Range` lists of 4,096 lines. Host time includes setup and checking a saved list after hiding the source. The form runs 256 valid and 256 invalid checks on 128 required inputs, verifies all 512 invalid events in order, then repairs the form. Neither full reads nor validation showed a consistent change in RSS growth.
+
+On a busy M5 Pro, five rotating rounds gave these median page times and RSS changes. RV8 measures one renderer. Chromium and Firefox include their process trees, which may count shared pages twice. WebKit's XPC processes prevent equivalent RSS accounting. Sub-millisecond timers and different host paths limit comparisons. For example, the endpoint workload took 31.99 ms from the RV8 host versus 15.15 ms from Chromium's despite RV8's shorter page time.
+
+| Page ms / RSS growth MiB | RV8 4cdac9b | Chromium 151 | WebKit 26.5 | Firefox 153 |
+| --- | ---: | ---: | ---: | ---: |
+| Rectangle endpoints | 0.63 / 13.33 | 1.20 / 7.66 | 1 / n/a | 2 / 7.12 |
+| All rectangles | 21.32 / 22.28 | 3.50 / 9.45 | 2 / n/a | 5 / 7.84 |
+| Form validation | 11.92 / 4.77 | 1.20 / 2.75 | 2 / n/a | 3 / 0.52 |
+
+Build both pins with the release flags above and set `before` and `renderer` to their respective binaries. Run the later harness for both.
+
+```sh
+for workload in rect-lists rect-all form-checks; do
+    python3 conformance/compare.py "$renderer" "--$workload" --baseline "$before"
+    python3 conformance/compare.py "$renderer" "--$workload" --engines chromium webkit firefox
+done
+```
