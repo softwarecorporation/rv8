@@ -1468,6 +1468,7 @@ SMOKE_MINIMUMS = {
     'dom/ranges/Range-mutations-dataChange.html': 2808,
     'dom/ranges/Range-mutations-deleteData.html': 564,
     'dom/ranges/Range-mutations-insertData.html': 382,
+    'dom/ranges/Range-mutations-normalize.html': 6,
     'dom/ranges/Range-mutations-replaceData.html': 1146,
     'dom/ranges/Range-mutations-splitText.html': 116,
     'dom/ranges/Range-remove-all.window.html': 1,
