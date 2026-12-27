@@ -2722,6 +2722,7 @@ RANGE_MINIMUMS = {
         'set': 10920, 'surroundContents': 1840,
     }.items()},
     'dom/ranges/rv8-attribute-boundaries.html': 12,
+    'dom/ranges/rv8-insert-before-live-ranges.html': 5,
     'dom/ranges/StaticRange-constructor.html': 17,
     'dom/ranges/Range-in-shadow-after-the-shadow-removed.html?mode=closed': 2,
     'dom/ranges/Range-in-shadow-after-the-shadow-removed.html?mode=open': 2,

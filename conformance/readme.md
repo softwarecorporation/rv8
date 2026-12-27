@@ -137,8 +137,10 @@ done
 python3 conformance/wpt.py --reference chromium encoding/encodeInto.any.html
 ```
 
-`--ranges` runs 44,500 checks on 49 pages. It includes the smoke tests under
+`--ranges` runs 44,517 checks on 51 pages. It includes the smoke tests under
 `dom/ranges/`, custom element constructors and insertion into shadow trees.
+Two RV8 pages check attribute roots, live selection offsets and mutation
+records when a child moves within its parent.
 
 `--selection` runs 23,584 checks on 22 upstream pages outside the smoke
 suite. The 15 numbered `addRange` pages check what happens when a script
