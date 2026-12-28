@@ -14,9 +14,8 @@ RV8 applied 384 highlights to an editable article in **3.71 ms**, faster than th
 | Replace 3,072 rows in a detached 4,096-row table | 9.86 ms | 2.10 ms | 3.00 ms | 6.00 ms |
 | Create and verify 5,000 DOM rows | 20.48 ms | 5.00 ms | 5.00 ms | 6.00 ms |
 | Resident memory growth for those 5,000 rows | 43.77 MiB | 33.67 MiB | Unavailable | 10.28 MiB |
-| Make 200 sequential script calls from the host | 6.65 ms | 99.18 ms | 94.27 ms | 117.70 ms |
 
-These are medians from five rotating rounds on an Apple M1 Pro running macOS 26.5.1, using the [December 27 release build](https://github.com/softwarecorporation/rv8/commit/732c83393d7e180fb97005f8b3c76c570fb3a3c3). The first three rows time work inside the page, excluding startup, navigation and paint. The last row compares RV8's direct pipe with Playwright, so it includes automation overhead.
+These are medians from five rotating rounds on an Apple M1 Pro running macOS 26.5.1, using the [December 27 release build](https://github.com/softwarecorporation/rv8/commit/732c83393d7e180fb97005f8b3c76c570fb3a3c3). Timings cover work inside the page, excluding startup, navigation, automation and paint.
 
 Memory is the change after warmup for one RV8 renderer or the visible browser process tree. WebKit's macOS processes fall outside that tree. The [benchmark report](docs/benchmarks.md#december-27-2026) includes ranges, reproduction commands and an earlier comparison with Blood.
 

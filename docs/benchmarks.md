@@ -30,11 +30,10 @@ The [comparison script](../conformance/compare.py) rotates engine order across f
 | Highlight 384 phrases | 3.71 [3.59, 3.92] | 31.00 [30.50, 31.70] | 43.00 [42.00, 61.00] | 16.00 [16.00, 19.00] |
 | Replace 3,072 table rows | 9.86 [9.07, 11.88] | 2.10 [2.10, 2.20] | 3.00 [3.00, 4.00] | 6.00 [5.00, 6.00] |
 | Create and verify 5,000 DOM rows | 20.48 [19.24, 22.69] | 5.00 [4.70, 6.80] | 5.00 [5.00, 15.00] | 6.00 [6.00, 10.00] |
-| Host round trips for 200 script calls | 6.65 [6.04, 8.97] | 99.18 [86.90, 109.77] | 94.27 [93.45, 118.40] | 117.70 [108.76, 131.76] |
 
-The first three rows time synchronous work inside the page. They exclude startup, navigation and paint. The article test applies four highlights per editable paragraph, then verifies the complete HTML and final selection. The detached table keeps 4,096 rows as it moves forward 2,048 entries and back 1,024. The script checks both orders outside the timer. The DOM test includes checking the attributes, text, count and checksum.
+These rows time synchronous work inside the page. They exclude startup, navigation and paint. The article test applies four highlights per editable paragraph, then verifies the complete HTML and final selection. The detached table keeps 4,096 rows as it moves forward 2,048 entries and back 1,024. The script checks both orders outside the timer. The DOM test includes checking the attributes, text, count and checksum.
 
-The last row times the host waiting for each result before issuing the next call. RV8 uses its renderer pipe. The other three engines use Playwright. Each call increments a counter and the host checks its value. The timing includes transport and automation overhead, so it cannot rank JavaScript engines.
+The remaining 20 batches measured a different operation: 200 sequential host calls. Both clocks included the round trips through RV8’s pipe or Playwright. Use `--evaluations --baseline` to compare host latency between two RV8 builds. Those samples do not enter engine comparisons.
 
 The timer matters for table edits. Chromium spent 2.10 ms on the edits alone, but the host waited 55.81 ms for setup, edits and both order checks. RV8 spent 9.86 ms on edits and 30.64 ms on the full request. For DOM rows, the host waited 20.86 ms for RV8 and 6.55 ms for Chromium. Most of RV8's row time went into page work.
 
@@ -43,7 +42,6 @@ The timer matters for table edits. Chromium spent 2.10 ms on the edits alone, bu
 | Article highlights | 3.47 [3.45, 3.55] | 12.69 [12.61, 12.75] | 1.92 [1.75, 2.00] |
 | Table edits | 22.42 [22.39, 22.52] | 13.34 [13.33, 13.52] | 9.94 [9.86, 10.00] |
 | DOM rows | 43.77 [43.58, 43.98] | 33.67 [33.23, 33.75] | 10.28 [10.16, 10.55] |
-| Script calls | 0.42 [0.41, 0.42] | 0.95 [0.92, 1.00] | 4.30 [4.22, 4.62] |
 
 RSS growth is the difference between two snapshots of resident memory, after warmup and after the workload. It includes setup and validation. Summing a process tree can count shared pages more than once. WebKit uses macOS XPC processes outside the sampled tree, so its memory is unavailable. These measurements do not capture peaks or total browser memory.
 
@@ -206,20 +204,19 @@ Build [RV8 1b8ccdd](https://github.com/softwarecorporation/rv8/commit/1b8ccdd7fe
 blood-browser --version
 python3 conformance/compare.py "$renderer" --engines blood chromium webkit firefox
 python3 conformance/compare.py "$renderer" --row-phases --engines blood chromium webkit firefox
-python3 conformance/compare.py "$renderer" --evaluations --engines blood chromium webkit firefox
 ```
 
-All 75 samples passed their output checks. Each engine reported an 800 × 600 viewport. These are medians [min, max] from five rotating rounds per workload on the M5 Pro during concurrent builds. The row test measures interleaved DOM operations. The last column times a separate workload of 200 sequential increments with each reply checked after 20 warmups.
+All 50 row and phase samples passed their output checks. Each engine reported an 800 × 600 viewport. These are medians [min, max] from five rotating rounds per workload on the M5 Pro during concurrent builds. The row test measures interleaved DOM operations.
 
-| Engine | Rows, page ms | Rows, host ms | Rows, RSS growth MiB | 200 calls, host ms |
-| --- | ---: | ---: | ---: | ---: |
-| RV8 | 30.34 [26.43, 36.15] | 30.81 [26.95, 36.86] | 45.06 [41.27, 45.30] | 24.33 [17.98, 197.06] |
-| Blood 0.1.1 | 9.20 [6.70, 10.00] | 11.30 [8.25, 12.90] | 8.19 [7.17, 9.34] | 246.01 [204.57, 372.63] |
-| Chromium 151.0.7922.34 | 5.20 [3.80, 5.50] | 7.37 [5.54, 7.66] | 33.69 [30.33, 33.88] | 342.07 [243.80, 526.57] |
-| WebKit 26.5 | 5.00 [4.00, 6.00] | 7.27 [5.95, 8.67] | unavailable | 286.35 [220.25, 415.46] |
-| Firefox 153.0 | 6.00 [6.00, 8.00] | 14.51 [8.27, 69.83] | 10.22 [9.92, 10.28] | 364.91 [334.34, 531.01] |
+| Engine | Rows, page ms | Rows, RSS growth MiB |
+| --- | ---: | ---: |
+| RV8 | 30.34 [26.43, 36.15] | 45.06 [41.27, 45.30] |
+| Blood 0.1.1 | 9.20 [6.70, 10.00] | 8.19 [7.17, 9.34] |
+| Chromium 151.0.7922.34 | 5.20 [3.80, 5.50] | 33.69 [30.33, 33.88] |
+| WebKit 26.5 | 5.00 [4.00, 6.00] | unavailable |
+| Firefox 153.0 | 6.00 [6.00, 8.00] | 10.22 [9.92, 10.28] |
 
-RSS growth compares RV8's renderer with headless process trees. It excludes startup and differs from proportional memory in a multi-page crawl. The call timings include different transports: RV8's native pipe versus Playwright for every reference. They measure host latency, not JavaScript throughput or the time to finish an agent task.
+RSS growth compares RV8's renderer with headless process trees. It excludes startup and differs from proportional memory in a multi-page crawl.
 
 With `--row-phases`, element creation took 8.00 ms [6.00, 10.61] in RV8 and 1.60 ms [1.00, 1.90] in Blood. Setting text took 7.32 ms [5.62, 9.38] and 1.40 ms [0.90, 1.80], respectively. Selector time overlapped at 0.29 ms [0.23, 0.76] and 0.30 ms [0.10, 0.50]. Blood stores [nodes in an arena](https://github.com/context-dot-dev/blood-browser/blob/38f6a2459b53ebb882a5b4be82f89be4b1bbf2cf/pkg/dom/dom.blood#L1-L2) and [checks for existing wrappers](https://github.com/context-dot-dev/blood-browser/blob/38f6a2459b53ebb882a5b4be82f89be4b1bbf2cf/pkg/engine/web/node_reads.blood#L3-L28) on common reads. The comparison does not isolate the effect of either design.
 
