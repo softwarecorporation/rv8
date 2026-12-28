@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 
 
 @contextmanager
-def ladybird(url, *, versions=None):
+def ladybird(url, *, versions=None, viewport=(800, 600)):
     driver = os.environ.get('LADYBIRD_DRIVER') or shutil.which('ladybird-driver')
     if not driver:
         driver = '/Applications/Ladybird.app/Contents/MacOS/ladybird-driver'
@@ -23,7 +23,7 @@ def ladybird(url, *, versions=None):
                                '--port', '0', '--profiles-directory', home],
                               env=env, cwd=home, stdout=subprocess.PIPE, text=True) as proc:
             try:
-                if not select.select([proc.stdout], [], [], 90)[0]:
+                if not select.select([proc.stdout], [], [], 720)[0]:
                     raise TimeoutError('Ladybird WebDriver did not start')
                 line = proc.stdout.readline().strip()
                 prefix = 'Listening on 127.0.0.1:'
@@ -32,7 +32,7 @@ def ladybird(url, *, versions=None):
                 port = int(line[len(prefix):])
 
                 def request(method, path, body=None):
-                    http = HTTPConnection('127.0.0.1', port, timeout=120)
+                    http = HTTPConnection('127.0.0.1', port, timeout=720 if path == '/session' else 120)
                     try:
                         http.request(method, path, None if body is None else json.dumps(body),
                                      {'Content-Type': 'application/json'})
@@ -63,9 +63,13 @@ def ladybird(url, *, versions=None):
                     if versions is not None:
                         versions['ladybird'] = version
                     request('POST', endpoint + '/timeouts', {'pageLoad': 90000, 'script': 90000})
+                    if viewport != (800, 600):
+                        request('POST', endpoint + '/window/rect',
+                                {'width': viewport[0], 'height': viewport[1]})
                     navigate(url)
-                    if evaluate('[innerWidth, innerHeight]') != [800, 600]:
-                        raise RuntimeError('expected an 800 × 600 Ladybird viewport')
+                    actual = evaluate('[innerWidth, innerHeight]')
+                    if actual != list(viewport):
+                        raise RuntimeError(f'Ladybird viewport {actual}, expected {viewport}')
                     yield None, evaluate, navigate
                 finally:
                     request('DELETE', endpoint)

@@ -50,7 +50,12 @@ SCRIPT = """(n => {
             throw new Error('incorrect DOM at ' + i);
         sum += Number(value);
     }
-    return JSON.stringify([performance.now() - start, rows.length, sum]);
+    const elapsed = performance.now() - start;
+    const children = root.childNodes;
+    if (children.length !== n) throw Error('incorrect direct child count');
+    for (let i = 0; i < n; ++i)
+        if (children[i] !== rows[i]) throw Error('incorrect direct child at ' + i);
+    return JSON.stringify([elapsed, rows.length, sum]);
 })"""
 
 
@@ -100,13 +105,13 @@ def rv8(binary, url=URL, *, env=None):
 
 
 @contextmanager
-def reference(engine, url=URL, *, blood=None, channel=None, versions=None):
+def reference(engine, url=URL, *, blood=None, channel=None, versions=None, viewport=(800, 600), **launch):
     # The page-only suite records versions instead of sampling process trees.
     measure_rss = versions is None
     before = {p for p, _, _ in process_snapshot()} if measure_rss else set()
     with engine.launch(headless=True, executable_path=blood, env={} if blood else None,
-                       channel=channel, timeout=360000) as browser:
-        page = browser.new_page(viewport={'width': 800, 'height': 600})
+                       channel=channel, timeout=720000, **launch) as browser:
+        page = browser.new_page(viewport={'width': viewport[0], 'height': viewport[1]})
         page.set_default_navigation_timeout(90000)
         page.goto(url)
         pid = None
@@ -145,10 +150,17 @@ def javascript_feed(evaluate, count=32768):
         const input = JSON.stringify(Array.from({length: n}, (_, id) =>
             ({id, title: `Café ${id} 🦊`, rank: id % 97, hidden: id % 5 === 0})));
         const start = performance.now();
-        const items = JSON.parse(input).filter(item => !item.hidden);
+        const parsed = JSON.parse(input);
+        const items = parsed.filter(item => !item.hidden);
         items.sort((a, b) => b.rank - a.rank);
         const output = items.map(item => `${item.id}:${item.title}`).join('\\n');
         const elapsed = performance.now() - start;
+        if (parsed.length !== n) throw Error('incorrect feed length');
+        for (let i = 0; i < n; ++i) {
+            const item = parsed[i];
+            if (item.id !== i || item.rank !== i % 97 || item.hidden !== (i % 5 === 0) ||
+                item.title !== `Café ${i} 🦊`) throw Error('incorrect feed input at ' + i);
+        }
         return JSON.stringify([elapsed, output]);
     })''' + f'({count})'
     start = time.perf_counter()
@@ -756,11 +768,12 @@ def table_edits(evaluate, warmup=False):
         for (let i = 0; i < n; ++i)
             body.insertRow().insertCell().textContent = 'entry ' + i;
 
-        function check(first) {
+        function check(first, removed) {
+            if (removed.some(row => row.parentNode !== null)) throw Error('deleted row still attached');
             let count = 0;
             for (let row = body.firstChild; row; row = row.nextSibling) {
                 const cell = row.firstChild;
-                if (row.localName !== 'tr' || !cell || cell.localName !== 'td' ||
+                if (rows[count] !== row || row.localName !== 'tr' || !cell || cell.localName !== 'td' ||
                     cell.nextSibling || cell.textContent !== 'entry ' + (first + count))
                     throw Error('incorrect table entry at ' + count);
                 ++count;
@@ -768,20 +781,22 @@ def table_edits(evaluate, warmup=False):
             return [rows.length, count];
         }
 
+        const head = Array.from(rows).slice(0, n / 2);
         let start = performance.now();
         for (let i = 0; i < n / 2; ++i) {
             table.deleteRow(0);
             table.insertRow().insertCell().textContent = 'entry ' + (n + i);
         }
         let elapsed = performance.now() - start;
-        const forward = check(n / 2);
+        const forward = check(n / 2, head);
+        const tail = Array.from(rows).slice(-n / 4);
         start = performance.now();
         for (let i = n / 2 - 1; i >= n / 4; --i) {
             table.deleteRow(-1);
             table.insertRow(0).insertCell().textContent = 'entry ' + i;
         }
         elapsed += performance.now() - start;
-        return JSON.stringify([elapsed, forward, check(n / 4)]);
+        return JSON.stringify([elapsed, forward, check(n / 4, tail)]);
     })(''' + str(size) + ')')
     elapsed = (time.perf_counter() - start) * 1000
     page_ms, forward, backward = json.loads(result)
@@ -6633,6 +6648,8 @@ def article_edits(evaluate, count=96):
             }
         }
         article.focus();
+        if (!article.isContentEditable || document.activeElement !== article)
+            throw Error('article did not receive editing focus');
         const selection = getSelection();
         const start = performance.now();
         for (const [text, from, to] of edits) {
@@ -6643,6 +6660,9 @@ def article_edits(evaluate, count=96):
             const middle = text.splitText(from);
             text.parentNode.replaceChild(mark, middle);
             selection.setBaseAndExtent(mark.firstChild, 0, mark.firstChild, to - from);
+            if (selection.anchorNode !== mark.firstChild || selection.anchorOffset !== 0 ||
+                selection.focusNode !== mark.firstChild || selection.focusOffset !== to - from)
+                throw Error('incorrect selection after highlighting');
         }
         const elapsed = performance.now() - start;
         const last = article.lastChild.querySelector('mark').firstChild;
@@ -6658,7 +6678,7 @@ def article_edits(evaluate, count=96):
         'Near the café they recorded <mark>water levels</mark> and mapped the <mark>reed beds</mark> before sunset.</p>'
         for i in range(1, count + 1))
     phrase = f'crew {count}'
-    if (html != expected or selection != [1, phrase, True, 0, True, len(phrase)]
+    if (html != expected or json.dumps(selection) != json.dumps([1, phrase, True, 0, True, len(phrase)])
             or not (page_ms > 0 or (count == 8 and page_ms == 0))):
         raise RuntimeError(f'invalid article: markup={html == expected}, selection={selection}, ms={page_ms}')
     return page_ms, (time.perf_counter() - start) * 1000

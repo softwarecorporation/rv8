@@ -35,12 +35,14 @@ def wide_blocks(evaluate, iterations=32):
             const box = host.getBoundingClientRect();
             for (let i = 0; i < count; ++i) {
                 const rect = rows[i].getBoundingClientRect();
-                if (rect.top !== box.top + i * 16 || rect.height !== 16 || rect.width !== 480 + iterations)
+                if (rows[i].offsetWidth !== 480 + iterations || rect.left !== box.left ||
+                    rect.top !== box.top + i * 16 || rect.height !== 16 || rect.width !== 480 + iterations)
                     throw Error('incorrect block placement at row ' + i);
             }
             for (const i of probes) {
                 const marker = rows[i].lastChild.getBoundingClientRect();
-                if (marker.top !== box.top + i * 16 || marker.right !== box.right - 3)
+                if (marker.width !== 2 || marker.height !== 2 ||
+                    marker.top !== box.top + i * 16 || marker.right !== box.right - 3)
                     throw Error('incorrect positioned marker at row ' + i);
             }
             return JSON.stringify([elapsed, host.childElementCount, box.width]);

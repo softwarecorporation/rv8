@@ -688,6 +688,9 @@ Set `LADYBIRD_DRIVER` if the executable is neither on `PATH` nor in
 `/Applications/Ladybird.app/Contents/MacOS`. The driver runs headlessly on
 loopback with a disposable profile. The pages contain only synthetic data.
 
+Run `python3 -B conformance/test_compare_pages.py` to check the result validators
+without a browser. The smoke run below also executes the scripts in each engine.
+
 ```sh
 cargo build --locked --release --features experimental-indexeddb --bin rv8-conformance-renderer
 renderer=target/release/rv8-conformance-renderer
@@ -697,13 +700,21 @@ python3 conformance/compare_pages.py "$renderer" --smoke
 python3 conformance/compare_pages.py "$renderer" --output results.json
 ```
 
-The smoke run checks 25 combinations without exporting timings. The full run
+The smoke run checks 35 combinations without exporting timings. The full run
 starts each engine once per round for ten rounds. Every engine occupies each
 position twice and follows every other engine twice. The same balance applies
-to the five workloads, with a new 800 × 600 standards-mode document for each.
-Each page runs the full workload twice, once to warm up and once to measure.
-The harness checks both results and requires identical script hashes across
-engines. A failure aborts the run. An existing output file is never replaced.
+to the first five workloads: DOM construction, table edits, highlights, feed
+processing and layout. Two extra JavaScript workloads alternate between sixth
+and seventh place. They find meeting windows in 64 calendars and index 1,792
+multilingual itineraries. Python checks every interval and ranked search hit
+using separate algorithms.
+
+Each workload runs twice in a fresh 800 × 600 standards-mode document, once
+to warm up and once to measure. Large scripts travel in the same chunks on
+every engine to fit Ladybird’s WebDriver request limit. The runner reads the
+source back before execution, checks both results and rejects stale replies
+and script hash changes. A failure aborts the run. The full export contains
+350 page timings and never replaces an existing file.
 
 Only the page's `performance.now()` intervals enter the [charts](https://rv8.tsc.hk).
 Transport, launch, navigation and presentation are outside them. The raw export

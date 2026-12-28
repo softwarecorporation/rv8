@@ -1,4 +1,4 @@
-"""Run the five checked in-page workloads published on rv8.tsc.hk on macOS."""
+"""Run the checked in-page workloads published on rv8.tsc.hk on macOS."""
 
 import argparse
 import hashlib
@@ -16,8 +16,12 @@ from playwright.sync_api import sync_playwright
 
 if __package__:
     from . import compare
+    from .compare_calendar import javascript_calendar
+    from .compare_search import javascript_search
 else:
     import compare
+    from compare_calendar import javascript_calendar
+    from compare_search import javascript_search
 
 
 WORKLOADS = {
@@ -27,15 +31,32 @@ WORKLOADS = {
     'javascript-feed': compare.javascript_feed,
     'wide-blocks': compare.wide_blocks,
 }
+EXTRA_JS = {'javascript-calendar': javascript_calendar, 'javascript-search': javascript_search}
 
 
 def order(items, index):
     # A balanced Latin square and its reverse: twice per position and ordered pair.
     keys = list(items)
     offsets = [0, 1, -1, 2, -2]
-    if index >= 5:
+    if len(keys) != len(offsets):
+        raise ValueError('The ten-round schedule requires five entries')
+    if index % 2:
         offsets.reverse()
     return [keys[(index + offset) % 5] for offset in offsets]
+
+
+def stage_source(evaluate, script):
+    # Ladybird's WebDriver rejects large HTTP requests. Transfer the same source
+    # on every engine and check the full round trip before starting any timer.
+    evaluate('globalThis.benchmarkSource = ""')
+    for start in range(0, len(script), 4096):
+        chunk = json.dumps(script[start:start + 4096], ensure_ascii=False)
+        evaluate(f'globalThis.benchmarkSource += {chunk}; 0')
+    # Neither the warmup nor the next evaluation can change the verified input.
+    source = evaluate('Object.defineProperty(globalThis, "benchmarkSource", '
+                      '{writable:false, configurable:false}).benchmarkSource')
+    if source != script:
+        raise RuntimeError('Workload source changed in transit')
 
 
 def run(binary, rounds):
@@ -44,10 +65,11 @@ def run(binary, rounds):
     results = {
         'started': datetime.now(timezone.utc).isoformat(timespec='seconds'),
         'cpu': subprocess.check_output(['sysctl', '-n', 'machdep.cpu.brand_string'], text=True).strip(),
-        'cores': os.cpu_count(), 'macOS': platform.mac_ver()[0],
+        'cores': os.cpu_count(), 'macOS': platform.mac_ver()[0], 'python': platform.python_version(),
         'rendererSha256': hashlib.sha256(binary.read_bytes()).hexdigest(),
         'versions': versions, 'scriptSha256': scripts, 'runs': [],
     }
+    workloads = WORKLOADS | EXTRA_JS
     with sync_playwright() as driver:
         engines = {
             'rv8': partial(compare.rv8, binary),
@@ -64,26 +86,43 @@ def run(binary, rounds):
                     if engine in previous and versions[engine] != previous[engine]:
                         raise RuntimeError(f'{engine} changed versions during the run')
                     run = {'round': i + 1, 'engine': engine, 'load1': round(os.getloadavg()[0], 2), 'ms': {}}
-                    for key in order(WORKLOADS, (i * 3) % 10):
+                    # Keep the original five positions balanced. Run the additional
+                    # JavaScript cases afterwards, alternating their order by round.
+                    extra = list(reversed(EXTRA_JS)) if i % 2 else list(EXTRA_JS)
+                    for key in order(WORKLOADS, (i * 3) % 10) + extra:
                         navigate(compare.URL + '<!--' + key + '-->')
-                        page = evaluate('JSON.stringify([innerWidth, innerHeight, devicePixelRatio, '
+                        token = str(time.time_ns())
+                        page = evaluate(f'globalThis.pageToken = "{token}"; '
+                                        'JSON.stringify([innerWidth, innerHeight, devicePixelRatio, '
                                         'document.compatMode, document.hidden, document.querySelector("main").childNodes.length])')
-                        if json.loads(page) != [800, 600, 1, 'CSS1Compat', False, 0]:
+                        if page != '[800,600,1,"CSS1Compat",false,0]':
                             raise RuntimeError(f'{engine}: unexpected page state: {page}')
 
-                        def checked(script):
+                        def checked(expected, script):
+                            # Keep the script fixed. Reject a replay from any previous
+                            # document or from the warmup on the current document.
+                            script = ('(() => { const result = ' + script + '; '
+                                      'globalThis.pageSample = (globalThis.pageSample || 0) + 1; '
+                                      'return globalThis.pageToken + "/" + globalThis.pageSample + ":" + result; })()')
                             digest = hashlib.sha256(script.encode()).hexdigest()
                             if scripts.setdefault(key, digest) != digest:
                                 raise RuntimeError(f'{engine}: {key} script changed')
-                            return evaluate(script)
+                            if key in EXTRA_JS:
+                                if expected == 1:
+                                    stage_source(evaluate, script)
+                                script = '(0, eval)(globalThis.benchmarkSource)'
+                            serial, _, result = evaluate(script).partition(':')
+                            if serial != f'{token}/{expected}' or not result:
+                                raise RuntimeError(f'{engine}: {key} expected fresh evaluation {expected}')
+                            return result
 
-                        measure = WORKLOADS[key]
-                        measure(checked)  # One identical, fully validated warmup.
-                        evaluate('document.querySelector("main").textContent = ""; 0')
-                        time.sleep(0.5)
-                        page_ms, _ = measure(checked)
-                        if not math.isfinite(page_ms) or page_ms <= 0:
-                            raise RuntimeError(f'{engine}: invalid {key} timing: {page_ms}')
+                        for serial in (1, 2):
+                            if serial == 2:
+                                evaluate('document.querySelector("main").textContent = ""; 0')
+                                time.sleep(0.5)
+                            page_ms, _ = workloads[key](partial(checked, serial))
+                            if type(page_ms) not in (int, float) or not math.isfinite(page_ms) or page_ms <= 0:
+                                raise RuntimeError(f'{engine}: invalid {key} timing: {page_ms}')
                         run['ms'][key] = round(page_ms, 6)
                         print(f'  {key}: {page_ms:.3f} ms', flush=True)
                     results['runs'].append(run)
