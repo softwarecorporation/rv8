@@ -680,6 +680,44 @@ in the same cycle; Chromium 151 and Firefox 153 first fire it on the next resize
 The reference check records `same_cycle` and allows only this difference.
 See the [timing and memory results](../docs/benchmarks.md#media-queries-without-listeners).
 
+## Run all five engines on macOS
+
+Use a release renderer, Python Playwright and the WebDriver bundled with the
+[Ladybird macOS release](https://github.com/LadybirdBrowser/ladybird/releases).
+Set `LADYBIRD_DRIVER` if the executable is neither on `PATH` nor in
+`/Applications/Ladybird.app/Contents/MacOS`. The driver runs headlessly on
+loopback with a disposable profile. The pages contain only synthetic data.
+
+```sh
+cargo build --locked --release --features experimental-indexeddb --bin rv8-conformance-renderer
+renderer=target/release/rv8-conformance-renderer
+python3 -m pip install playwright==1.62.0
+python3 -m playwright install chromium webkit firefox
+python3 conformance/compare_pages.py "$renderer" --smoke
+python3 conformance/compare_pages.py "$renderer" --output results.json
+```
+
+The smoke run checks 25 combinations without exporting timings. The full run
+starts each engine once per round for ten rounds. Every engine occupies each
+position twice and follows every other engine twice. The same balance applies
+to the five workloads, with a new 800 × 600 standards-mode document for each.
+Each page runs the full workload twice, once to warm up and once to measure.
+The harness checks both results and requires identical script hashes across
+engines. A failure aborts the run. An existing output file is never replaced.
+
+Only the page's `performance.now()` intervals enter the [charts](https://rv8.tsc.hk).
+Transport, launch, navigation and presentation are outside them. The raw export
+includes the engine order, timings in milliseconds, browser versions, renderer
+and script hashes, and host load at the start of each session. Run on an idle
+machine before interpreting small gaps. `compare.py --evaluations` measures
+automation round trips and cannot establish which engine runs JavaScript faster.
+
+To isolate one workload, use `compare.py` with `--engines ladybird chromium
+webkit firefox`. `--wide-blocks` forces 32 resizes over 4,096 siblings, reads
+four widths on each resize, then verifies all final rectangles and four
+positioned markers outside the timer. Single-workload runs use smaller warmups
+and must not be pooled with `compare_pages.py` samples.
+
 ## Compare synchronous page work
 
 The [release measurements](../docs/benchmarks.md) cover row creation, flattened slot reads (`--slot-bulk`) and geometry lists (`--rect-lists`). Use the same workload and build flags on both sides of a comparison.

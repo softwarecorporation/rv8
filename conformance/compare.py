@@ -1,6 +1,7 @@
 """macOS: python3 conformance/compare.py target/release/rv8-conformance-renderer
 
-Reference engines need Python Playwright. Use --baseline for RV8 alone. Each sample
+Ladybird uses its packaged WebDriver. Other reference engines need Python Playwright.
+Use --baseline for RV8 alone. Each sample
 starts a fresh process, opens one 800x600 page, warms it up and measures one
 batch, or --cached-import-batches batches in the same session for --cached-imports.
 Repeated import batches each create a fresh graph; reported times are batch totals.
@@ -22,6 +23,13 @@ import time
 from contextlib import ExitStack, contextmanager
 from functools import partial
 from statistics import median
+
+if __package__:
+    from .compare_ladybird import ladybird
+    from .compare_wide_blocks import wide_blocks
+else:
+    from compare_ladybird import ladybird
+    from compare_wide_blocks import wide_blocks
 
 URL = 'data:text/html,<!doctype html><main></main>'
 ROWS = 5000
@@ -92,19 +100,23 @@ def rv8(binary, url=URL, *, env=None):
 
 
 @contextmanager
-def reference(engine, url=URL, *, blood=None, channel=None):
-    before = {p for p, _, _ in process_snapshot()}
-    with engine.launch(headless=True, executable_path=blood, env={} if blood else None, channel=channel) as browser:
+def reference(engine, url=URL, *, blood=None, channel=None, versions=None):
+    # The page-only suite records versions instead of sampling process trees.
+    measure_rss = versions is None
+    before = {p for p, _, _ in process_snapshot()} if measure_rss else set()
+    with engine.launch(headless=True, executable_path=blood, env={} if blood else None,
+                       channel=channel, timeout=360000) as browser:
         page = browser.new_page(viewport={'width': 800, 'height': 600})
+        page.set_default_navigation_timeout(90000)
         page.goto(url)
         pid = None
-        if blood or engine.name == 'firefox':
+        if measure_rss and (blood or engine.name == 'firefox'):
             # Blood speaks CDP but returns an empty SystemInfo process list.
             # The Playwright driver is our child; its new child is the browser.
             snapshot = process_snapshot()
             drivers = {p for p, parent, _ in snapshot if parent == os.getpid() and p in before}
             pid, = [p for p, parent, _ in snapshot if parent in drivers and p not in before]
-        elif engine.name == 'chromium':
+        elif measure_rss and engine.name == 'chromium':
             session = browser.new_browser_cdp_session()
             processes = session.send('SystemInfo.getProcessInfo')['processInfo']
             pid = next(p['id'] for p in processes if p['type'] == 'browser')
@@ -112,6 +124,8 @@ def reference(engine, url=URL, *, blood=None, channel=None):
         # WebKit's macOS XPC processes are outside this tree, so omit its RSS.
         if not blood:
             print(engine.name, browser.version)
+            if versions is not None:
+                versions[engine.name] = browser.version
         yield pid, page.evaluate, page.goto
 
 
@@ -8012,7 +8026,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'javascript-feed': ('parse, filter, stable-sort and format 32,768 records', javascript_feed),
         'javascript-feed-phases': ('median of five calls to one feed function on 32,768 records each', javascript_feed_phases),
         'row-phases': (f'{ROWS} rows grouped by operation', row_phases),
-        'evaluations': ('200 sequential script evaluations with each result checked', evaluations),
+        'evaluations': ('Automation diagnostic only (not engine speed): 200 sequential script calls', evaluations),
         'indexed': ('1,500,000 NodeList reads', indexed_reads),
         'list-search': ('50,000 indexOf calls on a static NodeList, shadowing length halfway through', list_search),
         'list-properties': ('50,000 distinct missing NodeList names and 50,000 length reads', list_properties),
@@ -8174,6 +8188,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'editable-reads': ('16,384 checked isContentEditable reads at depth 64 with 16 ancestor writes', editable_reads),
         'block-depth': ('128 checked width changes through 48 levels with two children each', block_layout),
         'block-width': ('128 checked width changes over eight branches of 12 levels each', partial(block_layout, wide=True)),
+        'wide-blocks': ('32 checked width changes over 4,096 flat siblings with positioned descendants', wide_blocks),
         'form-validity': ('2,048 distinct nonempty required text value edits among 256 connected text inputs in one fieldset, checking value and form/fieldset/input :valid each time', form_validity),
         'form-checks': ('256 valid and 256 invalid checkValidity calls on 128 required inputs under 12 ancestors, with 512 checked invalid events', form_checks),
         'textarea-values': ('200 equal 64 KiB LF multiline value writes on one detached textarea', textarea_values),
@@ -8383,6 +8398,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'editable-reads': '2,048 checked reads with both inherited and blocked editing, then reparent',
               'block-depth': 'eight checked resizes on a separate narrow tree',
               'block-width': 'eight checked resizes on a separate wide tree',
+              'wide-blocks': 'eight checked resizes on a separate 4,096-row list',
               'form-validity': '64 checked edits on a separate 16-input form, with full invalidation/restoration controls, then remove',
               'form-checks': 'eight valid and eight invalid calls on a separate form, then disable, repair and remove',
               'textarea-values': '10 equal writes, then release warmup textarea and closure',
@@ -8604,7 +8620,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         page_label, host_label = 'page range updates and comparisons', 'host including setup and reorder check'
     elif workload == 'editable-reads':
         page_label, host_label = 'page editability checks and ancestor writes', 'host including construction, reparenting and removal'
-    elif workload in ('block-depth', 'block-width'):
+    elif workload in ('block-depth', 'block-width', 'wide-blocks'):
         page_label, host_label = 'page resizes and geometry checks', 'host including construction and removal'
     elif workload == 'form-validity':
         page_label, host_label = 'page value edits and validity checks', 'host including setup, invalidation/restoration controls and cleanup'
@@ -8813,7 +8829,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                     measure(evaluate, 8)
                 elif workload == 'editable-reads':
                     measure(evaluate, 2048)
-                elif workload in ('block-depth', 'block-width'):
+                elif workload in ('block-depth', 'block-width', 'wide-blocks'):
                     measure(evaluate, 8)
                 elif workload == 'form-validity':
                     form_validity(evaluate, 64, 16)
@@ -9259,6 +9275,8 @@ if __name__ == '__main__':
                            help='resize a 48-level narrow block tree 128 times and check geometry')
     workloads.add_argument('--block-width', dest='workload', action='store_const', const='block-width',
                            help='resize eight 12-level block branches 128 times and check geometry')
+    workloads.add_argument('--wide-blocks', dest='workload', action='store_const', const='wide-blocks',
+                           help='resize 4,096 flat block siblings and check every row plus positioned markers')
     workloads.add_argument('--form-validity', dest='workload', action='store_const', const='form-validity',
                            help='make 2,048 distinct nonempty required text value edits in a 256-input form and fieldset, checking :valid and untimed invalidation/restoration')
     workloads.add_argument('--form-checks', dest='workload', action='store_const', const='form-checks',
@@ -9387,7 +9405,7 @@ if __name__ == '__main__':
                            help='read a detached image size after unrelated layout changes')
     parser.set_defaults(workload='rows')
     targets = parser.add_mutually_exclusive_group()
-    targets.add_argument('--engines', nargs='+', choices=['chromium', 'webkit', 'firefox', 'blood'],
+    targets.add_argument('--engines', nargs='+', choices=['chromium', 'webkit', 'firefox', 'ladybird', 'blood'],
                          default=['chromium'])
     targets.add_argument('--baseline', help='compare with another RV8 binary in ten alternating pairs')
     parser.add_argument('--cached-import-batches', type=int, default=1,
@@ -9411,11 +9429,13 @@ if __name__ == '__main__':
             runners['Baseline'] = lambda: rv8(args.baseline, url)
             compare(runners, args.workload, 10, args.cached_import_batches, font_requests)
         else:
-            from playwright.sync_api import sync_playwright
-
-            driver = stack.enter_context(sync_playwright())
+            if any(name != 'ladybird' for name in args.engines):
+                from playwright.sync_api import sync_playwright
+                driver = stack.enter_context(sync_playwright())
             for name in args.engines:
-                if name == 'blood':
+                if name == 'ladybird':
+                    runners[name] = partial(ladybird, url)
+                elif name == 'blood':
                     binary = shutil.which('blood-browser')
                     if not binary:
                         parser.error('--engines blood requires blood-browser on PATH')
