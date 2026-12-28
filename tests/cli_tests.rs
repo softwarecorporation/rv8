@@ -35,6 +35,9 @@ fn with_renderer(
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let (_, renderer) = server.accept().unwrap();
+        if tx.send(()).is_err() {
+            return;
+        }
         let (browser_tx, events) = ipc::channel().unwrap();
         renderer
             .send(RendererMessage::Initialize { browser_tx })
@@ -42,11 +45,15 @@ fn with_renderer(
         check(renderer, events);
         let _ = tx.send(());
     });
-    let done = rx.recv_timeout(Duration::from_secs(15));
+    // A cold executable can still be in the macOS loader after 15 seconds.
+    // Start the IPC deadline only once the renderer has connected.
+    let connected = rx.recv_timeout(Duration::from_secs(180));
+    let done = connected.and_then(|()| rx.recv_timeout(Duration::from_secs(15)));
     if done.is_err() {
         let _ = child.kill();
     }
     let status = child.wait().unwrap();
+    connected.expect("renderer failed to connect or timed out during startup");
     done.expect("renderer IPC check failed or timed out");
     assert!(status.success());
 }
