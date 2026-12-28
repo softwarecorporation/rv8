@@ -55,8 +55,8 @@ footer{padding-top:14px;border-top:1px solid #333339}
 </header>
 <section id="benchmarks">
   <h2>BENCHMARKS</h2>
-  <p>RV8 highlighted text and answered host calls fastest in this run. Chromium led on JavaScript feed processing, DOM construction and table edits.</p>
-  <p class="sub">Apple M5 Pro · 5 rounds · 4 engines · 100 samples<br>System load was high, especially during the JavaScript test. Treat these timings as directional.</p>
+  <p>RV8 had the lowest median for article highlighting. Chromium had the lowest medians for JavaScript, DOM construction and table edits.</p>
+  <p class="sub">Apple M5 Pro · 5 rounds · 4 engines · 80 in-page samples<br>System load was high, especially during the JavaScript test. Treat these timings as directional.</p>
   <div class="options" role="group" aria-label="Chart display">
     <button>Median</button><button>Range</button><button>Relative to RV8</button>
   </div>
@@ -93,14 +93,14 @@ footer{padding-top:14px;border-top:1px solid #333339}
 </section>
 <section id="method">
   <h2>METHOD</h2>
-  <p>Each sample starts a fresh process with an 800 × 600 page. The harness rotates engine order, warms up on smaller inputs and checks the output. Page timers exclude startup, navigation and paint. The host test includes transport.</p>
+  <p>Each sample starts a fresh process with an 800 × 600 page. The harness rotates engine order, warms up on smaller inputs and checks the output. The same JavaScript starts and stops the clock inside each page. Startup, navigation, automation, result transfer and paint are outside these timings.</p>
   <p>Each chart has its own scale. The one-minute load average rose from 50 to 211 during the feed test on this 15-core Mac.</p>
   <p class="sub">Chromium 151.0.7922.34 · WebKit 26.5 · Firefox 153.0<br><a href="https://github.com/softwarecorporation/rv8/commit/6d13d7a03a7e001d7f9c5939a8cd2ad01379e6fe">RV8 6d13d7a</a> · <a href="https://github.com/softwarecorporation/servo/commit/6ee1436db99bb53174016e31c7d5430c2e2c1273">Servo 6ee1436</a></p>
   <details><summary>Run the comparisons on macOS</summary>
     <p>Use the <a href="https://github.com/softwarecorporation/rv8/blob/45f8695/docs/benchmarks.md">Playwright setup</a> and <a href="https://github.com/softwarecorporation/rv8/blob/45f8695/conformance/compare.py">comparison script</a> with the optimized renderer. Build flags for the original binary were not fully recorded.</p>
     <pre>renderer=target/release/rv8-conformance-renderer
 python3 conformance/compare.py "$renderer" --engines chromium webkit firefox
-for flag in --article-edits --javascript-feed --table-edits --evaluations; do
+for flag in --article-edits --javascript-feed --table-edits; do
   python3 conformance/compare.py "$renderer" "$flag" --engines chromium webkit firefox
 done</pre>
   </details>
@@ -114,8 +114,7 @@ const tests = [
   ['Article highlights','Highlight 384 phrases in an editable article.',[3.92,3.63,7.19],[28.8,27.9,32.2],[41,39,65],[20,19,28]],
   ['JavaScript feed','Parse, filter, sort and format 32,768 records without DOM calls.',[18.68,14.3,20.6],[9.9,9.5,12.4],[14,13,16],[27,24,32]],
   ['DOM construction','Create and verify 5,000 rows, including attributes and text.',[24.68,23.8,34.26],[5.1,4.7,5.7],[6,5,6],[7,7,9]],
-  ['Table edits','Replace 3,072 rows in a detached table. Check order outside the timer.',[17.58,12.54,19.08],[2.5,2.2,2.7],[5,3,7],[9,6,14]],
-  ['Host round trips','200 sequential calls. RV8 uses its pipe, the others use Playwright. This includes automation overhead.',[17.56,10.48,77.07],[175.09,107.9,873.77],[158.94,113.42,257.48],[287.5,222.67,960.06]]
+  ['Table edits','Replace 3,072 rows in a detached table. Check order outside the timer.',[17.58,12.54,19.08],[2.5,2.2,2.7],[5,3,7],[9,6,14]]
 ];
 const buttons = document.querySelectorAll('.options button');
 const plots = document.getElementById('plots');
