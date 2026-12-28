@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>rv8 · benchmarks and architecture</title>
+<style>
+:root{color-scheme:dark;--white:#f4f4f5;--dim:#aaaab4;--accent:#a9edc6}
+*{box-sizing:border-box}
+body{margin:0;padding:3rem 1.5rem;background:#09090b;color:#d4d4d8;font:14px/1.6 'Chivo Mono',Menlo,Consolas,monospace}
+main{max-width:42rem;overflow-wrap:anywhere}
+h1,h2,h3,p,figure{margin:0}
+h1{font-size:18px;letter-spacing:.025em}
+h2,h3{font-size:14px;font-weight:500}
+h1,h2,h3,a,summary{color:var(--white)}
+h2,p,nav{margin-bottom:8px}
+nav,.options{display:flex;flex-wrap:wrap;gap:4px 16px}
+section,footer{margin-top:32px;scroll-margin-top:18px}
+a{text-underline-offset:3px}
+a:hover,summary:hover,button:hover{color:var(--accent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.sub,footer,figcaption,pre{color:var(--dim)}
+button{background:none;border:0;padding:7px 0;font:inherit;color:var(--dim);cursor:pointer}
+button[aria-pressed=true]{color:var(--white);text-decoration:underline;text-underline-offset:5px;text-decoration-color:var(--accent)}
+figure{border-top:1px solid #333339;padding:15px 0 18px}
+figcaption,footer,#legend{font-size:12px}
+figcaption{margin-bottom:9px}
+.row{display:grid;grid-template-columns:9ch 1fr 7ch;align-items:center;gap:10px;line-height:1.85;font-size:13px}
+.row:first-of-type{color:var(--accent)}
+.track{height:10px;background:#1c1c21;position:relative}
+.bar{display:block;height:100%;background:currentColor;opacity:.66}
+.row:first-of-type .bar{opacity:1}
+.value{text-align:right;font-variant-numeric:tabular-nums}
+.range .row{grid-template-columns:9ch 1fr 15ch}
+.range .bar{border-inline:2px solid;min-width:2px;position:absolute;background:none;opacity:1}
+.range .bar:before{content:'';position:absolute;top:4px;height:2px;background:currentColor;inset-inline:-2px}
+.range b{position:absolute;top:-2px;height:14px;width:3px;background:currentColor;transform:translateX(-50%)}
+summary{cursor:pointer;padding:7px 0}
+pre{white-space:pre-wrap;font:inherit;font-size:12px;overflow-wrap:anywhere}
+svg{display:block;max-width:100%;margin:20px 0;width:30rem;font:13px Menlo,monospace;fill:var(--white)}
+svg rect{stroke:#64646c;fill:#101013}
+svg .wire{fill:none;stroke:var(--accent);stroke-width:1.4;marker-end:url(#end)}
+svg .both{marker-start:url(#end)}
+svg .label{fill:#b5b5be;font-size:12px}
+footer{padding-top:14px;border-top:1px solid #333339}
+@media(max-width:480px){body{padding:1.5rem 1rem;font-size:13px}.row{font-size:12px;gap:6px}.range .row{grid-template-columns:8ch 1fr 14ch}.options{gap:0 12px}}
+</style>
+</head>
+<body>
+<main id="top">
+<header>
+  <h1>rv8</h1>
+  <p>A Rust browser engine that runs JavaScript in V8 against a live Servo document. Embed it in an app or drive it from a separate process.</p>
+  <nav aria-label="Contents"><a href="#benchmarks">Benchmarks</a><a href="#architecture">Architecture</a><a href="#method">Method</a><a href="https://github.com/softwarecorporation/rv8">GitHub ↗</a></nav>
+</header>
+<section id="benchmarks">
+  <h2>BENCHMARKS</h2>
+  <p>RV8 highlighted text and answered host calls fastest in this run. Chromium led on JavaScript feed processing, DOM construction and table edits.</p>
+  <p class="sub">Apple M5 Pro · 5 rounds · 4 engines · 100 samples<br>System load was high, especially during the JavaScript test. Treat these timings as directional.</p>
+  <div class="options" role="group" aria-label="Chart display">
+    <button>Median</button><button>Range</button><button>Relative to RV8</button>
+  </div>
+  <p class="sub" id="legend" aria-live="polite"></p>
+  <div id="plots"></div>
+  <noscript>Enable JavaScript for the charts or <a href="https://github.com/softwarecorporation/rv8/blob/45f8695/docs/benchmarks.md">read the benchmark tables</a>.</noscript>
+</section>
+<section id="architecture">
+  <h2>ARCHITECTURE</h2>
+  <p>The host navigates a WebView. V8 runs the page’s scripts, and Servo handles the document they change. A host can read a script result without capturing a frame.</p>
+  <svg viewBox="0 0 358 342" role="img" aria-labelledby="diagram">
+    <title id="diagram">The host calls RV8 BrowserEngine. WebView handles navigation. V8 exchanges data with the Servo DOM via generated bindings. Stylo, layout and WebRender produce a separate pixel frame.</title>
+    <defs><marker id="end" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto-start-reverse"><path fill="#a9edc6" d="M0 0L6 3L0 6Z"/></marker></defs>
+    <g text-anchor="middle">
+      <rect x="2" y="2" width="300" height="34"/><text x="152" y="24">Host application</text>
+      <path class="wire both" d="M152 38V65"/>
+      <rect x="2" y="67" width="300" height="49"/><text x="152" y="87">RV8 BrowserEngine</text><text class="label" x="152" y="105">WebView · navigate / resize</text>
+      <path class="wire both" d="M56 118V158"/><text class="label" x="121" y="143">script / data</text>
+      <path class="wire" d="M245 116V158"/>
+      <rect x="2" y="160" width="105" height="42"/><text x="54" y="186">V8</text>
+      <rect x="193" y="160" width="109" height="42"/><text x="247" y="186">Servo DOM</text>
+      <path class="wire both" d="M110 181H190"/><text class="label" x="150" y="174">js_stub</text><text class="label" x="150" y="198">WebIDL</text>
+      <path class="wire" d="M247 202V230"/>
+      <rect x="193" y="232" width="109" height="38"/><text x="247" y="256">Stylo</text>
+      <path class="wire" d="M193 251H110"/>
+      <rect x="2" y="232" width="105" height="38"/><text x="54" y="256">Layout</text>
+      <path class="wire" d="M54 270V298"/>
+      <rect x="2" y="300" width="300" height="38"/><text x="152" y="324">WebRender · paint</text>
+      <path class="wire" d="M302 319H325V19H304"/><text class="label" transform="translate(344 172) rotate(-90)">captured pixels</text>
+    </g>
+  </svg>
+  <details><summary>What happens when a script changes text?</summary><p>Generated WebIDL bindings connect V8 to Servo’s DOM through <code>js_stub</code>. Setting <code>textContent</code> updates the live document. Stylo resolves CSS, layout positions the text, and WebRender paints it. The host requests pixels separately.</p></details>
+  <details><summary>Where can a page still lose content?</summary><p>The tested build lacks <code>IntersectionObserver</code>. A synthetic page that used it to insert visible content stayed on “Loading”. Inserting the same content directly worked. Sites that provide a fallback may behave differently.</p></details>
+</section>
+<section id="method">
+  <h2>METHOD</h2>
+  <p>Each sample starts a fresh process with an 800 × 600 page. The harness rotates engine order, warms up on smaller inputs and checks the output. Page timers exclude startup, navigation and paint. The host test includes transport.</p>
+  <p>Each chart has its own scale. The one-minute load average rose from 50 to 211 during the feed test on this 15-core Mac.</p>
+  <p class="sub">Chromium 151.0.7922.34 · WebKit 26.5 · Firefox 153.0<br><a href="https://github.com/softwarecorporation/rv8/commit/6d13d7a03a7e001d7f9c5939a8cd2ad01379e6fe">RV8 6d13d7a</a> · <a href="https://github.com/softwarecorporation/servo/commit/6ee1436db99bb53174016e31c7d5430c2e2c1273">Servo 6ee1436</a></p>
+  <details><summary>Run the comparisons on macOS</summary>
+    <p>Use the <a href="https://github.com/softwarecorporation/rv8/blob/45f8695/docs/benchmarks.md">Playwright setup</a> and <a href="https://github.com/softwarecorporation/rv8/blob/45f8695/conformance/compare.py">comparison script</a> with the optimized renderer. Build flags for the original binary were not fully recorded.</p>
+    <pre>renderer=target/release/rv8-conformance-renderer
+python3 conformance/compare.py "$renderer" --engines chromium webkit firefox
+for flag in --article-edits --javascript-feed --table-edits --evaluations; do
+  python3 conformance/compare.py "$renderer" "$flag" --engines chromium webkit firefox
+done</pre>
+  </details>
+</section>
+<footer><a href="#top">Back to top</a> · <a href="https://github.com/softwarecorporation/rv8/blob/6d13d7a/docs/engine-architecture-memo.md">Engine notes</a> · <a href="https://github.com/softwarecorporation/rv8/blob/6d13d7a/LICENSE">License</a></footer>
+</main>
+<script>
+const engines = ['RV8','Chromium','WebKit','Firefox'];
+// Five rotated rounds. Each triple is [median, minimum, maximum] in milliseconds.
+const tests = [
+  ['Article highlights','Highlight 384 phrases in an editable article.',[3.92,3.63,7.19],[28.8,27.9,32.2],[41,39,65],[20,19,28]],
+  ['JavaScript feed','Parse, filter, sort and format 32,768 records without DOM calls.',[18.68,14.3,20.6],[9.9,9.5,12.4],[14,13,16],[27,24,32]],
+  ['DOM construction','Create and verify 5,000 rows, including attributes and text.',[24.68,23.8,34.26],[5.1,4.7,5.7],[6,5,6],[7,7,9]],
+  ['Table edits','Replace 3,072 rows in a detached table. Check order outside the timer.',[17.58,12.54,19.08],[2.5,2.2,2.7],[5,3,7],[9,6,14]],
+  ['Host round trips','200 sequential calls. RV8 uses its pipe, the others use Playwright. This includes automation overhead.',[17.56,10.48,77.07],[175.09,107.9,873.77],[158.94,113.42,257.48],[287.5,222.67,960.06]]
+];
+const buttons = document.querySelectorAll('.options button');
+const plots = document.getElementById('plots');
+function draw(mode) {
+  buttons.forEach((button,i) => button.setAttribute('aria-pressed', String(i === mode)));
+  document.getElementById('legend').textContent = [
+    'Median time in ms. Shorter is faster.',
+    'Min–max in ms. The solid tick marks the median.',
+    'Median time divided by RV8 time. Below 1× is faster than RV8.'
+  ][mode];
+  plots.classList.toggle('range',mode === 1);
+  plots.innerHTML = tests.map(([title,note,...results]) => {
+    const max = Math.max(...results.map(r => r[mode === 1 ? 2 : 0]));
+    const pct = n => `${100*n/max}%`;
+    const rows = results.map(([mid,low,high],i) => {
+      const label = mode === 1 ? `${low.toFixed(2)}–${high.toFixed(2)}` :
+        mode === 2 ? `${(mid/results[0][0]).toFixed(2)}×` : mid.toFixed(2);
+      const mark = mode === 1 ? `<i class="bar" style="left:${pct(low)};width:${pct(high-low)}"></i><b style="left:${pct(mid)}"></b>` :
+        `<i class="bar" style="width:${pct(mid)}"></i>`;
+      return `<div class="row"><span>${engines[i]}</span><span class="track" aria-hidden="true">${mark}</span><span class="value">${label}</span></div>`;
+    }).join('');
+    return `<figure><figcaption><h3>${title}</h3>${note}</figcaption>${rows}</figure>`;
+  }).join('');
+}
+buttons.forEach((button,i) => button.addEventListener('click',() => draw(i)));
+draw(0);
+</script>
+</body>
+</html>
