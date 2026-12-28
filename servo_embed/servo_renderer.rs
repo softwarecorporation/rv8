@@ -1215,6 +1215,19 @@ impl ServoRenderer {
         self.capture_frame_into(generation, Vec::new())
     }
 
+    /// Capture for an RGBA consumer such as a PNG encoder. The native macOS
+    /// surface uses BGRA for presentation; the software fallback already reads RGBA.
+    pub fn capture_rgba_frame(&mut self, generation: u64) -> Option<RenderFrame> {
+        let mut frame = self.capture_frame(generation)?;
+        #[cfg(all(target_os = "macos", feature = "servo-render"))]
+        if self.native_surface.is_some() {
+            for pixel in frame.pixels.chunks_exact_mut(4) {
+                pixel.swap(0, 2);
+            }
+        }
+        Some(frame)
+    }
+
     pub(super) fn capture_frame_into(
         &mut self,
         generation: u64,
@@ -2101,16 +2114,14 @@ mod tests {
             ));
         }
 
-        // Frame bytes are in BGRA order on macOS. The link and the button are
-        // solid dark colours, so a pixel well inside each rectangle has that
-        // colour, and a pixel just outside the link has the page's white.
-        let frame = renderer.capture_frame(1).ok_or("no frame of the page")?;
+        // An encoder must see the CSS colours in RGBA order on either rendering path.
+        let frame = renderer.capture_rgba_frame(1).ok_or("no frame of the page")?;
         if frame.width != 800 || frame.height != 600 {
             return Err(format!("the frame is {} by {}", frame.width, frame.height));
         }
         let pixel = |x: usize, y: usize| -> Option<[u8; 3]> {
             let at = (y * frame.width as usize + x) * 4;
-            frame.pixels.get(at..at + 3).map(|px| [px[2], px[1], px[0]])
+            frame.pixels.get(at..at + 3).map(|px| [px[0], px[1], px[2]])
         };
         for (x, y, colour, what) in [
             (190, 30, [1, 2, 3], "inside the link"),
