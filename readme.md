@@ -6,17 +6,19 @@ You can embed RV8 in a Rust app, run it in a separate process, or drive it from 
 
 ## Page benchmarks
 
-RV8 took **35.09 ms** to build and check 5,000 DOM rows, compared with **4.70 ms** for Ladybird. RV8 had the lowest median for highlights and block layout, but both ranges overlapped Ladybird’s. Other builds ran on the same Mac.
+RV8 took **33.45 ms** to build and check 5,000 DOM rows, compared with **4.60 ms** for Chromium and **5.25 ms** for Ladybird. RV8 had the lowest median for highlights and block layout, but both ranges overlapped Ladybird’s. Other builds ran on the same Mac.
 
 | Median in ms, 10 rounds | RV8 | Chromium 151 | WebKit 26.5 | Firefox 153 | Ladybird 2026.52.1 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Highlight 384 phrases | 6.46 | 56.30 | 55.00 | 33.50 | 8.10 |
-| Process 32,768 records in JavaScript | 15.69 | 11.45 | 13.50 | 29.50 | 24.80 |
-| Create and verify 5,000 DOM rows | 35.09 | 5.00 | 6.00 | 7.50 | 4.70 |
-| Replace 3,072 detached table rows | 16.38 | 3.10 | 4.00 | 8.00 | 67.95 |
-| Resize 4,096 blocks 32 times | 194.72 | 218.20 | 406.50 | 233.00 | 197.95 |
+| Highlight 384 phrases | 6.05 | 53.10 | 59.50 | 34.50 | 9.00 |
+| Process 32,768 feed records | 14.88 | 13.20 | 16.00 | 29.50 | 25.45 |
+| Create and verify 5,000 DOM rows | 33.45 | 4.60 | 7.00 | 8.00 | 5.25 |
+| Replace 3,072 detached table rows | 15.48 | 2.90 | 4.50 | 8.00 | 67.80 |
+| Resize 4,096 blocks 32 times | 191.28 | 201.65 | 481.00 | 298.00 | 241.65 |
+| Find meeting windows for 2,048 requests | 39.56 | 38.55 | 34.00 | 47.00 | 33.60 |
+| Index and search 1,792 multilingual itineraries | 12.30 | 8.55 | 10.00 | 13.00 | 13.80 |
 
-Each engine ran the same scripts on an Apple M5 Pro. Page clocks exclude startup, navigation, automation and final paint. [Explore all 250 measurements](https://rv8.tsc.hk/#benchmarks) or [read the ranges and reproduce the run](docs/benchmarks.md#december-28-2026). The [earlier memory comparison](docs/benchmarks.md#december-27-2026) used a different build and Mac.
+Each engine ran the same scripts on an Apple M5 Pro. Page clocks exclude startup, navigation, automation and final paint. [Explore all 350 measurements](https://rv8.tsc.hk/#benchmarks) or [read the ranges and reproduce the run](docs/benchmarks.md#december-28-2026). The [earlier memory comparison](docs/benchmarks.md#december-27-2026) used a different build and Mac.
 
 ## Architecture
 
