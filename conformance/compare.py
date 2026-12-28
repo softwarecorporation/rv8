@@ -126,6 +126,27 @@ def batch(evaluate, count):
     return page_ms, elapsed
 
 
+def javascript_feed(evaluate, count=32768):
+    script = '''(n => {
+        const input = JSON.stringify(Array.from({length: n}, (_, id) =>
+            ({id, title: `Café ${id} 🦊`, rank: id % 97, hidden: id % 5 === 0})));
+        const start = performance.now();
+        const items = JSON.parse(input).filter(item => !item.hidden);
+        items.sort((a, b) => b.rank - a.rank);
+        const output = items.map(item => `${item.id}:${item.title}`).join('\\n');
+        const elapsed = performance.now() - start;
+        return JSON.stringify([elapsed, output]);
+    })''' + f'({count})'
+    start = time.perf_counter()
+    result = evaluate(script)
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, output = json.loads(result)
+    visible = sorted((i for i in range(count) if i % 5), key=lambda i: -(i % 97))
+    if output != '\n'.join(f'{i}:Café {i} 🦊' for i in visible) or (count == 32768 and not page_ms > 0):
+        raise RuntimeError('incorrect JavaScript feed content, order or timing')
+    return page_ms, elapsed
+
+
 ROW_PHASES = ('create', 'attributes', 'text', 'append', 'query', 'read and check')
 
 
@@ -7949,6 +7970,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
     samples = {name: [] for name in runners}
     label, measure = {
         'rows': (f'{ROWS} rows', lambda evaluate: batch(evaluate, ROWS)),
+        'javascript-feed': ('parse, filter, stable-sort and format 32,768 records', javascript_feed),
         'row-phases': (f'{ROWS} rows grouped by operation', row_phases),
         'evaluations': ('200 sequential script evaluations with each result checked', evaluations),
         'indexed': ('1,500,000 NodeList reads', indexed_reads),
@@ -8181,6 +8203,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'detached': ('1,000 unrelated style changes and detached image size reads', detached_reads),
     }[workload]
     warmup = {'encoding': '500 encodeInto calls', 'clone': '100 structuredClone calls',
+              'javascript-feed': '2,048 warmup records',
               'encoding-prefix': 'same cases with a 32-unit suffix, one untimed pass before each batch',
               'evaluations': '20 sequential calls',
               'sparse-iterator': 'four checked cycles on a separate tree',
@@ -8581,7 +8604,9 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         offset = i % len(names)
         for name in names[offset:] + names[:offset]:
             with runners[name]() as (pid, evaluate, _):
-                if workload == 'row-phases':
+                if workload == 'javascript-feed':
+                    javascript_feed(evaluate, 2048)
+                elif workload == 'row-phases':
                     row_phases(evaluate, 500)
                 elif workload in ('range-clone', 'range-clone-rss'):
                     measure(evaluate, warmup=True)
@@ -8863,6 +8888,8 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('binary')
     workloads = parser.add_mutually_exclusive_group()
+    workloads.add_argument('--javascript-feed', dest='workload', action='store_const', const='javascript-feed',
+                           help='check pure JavaScript feed processing without DOM or layout')
     workloads.add_argument('--row-phases', dest='workload', action='store_const', const='row-phases',
                            help='group the row workload by operation and report each phase separately')
     workloads.add_argument('--indexed', dest='workload', action='store_const', const='indexed',

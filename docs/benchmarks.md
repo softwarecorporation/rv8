@@ -1,5 +1,18 @@
 # RV8 renderer benchmarks
 
+## JavaScript feed comparison
+
+Run `python3 conformance/compare.py "$renderer" --javascript-feed --engines chromium webkit firefox` with the setup below. The page timer covers JSON parsing, filtering, stable sorting and Unicode string formatting. Input generation, result transfer and the independent Python check of every visible record are outside that timer. This measures one JavaScript workload, not layout, painting or overall browser speed.
+
+On a shared 15-core M5 Pro, the optimized [RV8 build](https://github.com/softwarecorporation/rv8/commit/6d13d7a03a7e001d7f9c5939a8cd2ad01379e6fe) with [Servo](https://github.com/softwarecorporation/servo/commit/6ee1436db99bb53174016e31c7d5430c2e2c1273) returned the same feed as all three references. Each process warmed up on 2,048 records. All five rotating rounds passed. One-minute load rose from 50 to 211 during this run, so repeat on an idle machine before drawing conclusions about small differences.
+
+| 32,768 records, ms | Median | Range |
+| --- | ---: | ---: |
+| RV8 | 18.68 | 14.30–20.60 |
+| Chromium 151.0.7922.34 | 9.90 | 9.50–12.40 |
+| WebKit 26.5 | 14.00 | 13.00–16.00 |
+| Firefox 153.0 | 27.00 | 24.00–32.00 |
+
 ## December 27, 2026
 
 [RV8 732c833](https://github.com/softwarecorporation/rv8/commit/732c83393d7e180fb97005f8b3c76c570fb3a3c3) with [Servo e885014](https://github.com/softwarecorporation/servo/commit/e88501461a0cd1bc1ff76f72a68045fb499de110) led on article highlights and trailed all three reference engines on DOM construction and table edits. The same optimized binary passed 100,457 assertions on 2,022 selected WPT pages on each of two Macs, including fork regression cases.
