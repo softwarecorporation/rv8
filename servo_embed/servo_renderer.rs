@@ -1043,18 +1043,53 @@ impl ServoRenderer {
     /// Releases the key even if the page did not acknowledge key-down.
     pub fn key_press_and_wait(&mut self, key: &str) -> Result<(), String> {
         use keyboard_types::{Code, Key, KeyState, KeyboardEvent, Modifiers};
+        // Printable input from the embedder uses US physical key positions.
+        let mut shift = false;
         let code = match key.as_bytes() {
             [letter] if letter.is_ascii_alphabetic() => {
+                shift = letter.is_ascii_uppercase();
                 format!("Key{}", letter.to_ascii_uppercase() as char)
                     .parse()
                     .unwrap_or(Code::Unidentified)
             }
             [b'0'..=b'9'] => format!("Digit{key}").parse().unwrap_or(Code::Unidentified),
             b" " => Code::Space,
+            [byte] => {
+                let pairs = [
+                    (b"1!", Code::Digit1),
+                    (b"2@", Code::Digit2),
+                    (b"3#", Code::Digit3),
+                    (b"4$", Code::Digit4),
+                    (b"5%", Code::Digit5),
+                    (b"6^", Code::Digit6),
+                    (b"7&", Code::Digit7),
+                    (b"8*", Code::Digit8),
+                    (b"9(", Code::Digit9),
+                    (b"0)", Code::Digit0),
+                    (b"-_", Code::Minus),
+                    (b"=+", Code::Equal),
+                    (b"[{", Code::BracketLeft),
+                    (b"]}", Code::BracketRight),
+                    (b"\\|", Code::Backslash),
+                    (b";:", Code::Semicolon),
+                    (b"'\"", Code::Quote),
+                    (b",<", Code::Comma),
+                    (b".>", Code::Period),
+                    (b"/?", Code::Slash),
+                    (b"`~", Code::Backquote),
+                ];
+                match pairs.into_iter().find(|(pair, _)| pair.contains(byte)) {
+                    Some((pair, code)) => {
+                        shift = *byte == pair[1];
+                        code
+                    }
+                    None => Code::Unidentified,
+                }
+            }
             _ => Code::Unidentified,
         };
         let mut modifiers = Modifiers::empty();
-        modifiers.set(Modifiers::SHIFT, matches!(key.as_bytes(), [b'A'..=b'Z']));
+        modifiers.set(Modifiers::SHIFT, shift);
         let mut result = Ok(());
         for state in [KeyState::Down, KeyState::Up] {
             let ack = self.key_event_and_wait(KeyboardEvent {
@@ -1595,6 +1630,19 @@ mod tests {
             log,
             "down|click 120,80|key h|key i",
             "the page's log after two keys",
+        )?;
+
+        renderer.evaluate_script_sync(
+            "codes = []; field.onkeydown = field.onkeyup = e => codes.push(e.code + ':' + e.shiftKey)",
+        )?;
+        for key in ["@", ".", "?"] {
+            renderer.key_press_and_wait(key)?;
+        }
+        wait_for_page_value(
+            &mut renderer,
+            "field.value + '|' + codes.join('|')",
+            "hi@.?|Digit2:true|Digit2:true|Period:false|Period:false|Slash:true|Slash:true",
+            "typed punctuation retains its text, physical key and Shift state",
         )?;
 
         for tag in ["input", "textarea"] {
