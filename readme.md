@@ -4,20 +4,19 @@ RV8 is an independent browser engine written in Rust. It runs JavaScript in V8 a
 
 You can embed RV8 in a Rust app, run it in a separate process, or drive it from a browser agent. For a desktop browser with tabs and an address bar, see [Roverite](https://github.com/softwarecorporation/roverite).
 
-## Speed and memory
+## Page benchmarks
 
-RV8 applied 384 highlights to an editable article in **3.71 ms**, faster than the three reference engines. Building and checking 5,000 DOM rows took **20.48 ms**, about four times as long as Chromium or WebKit.
+RV8 took **35.09 ms** to build and check 5,000 DOM rows, compared with **4.70 ms** for Ladybird. RV8 had the lowest median for highlights and block layout, but both ranges overlapped Ladybird’s. Other builds ran on the same Mac.
 
-| Workload | RV8 | Chromium 151 | WebKit 26.5 | Firefox 153 |
-| --- | ---: | ---: | ---: | ---: |
-| Highlight 384 phrases in 96 paragraphs | 3.71 ms | 31.00 ms | 43.00 ms | 16.00 ms |
-| Replace 3,072 rows in a detached 4,096-row table | 9.86 ms | 2.10 ms | 3.00 ms | 6.00 ms |
-| Create and verify 5,000 DOM rows | 20.48 ms | 5.00 ms | 5.00 ms | 6.00 ms |
-| Resident memory growth for those 5,000 rows | 43.77 MiB | 33.67 MiB | Unavailable | 10.28 MiB |
+| Median in ms, 10 rounds | RV8 | Chromium 151 | WebKit 26.5 | Firefox 153 | Ladybird 2026.52.1 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Highlight 384 phrases | 6.46 | 56.30 | 55.00 | 33.50 | 8.10 |
+| Process 32,768 records in JavaScript | 15.69 | 11.45 | 13.50 | 29.50 | 24.80 |
+| Create and verify 5,000 DOM rows | 35.09 | 5.00 | 6.00 | 7.50 | 4.70 |
+| Replace 3,072 detached table rows | 16.38 | 3.10 | 4.00 | 8.00 | 67.95 |
+| Resize 4,096 blocks 32 times | 194.72 | 218.20 | 406.50 | 233.00 | 197.95 |
 
-These are medians from five rotating rounds on an Apple M1 Pro running macOS 26.5.1, using the [December 27 release build](https://github.com/softwarecorporation/rv8/commit/732c83393d7e180fb97005f8b3c76c570fb3a3c3). Timings cover work inside the page, excluding startup, navigation, automation and paint.
-
-Memory is the change after warmup for one RV8 renderer or the visible browser process tree. WebKit's macOS processes fall outside that tree. The [benchmark report](docs/benchmarks.md#december-27-2026) includes ranges, reproduction commands and an earlier comparison with Blood.
+Each engine ran the same scripts on an Apple M5 Pro. Page clocks exclude startup, navigation, automation and final paint. [Explore all 250 measurements](https://rv8.tsc.hk/#benchmarks) or [read the ranges and reproduce the run](docs/benchmarks.md#december-28-2026). The [earlier memory comparison](docs/benchmarks.md#december-27-2026) used a different build and Mac.
 
 ## Architecture
 
@@ -72,7 +71,7 @@ The last reply is `RV8:{"Ok":"RV8: Ready"}`. The default build omits Servo rende
 
 ## Compatibility and tests
 
-The same release binary passed **100,457 assertions on 2,022 selected Web Platform Test pages** on each of two Macs. This count includes fork regression cases. It measures a subset of WPT, not the percentage of the web that works. The [Rover integration checks](docs/rover-gates.md) cover browser automation separately.
+The [December 27 build](https://github.com/softwarecorporation/rv8/commit/732c83393d7e180fb97005f8b3c76c570fb3a3c3) passed **100,457 assertions on 2,022 selected Web Platform Test pages** on each of two Macs. This count includes fork regression cases. It measures a subset of WPT, not the percentage of the web that works. The [Rover integration checks](docs/rover-gates.md) cover browser automation separately.
 
 ```sh
 cargo test --locked

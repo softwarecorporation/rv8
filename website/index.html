@@ -25,17 +25,24 @@ button[aria-pressed=true]{color:var(--white);text-decoration:underline;text-unde
 figure{border-top:1px solid #333339;padding:15px 0 18px}
 figcaption,footer,#legend{font-size:12px}
 figcaption{margin-bottom:9px}
-.row{display:grid;grid-template-columns:9ch 1fr 7ch;align-items:center;gap:10px;line-height:1.85;font-size:13px}
+.row{display:grid;grid-template-columns:9ch 1fr 8ch;align-items:center;gap:10px;line-height:1.85;font-size:13px}
 .row:first-of-type{color:var(--accent)}
 .track{height:10px;background:#1c1c21;position:relative}
 .bar{display:block;height:100%;background:currentColor;opacity:.66}
 .row:first-of-type .bar{opacity:1}
-.value{text-align:right;font-variant-numeric:tabular-nums}
-.range .row{grid-template-columns:9ch 1fr 15ch}
+.value{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.range .row{grid-template-columns:9ch 1fr 17ch}
 .range .bar{border-inline:2px solid;min-width:2px;position:absolute;background:none;opacity:1}
 .range .bar:before{content:'';position:absolute;top:4px;height:2px;background:currentColor;inset-inline:-2px}
 .range b{position:absolute;top:-2px;height:14px;width:3px;background:currentColor;transform:translateX(-50%)}
 summary{cursor:pointer;padding:7px 0}
+figure details{margin-top:6px;color:var(--dim);font-size:12px}
+figure summary{color:inherit}
+.samples{overflow:auto}
+table{font:inherit;font-variant-numeric:tabular-nums;border-collapse:collapse;min-width:100%;text-align:right}
+th,td{padding:4px 8px;border-bottom:1px solid #26262c}
+th{font-weight:400;color:var(--white)}
+th:first-child{position:sticky;left:0;text-align:left;padding-left:0;background:#09090b}
 pre{white-space:pre-wrap;font:inherit;font-size:12px;overflow-wrap:anywhere}
 svg{display:block;max-width:100%;margin:20px 0;width:30rem;font:13px Menlo,monospace;fill:var(--white)}
 svg rect{stroke:#64646c;fill:#101013}
@@ -43,7 +50,7 @@ svg .wire{fill:none;stroke:var(--accent);stroke-width:1.4;marker-end:url(#end)}
 svg .both{marker-start:url(#end)}
 svg .label{fill:#b5b5be;font-size:12px}
 footer{padding-top:14px;border-top:1px solid #333339}
-@media(max-width:480px){body{padding:1.5rem 1rem;font-size:13px}.row{font-size:12px;gap:6px}.range .row{grid-template-columns:8ch 1fr 14ch}.options{gap:0 12px}}
+@media(max-width:480px){body{padding:1.5rem 1rem;font-size:13px}.row{font-size:12px;gap:6px}.range .row{grid-template-columns:8ch 1fr 16ch}.options{gap:0 12px}}
 </style>
 </head>
 <body>
@@ -55,14 +62,15 @@ footer{padding-top:14px;border-top:1px solid #333339}
 </header>
 <section id="benchmarks">
   <h2>BENCHMARKS</h2>
-  <p>RV8 had the lowest median for article highlighting. Chromium had the lowest medians for JavaScript, DOM construction and table edits.</p>
-  <p class="sub">Apple M5 Pro · 5 rounds · 4 engines · 80 in-page samples<br>System load was high, especially during the JavaScript test. Treat these timings as directional.</p>
+  <p>Five engines ran the same scripts and returned the expected results. Each chart times work inside the page, excluding the automation that drives it.</p>
+  <p class="sub" id="run"></p>
+  <p class="sub">Other builds ran on this Mac. Compare the ranges before drawing conclusions about speed.</p>
   <div class="options" role="group" aria-label="Chart display">
     <button>Median</button><button>Range</button><button>Relative to RV8</button>
   </div>
   <p class="sub" id="legend" aria-live="polite"></p>
   <div id="plots"></div>
-  <noscript>Enable JavaScript for the charts or <a href="https://github.com/softwarecorporation/rv8/blob/45f8695/docs/benchmarks.md">read the benchmark tables</a>.</noscript>
+  <noscript>Enable JavaScript for the charts or <a href="https://github.com/softwarecorporation/rv8/blob/amp/agentic-input/docs/benchmarks.md">read the benchmark tables</a>.</noscript>
 </section>
 <section id="architecture">
   <h2>ARCHITECTURE</h2>
@@ -93,29 +101,92 @@ footer{padding-top:14px;border-top:1px solid #333339}
 </section>
 <section id="method">
   <h2>METHOD</h2>
-  <p>Each sample starts a fresh process with an 800 × 600 page. The harness rotates engine order, warms up on smaller inputs and checks the output. The same JavaScript starts and stops the clock inside each page. Startup, navigation, automation, result transfer and paint are outside these timings.</p>
-  <p>Each chart has its own scale. The one-minute load average rose from 50 to 211 during the feed test on this 15-core Mac.</p>
-  <p class="sub">Chromium 151.0.7922.34 · WebKit 26.5 · Firefox 153.0<br><a href="https://github.com/softwarecorporation/rv8/commit/6d13d7a03a7e001d7f9c5939a8cd2ad01379e6fe">RV8 6d13d7a</a> · <a href="https://github.com/softwarecorporation/servo/commit/6ee1436db99bb53174016e31c7d5430c2e2c1273">Servo 6ee1436</a></p>
+  <p>Each round starts a fresh process for each engine. Each workload gets a new 800 × 600 page, one full warmup and one measured run. Every engine and workload appears twice in each position across ten rounds.</p>
+  <p>The same script calls <code>performance.now()</code> in every engine. The harness checks both runs and compares script hashes. Launch, navigation, result transfer and final paint are outside the timers. The layout test forces synchronous reflow; the others do not wait for a rendered frame.</p>
+  <p>Each chart starts at zero and has its own scale. A median averages the middle two times. The range includes all ten samples, including slow runs.</p>
+  <p class="sub" id="machine"></p>
+  <p class="sub"><span id="versions"></span><br><a href="https://github.com/softwarecorporation/rv8/commit/6d13d7a03a7e001d7f9c5939a8cd2ad01379e6fe">RV8 6d13d7a</a> · <a href="https://github.com/softwarecorporation/servo/commit/6ee1436db99bb53174016e31c7d5430c2e2c1273">Servo 6ee1436</a></p>
+  <a id="download" download="rv8-samples.json">Download all samples and script hashes (JSON)</a>
   <details><summary>Run the comparisons on macOS</summary>
-    <p>Use the <a href="https://github.com/softwarecorporation/rv8/blob/45f8695/docs/benchmarks.md">Playwright setup</a> and <a href="https://github.com/softwarecorporation/rv8/blob/45f8695/conformance/compare.py">comparison script</a> with the optimized renderer. Build flags for the original binary were not fully recorded.</p>
-    <pre>renderer=target/release/rv8-conformance-renderer
-python3 conformance/compare.py "$renderer" --engines chromium webkit firefox
-for flag in --article-edits --javascript-feed --table-edits; do
-  python3 conformance/compare.py "$renderer" "$flag" --engines chromium webkit firefox
-done</pre>
+    <p>Build the linked RV8 revision with its recorded Servo pin. Run the <a href="https://github.com/softwarecorporation/rv8/blob/03ddf67e4f8a8ed15615297288e79febd7a9720c/conformance/compare_pages.py">comparison script</a> from a separate checkout of the <a href="https://github.com/softwarecorporation/rv8/blob/03ddf67e4f8a8ed15615297288e79febd7a9720c/conformance/readme.md#run-all-five-engines-on-macos">benchmark revision</a>. Ladybird uses its headless WebDriver, Chromium, WebKit and Firefox use Playwright, and RV8 uses its renderer pipe. None of these transports enter the page timer.</p>
+    <pre>git worktree add --detach ../rv8-benchmarks 03ddf67e4f8a8ed15615297288e79febd7a9720c
+git submodule update --init --recursive
+cargo build --locked --release --features experimental-indexeddb --bin rv8-conformance-renderer
+renderer="$PWD/target/release/rv8-conformance-renderer"
+cd ../rv8-benchmarks
+python3 conformance/compare_pages.py "$renderer" --smoke
+python3 conformance/compare_pages.py "$renderer" --output results.json</pre>
   </details>
 </section>
 <footer><a href="#top">Back to top</a> · <a href="https://github.com/softwarecorporation/rv8/blob/6d13d7a/docs/engine-architecture-memo.md">Engine notes</a> · <a href="https://github.com/softwarecorporation/rv8/blob/6d13d7a/LICENSE">License</a></footer>
 </main>
+<script type="application/json" id="measurements">
+{"started":"2026-12-28T19:22:11+00:00","cpu":"Apple M5 Pro","cores":15,"macOS":"27.0","rendererSha256":"b84e80059493bcfc5360ffe198c2ce6e9a6b6198cc2be82e8b225b570e4df736","versions":{"chromium":"151.0.7922.34","ladybird":"2026.52.1","webkit":"26.5","firefox":"153.0"},"scriptSha256":{"rows":"9fc7b9ddfe8116a1f22ddb63b87be36c50e4e5173ac5c925e8125e799d6c8cda","table-edits":"9940f6b4b7336f750af214a7dc3c8b4261906e5b6a39cb31819adbc6829abac1","wide-blocks":"ae7fd6bb87c4424a09c2c05c36b7cd5eb2849fcc13ecfe8e7e3d865e7f88ced2","article-edits":"bd0c08f4860cd2f8922426c1823a0ca793f5119a00607f39e045094df2a4c20a","javascript-feed":"143c23b8878c4f7cbf2f9b175dafe0b909e160c086ad506b71c40ac3f1268d3d"},"runs":[{"round":1,"engine":"rv8","load1":15.02,"ms":{"rows":19.91,"table-edits":9.58,"wide-blocks":138.54,"article-edits":3.63,"javascript-feed":11.25}},
+{"round":1,"engine":"chromium","load1":13.24,"ms":{"rows":5.5,"table-edits":4.1,"wide-blocks":216.6,"article-edits":59.7,"javascript-feed":11.5}},
+{"round":1,"engine":"ladybird","load1":28.41,"ms":{"rows":5.4,"table-edits":75.1,"wide-blocks":1263,"article-edits":9.1,"javascript-feed":29.7}},
+{"round":1,"engine":"webkit","load1":19.71,"ms":{"rows":6,"table-edits":5,"wide-blocks":417,"article-edits":60,"javascript-feed":12}},
+{"round":1,"engine":"firefox","load1":18.18,"ms":{"rows":9,"table-edits":12,"wide-blocks":258,"article-edits":36,"javascript-feed":29}},
+{"round":2,"engine":"chromium","load1":17.34,"ms":{"javascript-feed":10.9,"wide-blocks":233.9,"article-edits":56.4,"rows":3.8,"table-edits":3.6}},
+{"round":2,"engine":"webkit","load1":13.46,"ms":{"javascript-feed":14,"wide-blocks":338,"article-edits":67,"rows":5,"table-edits":4}},
+{"round":2,"engine":"rv8","load1":15.8,"ms":{"javascript-feed":15.41,"wide-blocks":250.5,"article-edits":7.22,"rows":37.2,"table-edits":16.54}},
+{"round":2,"engine":"firefox","load1":16.05,"ms":{"javascript-feed":30,"wide-blocks":247,"article-edits":32,"rows":6,"table-edits":6}},
+{"round":2,"engine":"ladybird","load1":14.25,"ms":{"javascript-feed":22.7,"wide-blocks":133.8,"article-edits":3.1,"rows":4.2,"table-edits":55.4}},
+{"round":3,"engine":"webkit","load1":25.98,"ms":{"wide-blocks":331,"javascript-feed":10,"rows":4,"article-edits":52,"table-edits":3}},
+{"round":3,"engine":"firefox","load1":23.98,"ms":{"wide-blocks":218,"javascript-feed":32,"rows":7,"article-edits":30,"table-edits":6}},
+{"round":3,"engine":"chromium","load1":18.97,"ms":{"wide-blocks":251.7,"javascript-feed":15.3,"rows":5,"article-edits":59.9,"table-edits":3.6}},
+{"round":3,"engine":"ladybird","load1":22.93,"ms":{"wide-blocks":288.3,"javascript-feed":25.3,"rows":4.7,"article-edits":8.9,"table-edits":64.6}},
+{"round":3,"engine":"rv8","load1":12.85,"ms":{"wide-blocks":142.4,"javascript-feed":10.51,"rows":20.65,"article-edits":3.24,"table-edits":8.82}},
+{"round":4,"engine":"firefox","load1":12.78,"ms":{"article-edits":17,"table-edits":13,"javascript-feed":20,"rows":5,"wide-blocks":117}},
+{"round":4,"engine":"ladybird","load1":12.4,"ms":{"article-edits":9,"table-edits":45.9,"javascript-feed":15.4,"rows":2.4,"wide-blocks":90.3}},
+{"round":4,"engine":"webkit","load1":14.34,"ms":{"article-edits":50,"table-edits":6,"javascript-feed":15,"rows":6,"wide-blocks":435}},
+{"round":4,"engine":"rv8","load1":19.93,"ms":{"article-edits":6.87,"table-edits":19.25,"javascript-feed":20.83,"rows":36.79,"wide-blocks":342.62}},
+{"round":4,"engine":"chromium","load1":39.04,"ms":{"article-edits":65.3,"table-edits":2.9,"javascript-feed":12.6,"rows":5,"wide-blocks":219.8}},
+{"round":5,"engine":"ladybird","load1":40.45,"ms":{"article-edits":10.8,"javascript-feed":28.7,"table-edits":86.2,"wide-blocks":371.5,"rows":5.7}},
+{"round":5,"engine":"rv8","load1":29.68,"ms":{"article-edits":8.1,"javascript-feed":15.96,"table-edits":18.19,"wide-blocks":206.54,"rows":35.61}},
+{"round":5,"engine":"firefox","load1":19.9,"ms":{"article-edits":18,"javascript-feed":26,"table-edits":8,"wide-blocks":189,"rows":8}},
+{"round":5,"engine":"chromium","load1":22.69,"ms":{"article-edits":41.5,"javascript-feed":9.9,"table-edits":2.3,"wide-blocks":174.9,"rows":4.1}},
+{"round":5,"engine":"webkit","load1":24.58,"ms":{"article-edits":58,"javascript-feed":15,"table-edits":4,"wide-blocks":458,"rows":7}},
+{"round":6,"engine":"firefox","load1":27.76,"ms":{"javascript-feed":51,"article-edits":43,"wide-blocks":884,"table-edits":9,"rows":8}},
+{"round":6,"engine":"webkit","load1":24.93,"ms":{"javascript-feed":14,"article-edits":75,"wide-blocks":396,"table-edits":5,"rows":7}},
+{"round":6,"engine":"ladybird","load1":25.68,"ms":{"javascript-feed":30.8,"article-edits":8.6,"wide-blocks":150.2,"table-edits":61.7,"rows":4}},
+{"round":6,"engine":"chromium","load1":22.63,"ms":{"javascript-feed":7.7,"article-edits":37.8,"wide-blocks":143.5,"table-edits":3.2,"rows":4.5}},
+{"round":6,"engine":"rv8","load1":22.73,"ms":{"javascript-feed":21.69,"article-edits":5.37,"wide-blocks":326.43,"table-edits":16.66,"rows":44.71}},
+{"round":7,"engine":"ladybird","load1":23.51,"ms":{"table-edits":79.8,"rows":3.9,"article-edits":7.6,"wide-blocks":142.8,"javascript-feed":24.3}},
+{"round":7,"engine":"firefox","load1":16.39,"ms":{"table-edits":8,"rows":6,"article-edits":32,"wide-blocks":152,"javascript-feed":19}},
+{"round":7,"engine":"rv8","load1":13.75,"ms":{"table-edits":11.7,"rows":23.14,"article-edits":6.28,"wide-blocks":127.69,"javascript-feed":12.69}},
+{"round":7,"engine":"webkit","load1":16.34,"ms":{"table-edits":4,"rows":7,"article-edits":74,"wide-blocks":457,"javascript-feed":19}},
+{"round":7,"engine":"chromium","load1":19.68,"ms":{"table-edits":2.6,"rows":4.5,"article-edits":56.2,"wide-blocks":213.1,"javascript-feed":11.8}},
+{"round":8,"engine":"rv8","load1":23.07,"ms":{"table-edits":16.23,"article-edits":7.99,"rows":34.56,"javascript-feed":17.87,"wide-blocks":420.84}},
+{"round":8,"engine":"ladybird","load1":29.69,"ms":{"table-edits":82.0,"article-edits":4.3,"rows":5.7,"javascript-feed":23.6,"wide-blocks":245.7}},
+{"round":8,"engine":"chromium","load1":20.22,"ms":{"table-edits":3,"article-edits":65.3,"rows":6.9,"javascript-feed":10,"wide-blocks":176.8}},
+{"round":8,"engine":"firefox","load1":16.47,"ms":{"table-edits":8,"article-edits":44,"rows":6,"javascript-feed":31,"wide-blocks":219}},
+{"round":8,"engine":"webkit","load1":17.1,"ms":{"table-edits":3,"article-edits":34,"rows":4,"javascript-feed":10,"wide-blocks":265}},
+{"round":9,"engine":"chromium","load1":14.51,"ms":{"wide-blocks":241.4,"rows":7.7,"javascript-feed":11.4,"table-edits":3.7,"article-edits":52.8}},
+{"round":9,"engine":"rv8","load1":16.3,"ms":{"wide-blocks":182.91,"rows":36.44,"javascript-feed":16.62,"table-edits":18.1,"article-edits":6.64}},
+{"round":9,"engine":"webkit","load1":19.93,"ms":{"wide-blocks":365,"rows":6,"javascript-feed":13,"table-edits":5,"article-edits":47}},
+{"round":9,"engine":"ladybird","load1":37.87,"ms":{"wide-blocks":861.8,"rows":6.7,"javascript-feed":29.7,"table-edits":71.3,"article-edits":4}},
+{"round":9,"engine":"firefox","load1":33.05,"ms":{"wide-blocks":294,"rows":8,"javascript-feed":37,"table-edits":8,"article-edits":49}},
+{"round":10,"engine":"webkit","load1":27.65,"ms":{"rows":6,"wide-blocks":458,"table-edits":3,"javascript-feed":11,"article-edits":44}},
+{"round":10,"engine":"chromium","load1":24.37,"ms":{"rows":5,"wide-blocks":236,"table-edits":2.8,"javascript-feed":12.3,"article-edits":55}},
+{"round":10,"engine":"firefox","load1":22.92,"ms":{"rows":9,"wide-blocks":404,"table-edits":15,"javascript-feed":28,"article-edits":35}},
+{"round":10,"engine":"rv8","load1":19.84,"ms":{"rows":27.99,"wide-blocks":168.3,"table-edits":14.19,"javascript-feed":13.73,"article-edits":6.29}},
+{"round":10,"engine":"ladybird","load1":17.66,"ms":{"rows":4.7,"wide-blocks":149,"table-edits":64.5,"javascript-feed":21.6,"article-edits":7.5}}],"finished":"2026-12-28T20:05:21+00:00"}
+</script>
 <script>
-const engines = ['RV8','Chromium','WebKit','Firefox'];
-// Five rotated rounds. Each triple is [median, minimum, maximum] in milliseconds.
+const data = JSON.parse(document.getElementById('measurements').textContent);
+const engines = ['RV8','Chromium','WebKit','Firefox','Ladybird'];
 const tests = [
-  ['Article highlights','Highlight 384 phrases in an editable article.',[3.92,3.63,7.19],[28.8,27.9,32.2],[41,39,65],[20,19,28]],
-  ['JavaScript feed','Parse, filter, sort and format 32,768 records without DOM calls.',[18.68,14.3,20.6],[9.9,9.5,12.4],[14,13,16],[27,24,32]],
-  ['DOM construction','Create and verify 5,000 rows, including attributes and text.',[24.68,23.8,34.26],[5.1,4.7,5.7],[6,5,6],[7,7,9]],
-  ['Table edits','Replace 3,072 rows in a detached table. Check order outside the timer.',[17.58,12.54,19.08],[2.5,2.2,2.7],[5,3,7],[9,6,14]]
+  ['article-edits','Article highlights','Highlight 384 phrases in an editable article.'],
+  ['javascript-feed','JavaScript feed','Parse, filter, sort and format 32,768 records without DOM calls.'],
+  ['rows','DOM construction','Create and verify 5,000 rows, including attributes and text.'],
+  ['table-edits','Table edits','Replace 3,072 rows in a detached table. Check order outside the timer.'],
+  ['wide-blocks','Block layout','Resize 4,096 siblings 32 times. Check four widths per resize and every final position.']
 ];
+const load = data.runs.map(r => r.load1);
+document.getElementById('run').textContent = `${data.cpu} · ${data.started.slice(0,10)} · 10 rounds · ${data.runs.length*tests.length} in-page samples`;
+document.getElementById('machine').textContent = `${data.cores} cores · macOS ${data.macOS} · One-minute system load at session start: ${Math.min(...load)}–${Math.max(...load)}.`;
+document.getElementById('versions').textContent = engines.slice(1).map(e => `${e} ${data.versions[e.toLowerCase()]}`).join(' · ');
+document.getElementById('download').href = URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
 const buttons = document.querySelectorAll('.options button');
 const plots = document.getElementById('plots');
 function draw(mode) {
@@ -126,7 +197,13 @@ function draw(mode) {
     'Median time divided by RV8 time. Below 1× is faster than RV8.'
   ][mode];
   plots.classList.toggle('range',mode === 1);
-  plots.innerHTML = tests.map(([title,note,...results]) => {
+  const opened = new Set(Array.from(plots.querySelectorAll('details[open]'), el => el.id));
+  plots.innerHTML = tests.map(([key,title,note]) => {
+    const samples = engines.map(e => data.runs.filter(r => r.engine === e.toLowerCase()).map(r => r.ms[key]));
+    const results = samples.map(times => {
+      const sorted = times.slice().sort((a,b) => a-b);
+      return [(sorted[4]+sorted[5])/2,sorted[0],sorted[9]];
+    });
     const max = Math.max(...results.map(r => r[mode === 1 ? 2 : 0]));
     const pct = n => `${100*n/max}%`;
     const rows = results.map(([mid,low,high],i) => {
@@ -136,7 +213,11 @@ function draw(mode) {
         `<i class="bar" style="width:${pct(mid)}"></i>`;
       return `<div class="row"><span>${engines[i]}</span><span class="track" aria-hidden="true">${mark}</span><span class="value">${label}</span></div>`;
     }).join('');
-    return `<figure><figcaption><h3>${title}</h3>${note}</figcaption>${rows}</figure>`;
+    const headers = engines.map(e => `<th scope="col">${e}</th>`).join('');
+    const body = samples[0].map((_,i) => `<tr><th scope="row">${i+1}</th>${samples.map(t => `<td>${t[i].toFixed(2)}</td>`).join('')}</tr>`).join('');
+    return `<figure><figcaption><h3>${title}</h3>${note}</figcaption>${rows}
+      <details id="${key}" ${opened.has(key)?'open':''}><summary>All 10 rounds in ms</summary>
+      <div class="samples" tabindex="0"><table aria-label="${title}, milliseconds"><thead><tr><th scope="col">Round</th>${headers}</tr></thead><tbody>${body}</tbody></table></div></details></figure>`;
   }).join('');
 }
 buttons.forEach((button,i) => button.addEventListener('click',() => draw(i)));
