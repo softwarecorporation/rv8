@@ -13,6 +13,12 @@ On a shared 15-core M5 Pro, the optimized [RV8 build](https://github.com/softwar
 | WebKit 26.5 | 14.00 | 13.00–16.00 |
 | Firefox 153.0 | 27.00 | 24.00–32.00 |
 
+### Repeated JavaScript feed phases
+
+Run `python3 conformance/compare.py "$renderer" --javascript-feed-phases --engines chromium webkit firefox` to see which part of the feed takes time. Each fresh page installs one function, calls it once to warm up, then calls the same function five more times. Each call generates 32,768 records before the page timer starts. Python checks the complete formatted output and stable order after every call, including warmup.
+
+Each process reports the median of its five measured calls for JSON parse, filter, stable sort, format (map and join), total page time and host round trip. The summary gives the median and range of those process medians. Phase medians need not add up to the median total. A zero phase can mean the clock did not resolve it. The host timer includes input generation and result transfer but excludes Python validation. This diagnostic uses a different warmup and more clock reads than `--javascript-feed`; compare results within each workload.
+
 ## December 27, 2026
 
 [RV8 732c833](https://github.com/softwarecorporation/rv8/commit/732c83393d7e180fb97005f8b3c76c570fb3a3c3) with [Servo e885014](https://github.com/softwarecorporation/servo/commit/e88501461a0cd1bc1ff76f72a68045fb499de110) led on article highlights and trailed all three reference engines on DOM construction and table edits. The same optimized binary passed 100,457 assertions on 2,022 selected WPT pages on each of two Macs, including fork regression cases.

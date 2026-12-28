@@ -141,10 +141,49 @@ def javascript_feed(evaluate, count=32768):
     result = evaluate(script)
     elapsed = (time.perf_counter() - start) * 1000
     page_ms, output = json.loads(result)
+    check_javascript_feed(count, page_ms, output)
+    return page_ms, elapsed
+
+
+def check_javascript_feed(count, page_ms, output):
     visible = sorted((i for i in range(count) if i % 5), key=lambda i: -(i % 97))
     if output != '\n'.join(f'{i}:Café {i} 🦊' for i in visible) or (count == 32768 and not page_ms > 0):
         raise RuntimeError('incorrect JavaScript feed content, order or timing')
-    return page_ms, elapsed
+
+
+FEED_PHASES = ('parse', 'filter', 'sort', 'format')
+
+
+def javascript_feed_phases(evaluate, warmup=False):
+    if warmup:
+        evaluate(r'''(() => {
+            window.runFeed = n => {
+                const input = JSON.stringify(Array.from({length: n}, (_, id) =>
+                    ({id, title: `Café ${id} 🦊`, rank: id % 97, hidden: id % 5 === 0})));
+                const start = performance.now();
+                const records = JSON.parse(input);
+                const parsed = performance.now();
+                const items = records.filter(item => !item.hidden);
+                const filtered = performance.now();
+                items.sort((a, b) => b.rank - a.rank);
+                const sorted = performance.now();
+                const output = items.map(item => `${item.id}:${item.title}`).join('\n');
+                const end = performance.now();
+                return JSON.stringify([[parsed - start, filtered - parsed,
+                    sorted - filtered, end - sorted], output]);
+            };
+        })()''')
+    samples = []
+    for _ in range(1 if warmup else 5):
+        start = time.perf_counter()
+        result = evaluate('window.runFeed(32768)')
+        elapsed = (time.perf_counter() - start) * 1000
+        phases, output = json.loads(result)
+        if len(phases) != len(FEED_PHASES) or not all(0 <= t < float('inf') for t in phases):
+            raise RuntimeError(f'invalid JavaScript feed phases: {phases}')
+        check_javascript_feed(32768, sum(phases), output)
+        samples.append((sum(phases), elapsed, *phases))
+    return tuple(map(median, zip(*samples)))
 
 
 ROW_PHASES = ('create', 'attributes', 'text', 'append', 'query', 'read and check')
@@ -7971,6 +8010,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
     label, measure = {
         'rows': (f'{ROWS} rows', lambda evaluate: batch(evaluate, ROWS)),
         'javascript-feed': ('parse, filter, stable-sort and format 32,768 records', javascript_feed),
+        'javascript-feed-phases': ('median of five calls to one feed function on 32,768 records each', javascript_feed_phases),
         'row-phases': (f'{ROWS} rows grouped by operation', row_phases),
         'evaluations': ('200 sequential script evaluations with each result checked', evaluations),
         'indexed': ('1,500,000 NodeList reads', indexed_reads),
@@ -8204,6 +8244,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
     }[workload]
     warmup = {'encoding': '500 encodeInto calls', 'clone': '100 structuredClone calls',
               'javascript-feed': '2,048 warmup records',
+              'javascript-feed-phases': 'one checked full-size warmup call',
               'encoding-prefix': 'same cases with a 32-unit suffix, one untimed pass before each batch',
               'evaluations': '20 sequential calls',
               'sparse-iterator': 'four checked cycles on a separate tree',
@@ -8606,6 +8647,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
             with runners[name]() as (pid, evaluate, _):
                 if workload == 'javascript-feed':
                     javascript_feed(evaluate, 2048)
+                elif workload == 'javascript-feed-phases':
+                    measure(evaluate, warmup=True)
                 elif workload == 'row-phases':
                     row_phases(evaluate, 500)
                 elif workload in ('range-clone', 'range-clone-rss'):
@@ -8867,6 +8910,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
     print('Median [min, max]; all batches validated. No launch, top-level navigation or paint timing.')
     print('Summed RSS can double-count shared pages: standalone renderer vs whole headless browser.')
     phases = {'row-phases': ROW_PHASES, 'row-reflow': ('construction', 'first layout'),
+              'javascript-feed-phases': FEED_PHASES,
               'form-checks': ('valid checks', 'invalid checks and events')}.get(workload, ())
     labels = [label + ' ms' for label in (page_label, host_label, *phases)]
     if workload == 'range-clone':
@@ -8890,6 +8934,8 @@ if __name__ == '__main__':
     workloads = parser.add_mutually_exclusive_group()
     workloads.add_argument('--javascript-feed', dest='workload', action='store_const', const='javascript-feed',
                            help='check pure JavaScript feed processing without DOM or layout')
+    workloads.add_argument('--javascript-feed-phases', dest='workload', action='store_const', const='javascript-feed-phases',
+                           help='report median parse, filter, sort and format times for five calls to one feed function')
     workloads.add_argument('--row-phases', dest='workload', action='store_const', const='row-phases',
                            help='group the row workload by operation and report each phase separately')
     workloads.add_argument('--indexed', dest='workload', action='store_const', const='indexed',
