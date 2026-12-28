@@ -101,16 +101,16 @@ footer{padding-top:14px;border-top:1px solid #333339}
 </section>
 <section id="method">
   <h2>METHOD</h2>
-  <p>Each round starts a fresh process for each engine. Each workload gets a new 800 × 600 page, one full warmup and one measured run. Every engine and workload appears twice in each position across ten rounds.</p>
+  <p>Each round starts a fresh process for each engine. Each workload gets a new 800 × 600 page, one full warmup and one measured run. Across ten rounds, each engine runs twice in each position. The first five workloads rotate the same way. Calendar and search alternate in the last two positions.</p>
   <p>The same script calls <code>performance.now()</code> in every engine. The harness checks both runs and compares script hashes. Launch, navigation, result transfer and final paint are outside the timers. The layout test forces synchronous reflow; the others do not wait for a rendered frame.</p>
   <p>Each chart starts at zero and has its own scale. A median averages the middle two times. The range includes all ten samples, including slow runs.</p>
   <p class="sub" id="machine"></p>
   <p class="sub"><span id="versions"></span><br><a href="https://github.com/softwarecorporation/rv8/commit/6d13d7a03a7e001d7f9c5939a8cd2ad01379e6fe">RV8 6d13d7a</a> · <a href="https://github.com/softwarecorporation/servo/commit/6ee1436db99bb53174016e31c7d5430c2e2c1273">Servo 6ee1436</a></p>
   <a id="download" download="rv8-samples.json">Download all samples and script hashes (JSON)</a>
   <details><summary>Run the comparisons on macOS</summary>
-    <p>Build the linked RV8 revision with its recorded Servo pin. Run the <a href="https://github.com/softwarecorporation/rv8/blob/03ddf67e4f8a8ed15615297288e79febd7a9720c/conformance/compare_pages.py">comparison script</a> from a separate checkout of the <a href="https://github.com/softwarecorporation/rv8/blob/03ddf67e4f8a8ed15615297288e79febd7a9720c/conformance/readme.md#run-all-five-engines-on-macos">benchmark revision</a>. Ladybird uses its headless WebDriver, Chromium, WebKit and Firefox use Playwright, and RV8 uses its renderer pipe. None of these transports enter the page timer.</p>
+    <p>Build the linked RV8 revision with its recorded Servo pin. Run the <a href="https://github.com/softwarecorporation/rv8/blob/c51d4a2be7296a6766ed10b97231cbce5a1c48c7/conformance/compare_pages.py">comparison script</a> from a separate checkout of the <a href="https://github.com/softwarecorporation/rv8/blob/c51d4a2be7296a6766ed10b97231cbce5a1c48c7/conformance/readme.md#run-all-five-engines-on-macos">benchmark revision</a>. Ladybird uses its headless WebDriver, Chromium, WebKit and Firefox use Playwright, and RV8 uses its renderer pipe. None of these transports enter the page timer.</p>
     <pre>git worktree add --detach ../rv8-renderer 6d13d7a03a7e001d7f9c5939a8cd2ad01379e6fe
-git worktree add --detach ../rv8-benchmarks 03ddf67e4f8a8ed15615297288e79febd7a9720c
+git worktree add --detach ../rv8-benchmarks c51d4a2be7296a6766ed10b97231cbce5a1c48c7
 cd ../rv8-renderer
 git submodule update --init --recursive
 cargo build --locked --release --target-dir target --features experimental-indexeddb --bin rv8-conformance-renderer
@@ -123,56 +123,56 @@ python3 conformance/compare_pages.py "$renderer" --output results.json</pre>
 <footer><a href="#top">Back to top</a> · <a href="https://github.com/softwarecorporation/rv8/blob/6d13d7a/docs/engine-architecture-memo.md">Engine notes</a> · <a href="https://github.com/softwarecorporation/rv8/blob/6d13d7a/LICENSE">License</a></footer>
 </main>
 <script type="application/json" id="measurements">
-{"started":"2026-12-28T19:22:11+00:00","cpu":"Apple M5 Pro","cores":15,"macOS":"27.0","rendererSha256":"b84e80059493bcfc5360ffe198c2ce6e9a6b6198cc2be82e8b225b570e4df736","versions":{"chromium":"151.0.7922.34","ladybird":"2026.52.1","webkit":"26.5","firefox":"153.0"},"scriptSha256":{"rows":"9fc7b9ddfe8116a1f22ddb63b87be36c50e4e5173ac5c925e8125e799d6c8cda","table-edits":"9940f6b4b7336f750af214a7dc3c8b4261906e5b6a39cb31819adbc6829abac1","wide-blocks":"ae7fd6bb87c4424a09c2c05c36b7cd5eb2849fcc13ecfe8e7e3d865e7f88ced2","article-edits":"bd0c08f4860cd2f8922426c1823a0ca793f5119a00607f39e045094df2a4c20a","javascript-feed":"143c23b8878c4f7cbf2f9b175dafe0b909e160c086ad506b71c40ac3f1268d3d"},"runs":[{"round":1,"engine":"rv8","load1":15.02,"ms":{"rows":19.91,"table-edits":9.58,"wide-blocks":138.54,"article-edits":3.63,"javascript-feed":11.25}},
-{"round":1,"engine":"chromium","load1":13.24,"ms":{"rows":5.5,"table-edits":4.1,"wide-blocks":216.6,"article-edits":59.7,"javascript-feed":11.5}},
-{"round":1,"engine":"ladybird","load1":28.41,"ms":{"rows":5.4,"table-edits":75.1,"wide-blocks":1263,"article-edits":9.1,"javascript-feed":29.7}},
-{"round":1,"engine":"webkit","load1":19.71,"ms":{"rows":6,"table-edits":5,"wide-blocks":417,"article-edits":60,"javascript-feed":12}},
-{"round":1,"engine":"firefox","load1":18.18,"ms":{"rows":9,"table-edits":12,"wide-blocks":258,"article-edits":36,"javascript-feed":29}},
-{"round":2,"engine":"chromium","load1":17.34,"ms":{"javascript-feed":10.9,"wide-blocks":233.9,"article-edits":56.4,"rows":3.8,"table-edits":3.6}},
-{"round":2,"engine":"webkit","load1":13.46,"ms":{"javascript-feed":14,"wide-blocks":338,"article-edits":67,"rows":5,"table-edits":4}},
-{"round":2,"engine":"rv8","load1":15.8,"ms":{"javascript-feed":15.41,"wide-blocks":250.5,"article-edits":7.22,"rows":37.2,"table-edits":16.54}},
-{"round":2,"engine":"firefox","load1":16.05,"ms":{"javascript-feed":30,"wide-blocks":247,"article-edits":32,"rows":6,"table-edits":6}},
-{"round":2,"engine":"ladybird","load1":14.25,"ms":{"javascript-feed":22.7,"wide-blocks":133.8,"article-edits":3.1,"rows":4.2,"table-edits":55.4}},
-{"round":3,"engine":"webkit","load1":25.98,"ms":{"wide-blocks":331,"javascript-feed":10,"rows":4,"article-edits":52,"table-edits":3}},
-{"round":3,"engine":"firefox","load1":23.98,"ms":{"wide-blocks":218,"javascript-feed":32,"rows":7,"article-edits":30,"table-edits":6}},
-{"round":3,"engine":"chromium","load1":18.97,"ms":{"wide-blocks":251.7,"javascript-feed":15.3,"rows":5,"article-edits":59.9,"table-edits":3.6}},
-{"round":3,"engine":"ladybird","load1":22.93,"ms":{"wide-blocks":288.3,"javascript-feed":25.3,"rows":4.7,"article-edits":8.9,"table-edits":64.6}},
-{"round":3,"engine":"rv8","load1":12.85,"ms":{"wide-blocks":142.4,"javascript-feed":10.51,"rows":20.65,"article-edits":3.24,"table-edits":8.82}},
-{"round":4,"engine":"firefox","load1":12.78,"ms":{"article-edits":17,"table-edits":13,"javascript-feed":20,"rows":5,"wide-blocks":117}},
-{"round":4,"engine":"ladybird","load1":12.4,"ms":{"article-edits":9,"table-edits":45.9,"javascript-feed":15.4,"rows":2.4,"wide-blocks":90.3}},
-{"round":4,"engine":"webkit","load1":14.34,"ms":{"article-edits":50,"table-edits":6,"javascript-feed":15,"rows":6,"wide-blocks":435}},
-{"round":4,"engine":"rv8","load1":19.93,"ms":{"article-edits":6.87,"table-edits":19.25,"javascript-feed":20.83,"rows":36.79,"wide-blocks":342.62}},
-{"round":4,"engine":"chromium","load1":39.04,"ms":{"article-edits":65.3,"table-edits":2.9,"javascript-feed":12.6,"rows":5,"wide-blocks":219.8}},
-{"round":5,"engine":"ladybird","load1":40.45,"ms":{"article-edits":10.8,"javascript-feed":28.7,"table-edits":86.2,"wide-blocks":371.5,"rows":5.7}},
-{"round":5,"engine":"rv8","load1":29.68,"ms":{"article-edits":8.1,"javascript-feed":15.96,"table-edits":18.19,"wide-blocks":206.54,"rows":35.61}},
-{"round":5,"engine":"firefox","load1":19.9,"ms":{"article-edits":18,"javascript-feed":26,"table-edits":8,"wide-blocks":189,"rows":8}},
-{"round":5,"engine":"chromium","load1":22.69,"ms":{"article-edits":41.5,"javascript-feed":9.9,"table-edits":2.3,"wide-blocks":174.9,"rows":4.1}},
-{"round":5,"engine":"webkit","load1":24.58,"ms":{"article-edits":58,"javascript-feed":15,"table-edits":4,"wide-blocks":458,"rows":7}},
-{"round":6,"engine":"firefox","load1":27.76,"ms":{"javascript-feed":51,"article-edits":43,"wide-blocks":884,"table-edits":9,"rows":8}},
-{"round":6,"engine":"webkit","load1":24.93,"ms":{"javascript-feed":14,"article-edits":75,"wide-blocks":396,"table-edits":5,"rows":7}},
-{"round":6,"engine":"ladybird","load1":25.68,"ms":{"javascript-feed":30.8,"article-edits":8.6,"wide-blocks":150.2,"table-edits":61.7,"rows":4}},
-{"round":6,"engine":"chromium","load1":22.63,"ms":{"javascript-feed":7.7,"article-edits":37.8,"wide-blocks":143.5,"table-edits":3.2,"rows":4.5}},
-{"round":6,"engine":"rv8","load1":22.73,"ms":{"javascript-feed":21.69,"article-edits":5.37,"wide-blocks":326.43,"table-edits":16.66,"rows":44.71}},
-{"round":7,"engine":"ladybird","load1":23.51,"ms":{"table-edits":79.8,"rows":3.9,"article-edits":7.6,"wide-blocks":142.8,"javascript-feed":24.3}},
-{"round":7,"engine":"firefox","load1":16.39,"ms":{"table-edits":8,"rows":6,"article-edits":32,"wide-blocks":152,"javascript-feed":19}},
-{"round":7,"engine":"rv8","load1":13.75,"ms":{"table-edits":11.7,"rows":23.14,"article-edits":6.28,"wide-blocks":127.69,"javascript-feed":12.69}},
-{"round":7,"engine":"webkit","load1":16.34,"ms":{"table-edits":4,"rows":7,"article-edits":74,"wide-blocks":457,"javascript-feed":19}},
-{"round":7,"engine":"chromium","load1":19.68,"ms":{"table-edits":2.6,"rows":4.5,"article-edits":56.2,"wide-blocks":213.1,"javascript-feed":11.8}},
-{"round":8,"engine":"rv8","load1":23.07,"ms":{"table-edits":16.23,"article-edits":7.99,"rows":34.56,"javascript-feed":17.87,"wide-blocks":420.84}},
-{"round":8,"engine":"ladybird","load1":29.69,"ms":{"table-edits":82.0,"article-edits":4.3,"rows":5.7,"javascript-feed":23.6,"wide-blocks":245.7}},
-{"round":8,"engine":"chromium","load1":20.22,"ms":{"table-edits":3,"article-edits":65.3,"rows":6.9,"javascript-feed":10,"wide-blocks":176.8}},
-{"round":8,"engine":"firefox","load1":16.47,"ms":{"table-edits":8,"article-edits":44,"rows":6,"javascript-feed":31,"wide-blocks":219}},
-{"round":8,"engine":"webkit","load1":17.1,"ms":{"table-edits":3,"article-edits":34,"rows":4,"javascript-feed":10,"wide-blocks":265}},
-{"round":9,"engine":"chromium","load1":14.51,"ms":{"wide-blocks":241.4,"rows":7.7,"javascript-feed":11.4,"table-edits":3.7,"article-edits":52.8}},
-{"round":9,"engine":"rv8","load1":16.3,"ms":{"wide-blocks":182.91,"rows":36.44,"javascript-feed":16.62,"table-edits":18.1,"article-edits":6.64}},
-{"round":9,"engine":"webkit","load1":19.93,"ms":{"wide-blocks":365,"rows":6,"javascript-feed":13,"table-edits":5,"article-edits":47}},
-{"round":9,"engine":"ladybird","load1":37.87,"ms":{"wide-blocks":861.8,"rows":6.7,"javascript-feed":29.7,"table-edits":71.3,"article-edits":4}},
-{"round":9,"engine":"firefox","load1":33.05,"ms":{"wide-blocks":294,"rows":8,"javascript-feed":37,"table-edits":8,"article-edits":49}},
-{"round":10,"engine":"webkit","load1":27.65,"ms":{"rows":6,"wide-blocks":458,"table-edits":3,"javascript-feed":11,"article-edits":44}},
-{"round":10,"engine":"chromium","load1":24.37,"ms":{"rows":5,"wide-blocks":236,"table-edits":2.8,"javascript-feed":12.3,"article-edits":55}},
-{"round":10,"engine":"firefox","load1":22.92,"ms":{"rows":9,"wide-blocks":404,"table-edits":15,"javascript-feed":28,"article-edits":35}},
-{"round":10,"engine":"rv8","load1":19.84,"ms":{"rows":27.99,"wide-blocks":168.3,"table-edits":14.19,"javascript-feed":13.73,"article-edits":6.29}},
-{"round":10,"engine":"ladybird","load1":17.66,"ms":{"rows":4.7,"wide-blocks":149,"table-edits":64.5,"javascript-feed":21.6,"article-edits":7.5}}],"finished":"2026-12-28T20:05:21+00:00"}
+{"started":"2026-12-28T22:21:35+00:00","cpu":"Apple M5 Pro","cores":15,"macOS":"27.0","python":"3.14.11","rendererSha256":"b84e80059493bcfc5360ffe198c2ce6e9a6b6198cc2be82e8b225b570e4df736","versions":{"chromium":"151.0.7922.34","ladybird":"2026.52.1","webkit":"26.5","firefox":"153.0"},"scriptSha256":{"rows":"7e4b4b8cab419bcc6c8d839d9b74cc9394f8e04f19a2caaffec2098eab5ef2ba","table-edits":"cd0f8f113be2240b03c0fed761eabe34302cc3db1977204da03cf8e6a716ed64","wide-blocks":"f34756317956d1a3db414aa826f225f7c53554efb55768f6cb8c47dde8f393d8","article-edits":"748d34f2aca4053bea11636bc5a4512b68e1457b3130fdd4ccb1da383bda8c22","javascript-feed":"a6161fe14e9f4b13d519005e5ae588b68db617bc25f0bea386828a0887d8dece","javascript-calendar":"9ee4a4dbe7685bd884faf2dae1d39c3b1db0f196a8dc5769e3cf8201c9f7d151","javascript-search":"15e1108261e79c914c5c5029a903ff8eafc2ca41895ed41ef5aaefbc33cbf01d"},"runs":[{"round":1,"engine":"rv8","load1":13.7,"ms":{"rows":63.03,"table-edits":19.48,"wide-blocks":253.19,"article-edits":8.04,"javascript-feed":14.73,"javascript-calendar":42.31,"javascript-search":20.3}},
+{"round":1,"engine":"chromium","load1":50.31,"ms":{"rows":8.5,"table-edits":2.7,"wide-blocks":222.7,"article-edits":60.1,"javascript-feed":14,"javascript-calendar":48.1,"javascript-search":9.2}},
+{"round":1,"engine":"ladybird","load1":38.72,"ms":{"rows":4.6,"table-edits":67.3,"wide-blocks":349.2,"article-edits":9.5,"javascript-feed":24,"javascript-calendar":36.1,"javascript-search":13.7}},
+{"round":1,"engine":"webkit","load1":22.58,"ms":{"rows":7,"table-edits":6,"wide-blocks":505,"article-edits":79,"javascript-feed":31,"javascript-calendar":39,"javascript-search":22}},
+{"round":1,"engine":"firefox","load1":44.72,"ms":{"rows":11,"table-edits":9,"wide-blocks":1659,"article-edits":61,"javascript-feed":33,"javascript-calendar":233,"javascript-search":25}},
+{"round":2,"engine":"ladybird","load1":45.12,"ms":{"table-edits":89.4,"rows":5.5,"article-edits":11.1,"wide-blocks":249,"javascript-feed":27.6,"javascript-search":13.9,"javascript-calendar":33.6}},
+{"round":2,"engine":"firefox","load1":52.18,"ms":{"table-edits":8,"rows":10,"article-edits":39,"wide-blocks":287,"javascript-feed":28,"javascript-search":14,"javascript-calendar":47}},
+{"round":2,"engine":"rv8","load1":37.33,"ms":{"table-edits":16.4,"rows":31.94,"article-edits":6.25,"wide-blocks":165.55,"javascript-feed":10.77,"javascript-search":9.63,"javascript-calendar":31.4}},
+{"round":2,"engine":"webkit","load1":30.6,"ms":{"table-edits":6,"rows":7,"article-edits":79,"wide-blocks":485,"javascript-feed":19,"javascript-search":10,"javascript-calendar":34}},
+{"round":2,"engine":"chromium","load1":60.17,"ms":{"table-edits":3.4,"rows":5.5,"article-edits":61.9,"wide-blocks":220.3,"javascript-feed":14.6,"javascript-search":8.5,"javascript-calendar":46.1}},
+{"round":3,"engine":"webkit","load1":82.22,"ms":{"table-edits":4,"article-edits":57,"rows":7,"javascript-feed":16,"wide-blocks":483,"javascript-calendar":37,"javascript-search":9}},
+{"round":3,"engine":"firefox","load1":112.77,"ms":{"table-edits":10,"article-edits":33,"rows":8,"javascript-feed":48,"wide-blocks":605,"javascript-calendar":71,"javascript-search":12}},
+{"round":3,"engine":"chromium","load1":57.8,"ms":{"table-edits":3.4,"article-edits":65,"rows":4.7,"javascript-feed":12.4,"wide-blocks":181.8,"javascript-calendar":40.8,"javascript-search":8.6}},
+{"round":3,"engine":"ladybird","load1":44.53,"ms":{"table-edits":78.0,"article-edits":5.2,"rows":5.5,"javascript-feed":27.5,"wide-blocks":361.6,"javascript-calendar":41,"javascript-search":15.9}},
+{"round":3,"engine":"rv8","load1":41.68,"ms":{"table-edits":14.33,"article-edits":6.95,"rows":57.56,"javascript-feed":16.77,"wide-blocks":264.19,"javascript-calendar":42.59,"javascript-search":15.63}},
+{"round":4,"engine":"chromium","load1":25.18,"ms":{"article-edits":56.7,"table-edits":2.6,"javascript-feed":14.7,"rows":4.5,"wide-blocks":207.6,"javascript-search":8.4,"javascript-calendar":42.4}},
+{"round":4,"engine":"rv8","load1":24.1,"ms":{"article-edits":5.85,"table-edits":15.9,"javascript-feed":13.28,"rows":34.97,"wide-blocks":194.22,"javascript-search":15.15,"javascript-calendar":38.62}},
+{"round":4,"engine":"webkit","load1":27.11,"ms":{"article-edits":53,"table-edits":5,"javascript-feed":16,"rows":6,"wide-blocks":479,"javascript-search":10,"javascript-calendar":35}},
+{"round":4,"engine":"ladybird","load1":23.13,"ms":{"article-edits":9.5,"table-edits":68.3,"javascript-feed":23.1,"rows":4.5,"wide-blocks":154,"javascript-search":13.9,"javascript-calendar":33.6}},
+{"round":4,"engine":"firefox","load1":20.85,"ms":{"article-edits":33,"table-edits":8,"javascript-feed":46,"rows":9,"wide-blocks":368,"javascript-search":22,"javascript-calendar":48}},
+{"round":5,"engine":"ladybird","load1":42.32,"ms":{"article-edits":10,"javascript-feed":29.6,"table-edits":85.3,"wide-blocks":420.2,"rows":5.5,"javascript-calendar":39.7,"javascript-search":15.1}},
+{"round":5,"engine":"rv8","load1":40.01,"ms":{"article-edits":5.52,"javascript-feed":20,"table-edits":18.07,"wide-blocks":282.11,"rows":37.3,"javascript-calendar":42.78,"javascript-search":18.05}},
+{"round":5,"engine":"firefox","load1":39.56,"ms":{"article-edits":30,"javascript-feed":30,"table-edits":10,"wide-blocks":289,"rows":7,"javascript-calendar":47,"javascript-search":63}},
+{"round":5,"engine":"chromium","load1":33.4,"ms":{"article-edits":53.7,"javascript-feed":15,"table-edits":2.7,"wide-blocks":361.5,"rows":5.6,"javascript-calendar":45.8,"javascript-search":10.7}},
+{"round":5,"engine":"webkit","load1":22.77,"ms":{"article-edits":57,"javascript-feed":16,"table-edits":4,"wide-blocks":494,"rows":6,"javascript-calendar":34,"javascript-search":11}},
+{"round":6,"engine":"firefox","load1":51.82,"ms":{"javascript-feed":29,"article-edits":44,"wide-blocks":1215,"table-edits":8,"rows":7,"javascript-search":11,"javascript-calendar":47}},
+{"round":6,"engine":"webkit","load1":22.34,"ms":{"javascript-feed":13,"article-edits":62,"wide-blocks":319,"table-edits":3,"rows":4,"javascript-search":7,"javascript-calendar":28}},
+{"round":6,"engine":"ladybird","load1":14.24,"ms":{"javascript-feed":24.1,"article-edits":8.5,"wide-blocks":135.4,"table-edits":60.1,"rows":4.2,"javascript-search":11.1,"javascript-calendar":27.2}},
+{"round":6,"engine":"chromium","load1":14.47,"ms":{"javascript-feed":11.5,"article-edits":46.2,"wide-blocks":175.7,"table-edits":3.6,"rows":3.4,"javascript-search":7,"javascript-calendar":32.6}},
+{"round":6,"engine":"rv8","load1":12.39,"ms":{"javascript-feed":29.11,"article-edits":14.04,"wide-blocks":188.34,"table-edits":15.07,"rows":30.72,"javascript-search":12.24,"javascript-calendar":37.03}},
+{"round":7,"engine":"chromium","load1":14.53,"ms":{"javascript-feed":14.3,"wide-blocks":199.2,"article-edits":52.5,"rows":3.6,"table-edits":3.1,"javascript-calendar":32.6,"javascript-search":7.1}},
+{"round":7,"engine":"webkit","load1":13.51,"ms":{"javascript-feed":28,"wide-blocks":531,"article-edits":85,"rows":7,"table-edits":5,"javascript-calendar":34,"javascript-search":10}},
+{"round":7,"engine":"rv8","load1":14.08,"ms":{"javascript-feed":23.6,"wide-blocks":264.75,"article-edits":7.71,"rows":35.72,"table-edits":15.94,"javascript-calendar":42.64,"javascript-search":11.59}},
+{"round":7,"engine":"firefox","load1":13.99,"ms":{"javascript-feed":32,"wide-blocks":307,"article-edits":37,"rows":9,"table-edits":6,"javascript-calendar":40,"javascript-search":12}},
+{"round":7,"engine":"ladybird","load1":11.79,"ms":{"javascript-feed":25.5,"wide-blocks":145.9,"article-edits":3.4,"rows":4.3,"table-edits":56.4,"javascript-calendar":30.9,"javascript-search":13.6}},
+{"round":8,"engine":"rv8","load1":11.84,"ms":{"wide-blocks":188.21,"javascript-feed":10.36,"rows":23.2,"article-edits":4.31,"table-edits":8.71,"javascript-search":6.1,"javascript-calendar":20.17}},
+{"round":8,"engine":"ladybird","load1":12.31,"ms":{"wide-blocks":131.5,"javascript-feed":19.2,"rows":5.1,"article-edits":2.1,"table-edits":43.3,"javascript-search":9.4,"javascript-calendar":21.1}},
+{"round":8,"engine":"chromium","load1":14.65,"ms":{"wide-blocks":149.6,"javascript-feed":10,"rows":3.8,"article-edits":31.4,"table-edits":2.5,"javascript-search":8.6,"javascript-calendar":24.2}},
+{"round":8,"engine":"firefox","load1":14.68,"ms":{"wide-blocks":182,"javascript-feed":20,"rows":7,"article-edits":32,"table-edits":7,"javascript-search":12,"javascript-calendar":28}},
+{"round":8,"engine":"webkit","load1":16.77,"ms":{"wide-blocks":475,"javascript-feed":14,"rows":7,"article-edits":81,"table-edits":4,"javascript-search":10,"javascript-calendar":34}},
+{"round":9,"engine":"firefox","load1":20.94,"ms":{"wide-blocks":282,"rows":8,"javascript-feed":26,"table-edits":9,"article-edits":36,"javascript-calendar":42,"javascript-search":17}},
+{"round":9,"engine":"ladybird","load1":14.95,"ms":{"wide-blocks":234.3,"rows":5.5,"javascript-feed":25.4,"table-edits":56.4,"article-edits":3.1,"javascript-calendar":29.6,"javascript-search":12.8}},
+{"round":9,"engine":"webkit","load1":9.7,"ms":{"wide-blocks":461,"rows":9,"javascript-feed":18,"table-edits":5,"article-edits":46,"javascript-calendar":29,"javascript-search":8}},
+{"round":9,"engine":"rv8","load1":9.72,"ms":{"wide-blocks":175.84,"rows":29.44,"javascript-feed":15.03,"table-edits":14.62,"article-edits":5.47,"javascript-calendar":40.51,"javascript-search":12.36}},
+{"round":9,"engine":"chromium","load1":10.06,"ms":{"wide-blocks":204.1,"rows":5,"javascript-feed":12.1,"table-edits":3.7,"article-edits":46.1,"javascript-calendar":36.3,"javascript-search":8.8}},
+{"round":10,"engine":"webkit","load1":10.22,"ms":{"rows":5,"wide-blocks":393,"table-edits":3,"javascript-feed":13,"article-edits":45,"javascript-search":9,"javascript-calendar":30}},
+{"round":10,"engine":"chromium","load1":10.28,"ms":{"rows":3.4,"wide-blocks":182.6,"table-edits":1.8,"javascript-feed":10.6,"article-edits":39.6,"javascript-search":6.6,"javascript-calendar":35.8}},
+{"round":10,"engine":"firefox","load1":9.7,"ms":{"rows":7,"wide-blocks":277,"table-edits":7,"javascript-feed":24,"article-edits":32,"javascript-search":10,"javascript-calendar":36}},
+{"round":10,"engine":"rv8","load1":9.41,"ms":{"rows":29.5,"wide-blocks":170.17,"table-edits":13.19,"javascript-feed":11.93,"article-edits":4.39,"javascript-search":11.58,"javascript-calendar":35.02}},
+{"round":10,"engine":"ladybird","load1":9.42,"ms":{"rows":5.4,"wide-blocks":297.9,"table-edits":73.5,"javascript-feed":26.9,"article-edits":11,"javascript-search":16.6,"javascript-calendar":39.8}}],"finished":"2026-12-28T23:20:00+00:00"}
 </script>
 <script>
 const data = JSON.parse(document.getElementById('measurements').textContent);
@@ -182,7 +182,9 @@ const tests = [
   ['javascript-feed','JavaScript feed','Parse and filter 32,768 records, then sort and format 26,214.'],
   ['rows','DOM construction','Create and verify 5,000 rows, including attributes and text.'],
   ['table-edits','Table edits','Replace 3,072 rows in a detached table. Check order outside the timer.'],
-  ['wide-blocks','Block layout','Resize one container 32 times, reading four of its 4,096 child widths each time. Check final geometry after timing.']
+  ['wide-blocks','Block layout','Resize one container 32 times, reading four of its 4,096 child widths each time. Check final geometry after timing.'],
+  ['javascript-calendar','Shared calendars','Find every meeting window for 2,048 requests across 64 calendars and 20 working days.'],
+  ['javascript-search','Multilingual search','Index 1,792 itineraries and rank search results across languages. Check every match and its order after timing.']
 ];
 const load = data.runs.map(r => r.load1);
 document.getElementById('run').textContent = `${data.cpu} · ${data.started.slice(0,10)} · 10 rounds · ${data.runs.length*tests.length} in-page samples`;

@@ -2,21 +2,25 @@
 
 ## December 28, 2026
 
-RV8’s largest relative slowdown against the fastest reference was DOM construction. Even RV8’s fastest sample took longer than any of the 40 reference samples. RV8 had the lowest median on highlights and block layout, but Ladybird’s ranges overlapped both. The JavaScript feed trailed Chromium and WebKit by median. These workloads do not measure total browsing speed.
+DOM construction showed the largest gap. RV8’s fastest run took 23.20 ms, longer than the slowest of the 40 reference runs (11.00 ms). RV8 had the lowest median for article highlights and block layout, but Ladybird’s ranges overlapped both. Chromium had the lowest median for the feed and multilingual search. Ladybird had the lowest median for shared calendars. These tests do not measure total browsing speed.
 
 | Page time in ms, median [min, max] | RV8 | Chromium 151.0.7922.34 | WebKit 26.5 | Firefox 153.0 | Ladybird 2026.52.1 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Highlight 384 phrases | 6.46 [3.24, 8.10] | 56.30 [37.80, 65.30] | 55.00 [34.00, 75.00] | 33.50 [17.00, 49.00] | 8.10 [3.10, 10.80] |
-| Process 32,768 feed records | 15.69 [10.51, 21.69] | 11.45 [7.70, 15.30] | 13.50 [10.00, 19.00] | 29.50 [19.00, 51.00] | 24.80 [15.40, 30.80] |
-| Create and verify 5,000 DOM rows | 35.09 [19.91, 44.71] | 5.00 [3.80, 7.70] | 6.00 [4.00, 7.00] | 7.50 [5.00, 9.00] | 4.70 [2.40, 6.70] |
-| Replace 3,072 detached table rows | 16.38 [8.82, 19.25] | 3.10 [2.30, 4.10] | 4.00 [3.00, 6.00] | 8.00 [6.00, 15.00] | 67.95 [45.90, 86.20] |
-| Resize 4,096 blocks 32 times | 194.72 [127.69, 420.84] | 218.20 [143.50, 251.70] | 406.50 [265.00, 458.00] | 233.00 [117.00, 884.00] | 197.95 [90.30, 1263.00] |
+| Highlight 384 phrases | 6.05 [4.31, 14.04] | 53.10 [31.40, 65.00] | 59.50 [45.00, 85.00] | 34.50 [30.00, 61.00] | 9.00 [2.10, 11.10] |
+| Process 32,768 feed records | 14.88 [10.36, 29.11] | 13.20 [10.00, 15.00] | 16.00 [13.00, 31.00] | 29.50 [20.00, 48.00] | 25.45 [19.20, 29.60] |
+| Create and verify 5,000 DOM rows | 33.45 [23.20, 63.03] | 4.60 [3.40, 8.50] | 7.00 [4.00, 9.00] | 8.00 [7.00, 11.00] | 5.25 [4.20, 5.50] |
+| Replace 3,072 detached table rows | 15.48 [8.71, 19.48] | 2.90 [1.80, 3.70] | 4.50 [3.00, 6.00] | 8.00 [6.00, 10.00] | 67.80 [43.30, 89.40] |
+| Resize 4,096 blocks 32 times | 191.28 [165.55, 282.11] | 201.65 [149.60, 361.50] | 481.00 [319.00, 531.00] | 298.00 [182.00, 1659.00] | 241.65 [131.50, 420.20] |
+| Find meeting windows for 2,048 requests | 39.56 [20.17, 42.78] | 38.55 [24.20, 48.10] | 34.00 [28.00, 39.00] | 47.00 [28.00, 233.00] | 33.60 [21.10, 41.00] |
+| Index and search 1,792 multilingual itineraries | 12.30 [6.10, 20.30] | 8.55 [6.60, 10.70] | 10.00 [7.00, 22.00] | 13.00 [10.00, 63.00] | 13.80 [9.40, 16.60] |
 
-All 250 measured runs and 250 full warmups passed the same output checks. The [runner](https://github.com/softwarecorporation/rv8/blob/03ddf67e4f8a8ed15615297288e79febd7a9720c/conformance/compare_pages.py) checked script hashes and the initial state of each new 800 × 600 page. It balanced engine and workload order across ten rounds. Only the interval measured by `performance.now()` inside each page counts. The layout workload forces synchronous reflow. No timer includes launch, automation, navigation or final paint.
+All 350 measured runs and 350 full warmups passed the same output checks. The [runner](https://github.com/softwarecorporation/rv8/blob/c51d4a2be7296a6766ed10b97231cbce5a1c48c7/conformance/compare_pages.py) checked script hashes, the initial state of each new 800 × 600 page and the identity of each result. Across ten rounds, each engine ran twice in each position. The first five workloads rotated the same way. Calendar and search alternated in the last two positions.
 
-The Mac ran other builds during this test. One-minute load ranged from 12.40 to 40.45 at session start on a 15-core Apple M5 Pro with macOS 27.0. The [charts and downloadable JSON](https://rv8.tsc.hk/#method) include every sample, even the slowest ones. Repeat on an idle machine before interpreting small differences.
+Only the interval measured by `performance.now()` inside each page counts. The layout workload forces synchronous reflow. No timer includes launch, automation, navigation or final paint. In a separate [Speedometer 3.1 compatibility run](../conformance/readme.md#run-speedometer-31-on-all-five-engines), each engine completed all 580 steps at 850 × 650. That run exported no scores.
 
-To reproduce, build [RV8 6d13d7a](https://github.com/softwarecorporation/rv8/commit/6d13d7a03a7e001d7f9c5939a8cd2ad01379e6fe) at its [Servo pin](https://github.com/softwarecorporation/servo/commit/6ee1436db99bb53174016e31c7d5430c2e2c1273) with `cargo build --locked --release --features experimental-indexeddb --bin rv8-conformance-renderer`. Pass the absolute path of that binary to the [five-engine instructions](https://github.com/softwarecorporation/rv8/blob/03ddf67e4f8a8ed15615297288e79febd7a9720c/conformance/readme.md#run-all-five-engines-on-macos) in a separate checkout of the harness revision. The measured executable’s SHA-256 was `b84e80059493bcfc5360ffe198c2ce6e9a6b6198cc2be82e8b225b570e4df736`.
+The Mac ran other builds during this test. One-minute load ranged from 9.41 to 112.77 at session start on a 15-core Apple M5 Pro with macOS 27.0. The [charts and downloadable JSON](https://rv8.tsc.hk/#method) include every sample, even the slowest ones. Repeat on an idle machine before interpreting small differences.
+
+To reproduce, build [RV8 6d13d7a](https://github.com/softwarecorporation/rv8/commit/6d13d7a03a7e001d7f9c5939a8cd2ad01379e6fe) at its [Servo pin](https://github.com/softwarecorporation/servo/commit/6ee1436db99bb53174016e31c7d5430c2e2c1273) with `cargo build --locked --release --features experimental-indexeddb --bin rv8-conformance-renderer`. Pass the absolute path of that binary to the [five-engine instructions](https://github.com/softwarecorporation/rv8/blob/c51d4a2be7296a6766ed10b97231cbce5a1c48c7/conformance/readme.md#run-all-five-engines-on-macos) in a separate checkout of the comparison script. The measured executable’s SHA-256 was `b84e80059493bcfc5360ffe198c2ce6e9a6b6198cc2be82e8b225b570e4df736`.
 
 ## JavaScript feed comparison
 
