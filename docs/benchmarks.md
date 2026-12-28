@@ -2,7 +2,7 @@
 
 ## December 28, 2026
 
-DOM construction showed the largest gap. Even RV8’s fastest sample took longer than any of the 40 reference samples. RV8 had the lowest median on highlights and block layout, but Ladybird’s ranges overlapped both. The JavaScript feed trailed Chromium and WebKit by median. These workloads do not measure total browsing speed.
+RV8’s largest relative slowdown against the fastest reference was DOM construction. Even RV8’s fastest sample took longer than any of the 40 reference samples. RV8 had the lowest median on highlights and block layout, but Ladybird’s ranges overlapped both. The JavaScript feed trailed Chromium and WebKit by median. These workloads do not measure total browsing speed.
 
 | Page time in ms, median [min, max] | RV8 | Chromium 151.0.7922.34 | WebKit 26.5 | Firefox 153.0 | Ladybird 2026.52.1 |
 | --- | ---: | ---: | ---: | ---: | ---: |

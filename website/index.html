@@ -109,9 +109,11 @@ footer{padding-top:14px;border-top:1px solid #333339}
   <a id="download" download="rv8-samples.json">Download all samples and script hashes (JSON)</a>
   <details><summary>Run the comparisons on macOS</summary>
     <p>Build the linked RV8 revision with its recorded Servo pin. Run the <a href="https://github.com/softwarecorporation/rv8/blob/03ddf67e4f8a8ed15615297288e79febd7a9720c/conformance/compare_pages.py">comparison script</a> from a separate checkout of the <a href="https://github.com/softwarecorporation/rv8/blob/03ddf67e4f8a8ed15615297288e79febd7a9720c/conformance/readme.md#run-all-five-engines-on-macos">benchmark revision</a>. Ladybird uses its headless WebDriver, Chromium, WebKit and Firefox use Playwright, and RV8 uses its renderer pipe. None of these transports enter the page timer.</p>
-    <pre>git worktree add --detach ../rv8-benchmarks 03ddf67e4f8a8ed15615297288e79febd7a9720c
+    <pre>git worktree add --detach ../rv8-renderer 6d13d7a03a7e001d7f9c5939a8cd2ad01379e6fe
+git worktree add --detach ../rv8-benchmarks 03ddf67e4f8a8ed15615297288e79febd7a9720c
+cd ../rv8-renderer
 git submodule update --init --recursive
-cargo build --locked --release --features experimental-indexeddb --bin rv8-conformance-renderer
+cargo build --locked --release --target-dir target --features experimental-indexeddb --bin rv8-conformance-renderer
 renderer="$PWD/target/release/rv8-conformance-renderer"
 cd ../rv8-benchmarks
 python3 conformance/compare_pages.py "$renderer" --smoke
@@ -177,10 +179,10 @@ const data = JSON.parse(document.getElementById('measurements').textContent);
 const engines = ['RV8','Chromium','WebKit','Firefox','Ladybird'];
 const tests = [
   ['article-edits','Article highlights','Highlight 384 phrases in an editable article.'],
-  ['javascript-feed','JavaScript feed','Parse, filter, sort and format 32,768 records without DOM calls.'],
+  ['javascript-feed','JavaScript feed','Parse and filter 32,768 records, then sort and format 26,214.'],
   ['rows','DOM construction','Create and verify 5,000 rows, including attributes and text.'],
   ['table-edits','Table edits','Replace 3,072 rows in a detached table. Check order outside the timer.'],
-  ['wide-blocks','Block layout','Resize 4,096 siblings 32 times. Check four widths per resize and every final position.']
+  ['wide-blocks','Block layout','Resize one container 32 times, reading four of its 4,096 child widths each time. Check final geometry after timing.']
 ];
 const load = data.runs.map(r => r.load1);
 document.getElementById('run').textContent = `${data.cpu} · ${data.started.slice(0,10)} · 10 rounds · ${data.runs.length*tests.length} in-page samples`;
