@@ -80,6 +80,69 @@ fn renderer_replies_to_the_assigned_tab_and_exits_on_disconnect() {
     });
 }
 
+#[cfg(not(feature = "servo-render"))]
+#[test]
+fn extension_execution_tracks_redirects_failed_loads_and_same_url_reloads() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", server.local_addr().unwrap());
+    let responder = std::thread::spawn(move || {
+        for (path, status) in [
+            ("/start", "302 Found\r\nLocation: /final"),
+            ("/final", "200 OK"),
+            ("/failed", "404 Not Found"),
+            ("/final", "200 OK"),
+        ] {
+            let (mut stream, _) = server.accept().unwrap();
+            let mut lines = BufReader::new(&stream).lines();
+            let request = lines.next().unwrap().unwrap();
+            assert_eq!(request.split_whitespace().nth(1), Some(path));
+            while !lines.next().unwrap().unwrap().is_empty() {}
+            write!(stream, "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: 4\r\n\r\npage").unwrap();
+        }
+    });
+    with_renderer(move |renderer, events| {
+        let navigate = |path: &str| {
+            renderer.send(RendererMessage::Navigate { url: format!("{origin}{path}") }).unwrap();
+        };
+        let committed = || loop {
+            if let BrowserMessage::Navigate { url, document_id, .. } = events.recv().unwrap() {
+                assert_eq!(url, format!("{origin}/final"));
+                return document_id;
+            }
+        };
+        let run = |document_id| {
+            renderer.send(RendererMessage::ExecuteExtensionScript {
+                document_id, script: "6 * 7".into(), callback_id: 81,
+            }).unwrap();
+        };
+        let result = || loop {
+            match events.recv().unwrap() {
+                BrowserMessage::Navigate { url, .. } => panic!("unexpected commit: {url}"),
+                BrowserMessage::ScriptResult { callback_id: 81, result, .. } => return result,
+                _ => (),
+            }
+        };
+        navigate("/start");
+        let first = committed();
+        navigate("/failed");
+        run(first);
+        #[cfg(feature = "rv8-v8")]
+        assert_eq!(result().unwrap(), rv8::JsValue::Number(42.0));
+        #[cfg(not(feature = "rv8-v8"))]
+        assert_eq!(result().unwrap_err(), "JavaScript backend not enabled");
+
+        renderer.send(RendererMessage::Reload).unwrap();
+        run(first);
+        assert_ne!(committed(), first);
+        assert!(result().unwrap_err().contains("document changed"));
+        renderer.send(RendererMessage::Shutdown).unwrap();
+    });
+    responder.join().unwrap();
+}
+
 #[cfg(feature = "servo-render")]
 #[test]
 fn renderer_exits_when_the_browser_cannot_receive_frames() {

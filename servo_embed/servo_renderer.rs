@@ -122,6 +122,7 @@ impl WebViewDelegate for TabFlags {
         }
         if status == LoadStatus::Complete {
             self.load_complete.store(true, Ordering::Relaxed);
+            self.url_changed.set(true);
         }
         if self.hidden.get() {
             self.update_throttle(&webview);
@@ -602,8 +603,14 @@ impl ServoRenderer {
         self.wait_for_navigation()
     }
 
+    pub(super) fn document_ready(&self) -> bool {
+        self.load_complete.load(Ordering::Relaxed)
+            && !self.delegate.url_changed.get()
+            && self.page_unavailable().is_none()
+    }
+
     pub(super) fn take_url_change(&self) -> Option<Url> {
-        if !self.delegate.url_changed.replace(false) {
+        if !self.load_complete.load(Ordering::Relaxed) || !self.delegate.url_changed.replace(false) {
             return None;
         }
         self.webview.as_ref()?.url()

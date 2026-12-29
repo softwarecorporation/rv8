@@ -10,7 +10,7 @@ use tokio::task::JoinSet;
 use super::process_manager::BrowserEvent;
 use super::{BrowserConfig, ProcessManager, Tab, TabId};
 use crate::compositor::Compositor;
-use crate::extensions::ExtensionRuntime;
+use crate::extensions::{ExtensionRuntime, ExtensionTab};
 use crate::ipc::{BrowserMessage, ContentScriptInjection};
 use crate::js::JsValue;
 use crate::networking::NetworkManager;
@@ -26,9 +26,10 @@ pub enum BrowserTabOp {
     Close { ids: Vec<u64> },
     Update { id: u64, props: serde_json::Value },
     Reload { id: u64 },
-    ExecuteScript { id: u64, script: String, callback_id: u64 },
+    ExecuteScript { id: u64, document_id: u64, script: String, callback_id: u64 },
     InsertCss {
         id: u64,
+        document_id: u64,
         extension_id: String,
         css: String,
     },
@@ -77,30 +78,33 @@ impl crate::extensions::runtime::TabDriver for BrowserTabDriver {
         self.tx.try_send(BrowserTabOp::Reload { id }).map_err(|e| e.to_string())
     }
 
-    fn insert_css(&self, tab_id: u64, extension_id: &str, css: &str) -> Result<(), String> {
+    fn insert_css(&self, tab: &ExtensionTab, extension_id: &str, css: &str) -> Result<(), String> {
         self.tx
             .try_send(BrowserTabOp::InsertCss {
-                id: tab_id,
+                id: tab.id,
+                document_id: tab.document_id,
                 extension_id: extension_id.to_string(),
                 css: css.to_string(),
             })
             .map_err(|e| e.to_string())
     }
 
-    fn execute_script(&self, tab_id: u64, script: &str) -> Result<serde_json::Value, String> {
+    fn execute_script(&self, tab: &ExtensionTab, script: &str) -> Result<serde_json::Value, String> {
         let callback_id = self.next_script_callback_id.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let (tx, rx) = mpsc::channel::<Result<JsValue, String>>();
         {
             let mut callbacks = self.script_callbacks.lock().unwrap();
             callbacks.insert(callback_id, tx);
         }
-        self.tx
-            .try_send(BrowserTabOp::ExecuteScript {
-                id: tab_id,
-                script: script.to_string(),
-                callback_id,
-            })
-            .map_err(|e| e.to_string())?;
+        if let Err(error) = self.tx.try_send(BrowserTabOp::ExecuteScript {
+            id: tab.id,
+            document_id: tab.document_id,
+            script: script.to_string(),
+            callback_id,
+        }) {
+            self.script_callbacks.lock().unwrap().remove(&callback_id);
+            return Err(error.to_string());
+        }
         let result = rx.recv().map_err(|e| e.to_string())?;
         result.map(|v| v.to_json())
     }
@@ -228,11 +232,11 @@ impl Browser {
 
     async fn handle_renderer_message(&self, msg: BrowserMessage) {
         match msg {
-            BrowserMessage::Navigate { tab_id, url } => {
+            BrowserMessage::Navigate { tab_id, document_id, url } => {
                 if let Some(tab) = self.tabs.read().await.get(&TabId(tab_id)) {
                     let mut tab = tab.lock().await;
                     tab.set_committed_url(url);
-                    self.extension_runtime.update_tab_url(tab_id, tab.url());
+                    self.extension_runtime.commit_document(tab_id, document_id, tab.url());
                 }
             }
             BrowserMessage::LoadProgress { tab_id, progress } => {
@@ -273,10 +277,16 @@ impl Browser {
                 if let Some(tab) = tabs.get(&tab_id) {
                     let mut tab = tab.lock().await;
                     tab.set_loading_progress(100);
-                    let end_injections = self.build_content_script_injections(tab.url(), "document_end");
-                    let _ = tab.inject_content_scripts(end_injections);
-                    let idle_injections = self.build_content_script_injections(tab.url(), "document_idle");
-                    let _ = tab.inject_content_scripts(idle_injections);
+                    // The previous document is still live when navigation is requested.
+                    // Only match scripts after the renderer reports the final URL.
+                    if let Some(committed) = self.extension_runtime.tab(tab_id.0) {
+                        for phase in ["document_start", "document_end", "document_idle"] {
+                            let scripts = self.build_content_script_injections(&committed.url, phase);
+                            if !scripts.is_empty() {
+                                let _ = tab.inject_content_scripts(committed.document_id, scripts);
+                            }
+                        }
+                    }
                 }
             }
             BrowserMessage::RendererCrashed { tab_id } => {
@@ -379,8 +389,8 @@ impl Browser {
             }
         }
 
-        // Mirror tab state in the extension runtime
-        self.extension_runtime.new_tab(tab_id.0, url);
+        // The extension mirror has no document until a renderer commit arrives.
+        self.extension_runtime.new_tab(tab_id.0, "");
         if *self.active_tab.read().await == Some(tab_id) {
             self.extension_runtime.set_active_tab(tab_id.0);
         }
@@ -410,11 +420,7 @@ impl Browser {
             .ok_or_else(|| format!("Tab {} not found", tab_id.0))?;
 
         let mut tab = tab.lock().await;
-        let start_injections = self.build_content_script_injections(url, "document_start");
-        let _ = tab.inject_content_scripts(start_injections);
-        tab.navigate(url).await?;
-        self.extension_runtime.update_tab_url(tab_id.0, tab.url());
-        Ok(())
+        tab.navigate(url).await
     }
 
     /// Navigate the active tab to a URL
@@ -488,10 +494,8 @@ impl Browser {
                     if active {
                         let _ = self.set_active_tab(tab_id).await;
                     }
-                    self.extension_runtime.new_tab(id, &url);
-                    if active {
-                        self.extension_runtime.set_active_tab(id);
-                    }
+                } else {
+                    self.extension_runtime.close_tab(id);
                 }
             }
             BrowserTabOp::Close { ids } => {
@@ -515,17 +519,24 @@ impl Browser {
             }
             BrowserTabOp::ExecuteScript {
                 id,
+                document_id,
                 script,
                 callback_id,
             } => {
                 let tabs = self.tabs.read().await;
-                if let Some(tab) = tabs.get(&TabId(id)) {
-                    let tab = tab.lock().await;
-                    let _ = tab.execute_script(&script, callback_id);
+                let result = match tabs.get(&TabId(id)) {
+                    Some(tab) => tab.lock().await.execute_extension_script(document_id, script, callback_id),
+                    None => Err(format!("Tab {id} closed before execution")),
+                };
+                if let Err(error) = result {
+                    if let Some(sender) = self.script_callbacks.lock().unwrap().remove(&callback_id) {
+                        let _ = sender.send(Err(error));
+                    }
                 }
             }
             BrowserTabOp::InsertCss {
                 id,
+                document_id,
                 extension_id,
                 css,
             } => {
@@ -540,7 +551,7 @@ impl Browser {
                         all_frames: false,
                         match_about_blank: false,
                     };
-                    let _ = tab.inject_content_scripts(vec![injection]);
+                    let _ = tab.inject_content_scripts(document_id, vec![injection]);
                 }
             }
         }
@@ -1078,10 +1089,12 @@ mod tests {
         drop(tab);
         drop(tabs);
 
+        assert_eq!(browser.extension_runtime.tab(tab_id.0).unwrap().url, "");
         let committed = "https://github.com/softwarecorporation/rv8";
         browser
             .handle_renderer_message(BrowserMessage::Navigate {
                 tab_id: tab_id.0,
+                document_id: 7,
                 url: committed.into(),
             })
             .await;
@@ -1105,6 +1118,11 @@ mod tests {
             .handle_renderer_message(BrowserMessage::LoadComplete { tab_id: tab_id.0 })
             .await;
         assert_eq!(browser.tabs.read().await[&tab_id].lock().await.loading_progress(), 100);
+
+        browser.navigate_tab(tab_id, "https://example.org/").await.unwrap();
+        let mirror = browser.extension_runtime.tab(tab_id.0).unwrap();
+        assert_eq!(mirror.url, committed);
+        assert_eq!(mirror.document_id, 7);
 
         let result = browser
             .navigate_tab(TabId(999), "https://example.com")

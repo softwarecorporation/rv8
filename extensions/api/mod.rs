@@ -54,11 +54,20 @@ impl ApiRequest {
         self.args.get(idx).and_then(|v| v.as_i64())
     }
 
-    // Authorization and both injection handlers must use the same target.
-    fn injection(&self) -> Option<(&serde_json::Map<String, Value>, u64)> {
-        let details = self.options(0)?;
-        let tab_id = details.get("target")?.get("tabId")?.as_u64()?;
-        Some((details, tab_id))
+    // Carry the exact document checked here through the queue to the renderer.
+    pub(super) fn injection(
+        &self,
+        runtime: &ExtensionRuntime,
+        granted: &PermissionSet,
+    ) -> Result<(&serde_json::Map<String, Value>, ExtensionTab), String> {
+        let target = self.options(0).and_then(|details| {
+            let id = details.get("target")?.get("tabId")?.as_u64()?;
+            Some((details, id))
+        });
+        let (details, id) = target.ok_or_else(|| {
+            format!("scripting.{} requires target.tabId", self.method)
+        })?;
+        Ok((details, check_tab_access(self, granted, runtime.tab(id))?))
     }
 }
 
@@ -118,15 +127,6 @@ pub(super) fn check_permissions(
         ));
     }
 
-    if req.namespace == "scripting"
-        && matches!(
-            req.method.as_str(),
-            "executeScript" | "insertCSS" | "removeCSS"
-        )
-    {
-        let tab = req.injection().and_then(|(_, id)| runtime.tab(id));
-        check_tab_access(req, &granted, tab)?;
-    }
     Ok(granted)
 }
 
@@ -134,11 +134,10 @@ fn check_tab_access(
     req: &ApiRequest,
     granted: &PermissionSet,
     tab: Option<ExtensionTab>,
-) -> Result<u64, String> {
+) -> Result<ExtensionTab, String> {
     // activeTab requires a user invocation. The runtime tracks selection only,
     // so it cannot establish a temporary grant for this extension and origin.
-    tab.filter(|tab| granted.has_host(&tab.url))
-        .map(|tab| tab.id)
+    tab.filter(|tab| !tab.url.is_empty() && granted.has_host(&tab.url))
         .ok_or_else(|| {
             format!(
                 "{}.{} requires host permission for the target tab",
@@ -266,6 +265,35 @@ mod tests {
     }
 
     #[test]
+    fn cookie_paths_are_encoded_only_for_permission_checks() {
+        let question_mark = "https://example.com/a%3Fb";
+        let space = "https://example.com/a%20b";
+        let (rt, id, _dir) = runtime_with(json!({
+            "manifest_version": 3, "permissions": ["cookies"],
+            "host_permissions": [question_mark, space]
+        }));
+        let jar = Arc::new(CookieJar::ephemeral());
+        rt.set_cookie_jar(jar.clone());
+        let call = |method: &str, details: Value| {
+            rt.call_api(ApiRequest::new("cookies", method, id.clone()).with_args(vec![details]))
+        };
+        let ungranted = json!({"domain": "example.com", "path": "/a", "name": "sid"});
+        assert!(call("get", ungranted).unwrap_err().contains("host permission"));
+        for (path, url) in [("/a?b", question_mark), ("/a b", space)] {
+            let details = json!({
+                "domain": "example.com", "path": path, "name": "sid", "value": "ok"
+            });
+            let cookie = call("set", details.clone()).unwrap();
+            assert_eq!(cookie["path"], path);
+            assert_eq!(jar.get("example.com", path, "sid").unwrap().value, "ok");
+            assert_eq!(call("get", details.clone()).unwrap(), cookie);
+            assert_eq!(call("getAll", json!({"url": url})), Ok(json!([cookie])));
+            assert_eq!(call("remove", details), Ok(json!(true)));
+            assert!(jar.get("example.com", path, "sid").is_none());
+        }
+    }
+
+    #[test]
     fn script_injection_requires_host_access_to_the_tab() {
         let (rt, id, _dir) = runtime_with(json!({
             "manifest_version": 2, "permissions": ["scripting", "https://*.example.com/*"]
@@ -289,11 +317,11 @@ mod tests {
         assert!(rt
             .call_api(missing_tab)
             .unwrap_err()
-            .contains("host permission"));
+            .contains("target.tabId"));
         // An allowed call reaches the driver lookup; no driver is installed here.
         assert!(inject("executeScript", 1).contains("browser driver"));
         assert!(inject("insertCSS", 1).contains("browser driver"));
-        rt.update_tab_url(1, "https://bank.test/");
+        rt.commit_document(1, 2, "https://bank.test/");
         assert!(inject("executeScript", 1).contains("host permission"));
         let eval =
             ApiRequest::new("devtools.inspectedWindow", "eval", id).with_args(vec![json!("1")]);

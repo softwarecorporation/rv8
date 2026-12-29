@@ -11,7 +11,8 @@
 //! - **Renderer Processes**: HTML/CSS parsing, layout, painting. A separate
 //!   process does not provide a renderer sandbox.
 //!
-//! Compositing and networking run in the browser. Separate GPU and network
+//! The browser composites frames and owns the network manager. Renderers
+//! fetch pages directly through Servo or reqwest. Separate GPU and network
 //! processes are not implemented.
 //!
 //! ## Modules

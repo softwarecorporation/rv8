@@ -226,7 +226,6 @@ impl ServoEmbedder {
         #[cfg(not(feature = "servo-render"))]
         {
             use log::error;
-            self.current_url = url.to_string();
             info!("Fetching URL: {}", url);
             match reqwest::get(url).await {
                 Ok(response) => {
@@ -236,6 +235,7 @@ impl ServoEmbedder {
                         return Err(format!("HTTP error: {}", response.status()));
                     }
 
+                    let committed_url = response.url().to_string();
                     match response.text().await {
                         Ok(html) => {
                             info!("Parsing HTML...");
@@ -246,6 +246,7 @@ impl ServoEmbedder {
                                 *dom = DomTree::new();
                                 parser::parse_html(&html, &mut dom);
                             }
+                            self.current_url = committed_url;
                             self.title = self.dom_tree.read().document_title().unwrap_or_default();
                             info!("HTML parsing complete");
                         }
@@ -323,9 +324,20 @@ impl ServoEmbedder {
         }
     }
 
+    pub(crate) fn document_ready(&self) -> bool {
+        #[cfg(feature = "servo-render")]
+        if let Some(servo) = &self.servo {
+            return servo.document_ready();
+        }
+        !self.loading && !self.current_url.is_empty()
+    }
+
     /// Inject content scripts: first CSS as <style> elements, then each JS source.
     pub async fn inject_content_scripts(&mut self, scripts: Vec<ContentScriptInjection>) {
         for inj in scripts {
+            if !self.document_ready() {
+                return;
+            }
             if !inj.css.is_empty() {
                 let css = inj.css.join("\n");
                 let css_script = format!(
@@ -337,6 +349,9 @@ impl ServoEmbedder {
                 }
             }
             for src in &inj.js {
+                if !self.document_ready() {
+                    return;
+                }
                 if let Err(e) = self.execute_script(src).await {
                     warn!("Failed to execute content script for {}: {}", inj.extension_id, e);
                 }
@@ -515,9 +530,7 @@ impl ServoEmbedder {
         let Some(url) = self.servo.as_ref().and_then(ServoRenderer::take_url_change) else {
             return false;
         };
-        if self.current_url == url.as_str() {
-            return false;
-        }
+        // Reloads can replace the document without changing its URL.
         self.current_url = url.into();
         true
     }

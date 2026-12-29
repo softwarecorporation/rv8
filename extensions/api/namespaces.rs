@@ -63,7 +63,7 @@ pub fn handle(runtime: &ExtensionRuntime, req: ApiRequest, granted: &PermissionS
         "notifications" => notifications(runtime, &req),
         "contextMenus" => context_menus(runtime, &req),
         "menus" => context_menus(runtime, &req),
-        "scripting" => scripting(runtime, &req),
+        "scripting" => scripting(runtime, &req, granted),
         "declarativeNetRequest" => declarative_net_request(runtime, &req),
         "i18n" => i18n(runtime, &req),
         "permissions" => permissions(runtime, &req),
@@ -271,31 +271,14 @@ fn tabs(runtime: &ExtensionRuntime, req: &ApiRequest) -> ApiResponse {
             let active = opts.get("active").and_then(|v| v.as_bool()).unwrap_or(true);
             let pinned = opts.get("pinned").and_then(|v| v.as_bool()).unwrap_or(false);
             let id = runtime.create_tab_driver(&url, active)?;
-            let mut new_tab = ExtensionTab {
-                id,
-                url,
-                title: String::new(),
-                active,
-                pinned,
-                highlighted: active,
-                incognito: false,
-                window_id: runtime.current_window_id(),
-                index: 0,
-                status: Some("loading".into()),
-                favicon_url: None,
-            };
-            {
-                let mut state = runtime.tab_state();
-                new_tab.index = state.len() as u32;
-                if active {
-                    for t in state.iter_mut() {
-                        t.active = false;
-                        t.highlighted = false;
-                    }
-                }
-                state.push(new_tab.clone());
+            runtime.new_tab(id, "");
+            if active {
+                runtime.set_active_tab(id);
             }
-            Ok(tab_to_value(new_tab))
+            let mut state = runtime.tab_state();
+            let tab = state.iter_mut().find(|t| t.id == id).ok_or("Tab closed during creation")?;
+            tab.pinned = pinned;
+            Ok(tab_to_value(tab.clone()))
         }
         "update" => {
             let (id, props) = if let Some(props) = req.options(0) {
@@ -312,8 +295,7 @@ fn tabs(runtime: &ExtensionRuntime, req: &ApiRequest) -> ApiResponse {
             let mut updated = None;
             for t in state.iter_mut() {
                 if t.id == id {
-                    if let Some(url) = props.get("url").and_then(|v| v.as_str()) {
-                        t.url = url.to_string();
+                    if props.get("url").is_some_and(Value::is_string) {
                         t.status = Some("loading".into());
                     }
                     if let Some(pinned) = props.get("pinned").and_then(|v| v.as_bool()) {
@@ -1056,12 +1038,10 @@ fn context_menus(runtime: &ExtensionRuntime, req: &ApiRequest) -> ApiResponse {
 
 // ── scripting ──
 
-fn scripting(runtime: &ExtensionRuntime, req: &ApiRequest) -> ApiResponse {
+fn scripting(runtime: &ExtensionRuntime, req: &ApiRequest, granted: &PermissionSet) -> ApiResponse {
     match req.method.as_str() {
         "executeScript" => {
-            let (injection, tab_id) = req
-                .injection()
-                .ok_or("scripting.executeScript requires target.tabId")?;
+            let (injection, tab) = req.injection(runtime, granted)?;
             let code = if let Some(code) = injection.get("code").and_then(|v| v.as_str()) {
                 code.to_string()
             } else if let Some(func) = injection.get("func").and_then(|v| v.as_str()) {
@@ -1088,21 +1068,22 @@ fn scripting(runtime: &ExtensionRuntime, req: &ApiRequest) -> ApiResponse {
             } else {
                 return Err("scripting.executeScript requires code, func, or files".into());
             };
-            let result = runtime.execute_script_tab_driver(tab_id, &code)?;
+            let result = runtime.execute_script_tab_driver(&tab, &code)?;
             Ok(json!([{"result": result}]))
         }
         "insertCSS" => {
-            let (injection, tab_id) = req
-                .injection()
-                .ok_or("scripting.insertCSS requires target.tabId")?;
+            let (injection, tab) = req.injection(runtime, granted)?;
             let css = injection
                 .get("css")
                 .and_then(|v| v.as_str())
                 .ok_or("scripting.insertCSS requires css")?;
-            runtime.insert_css_tab_driver(tab_id, &req.extension_id.0, css)?;
+            runtime.insert_css_tab_driver(&tab, &req.extension_id.0, css)?;
             Ok(Value::Null)
         }
-        "removeCSS" => Err("scripting.removeCSS requires a JS bridge".into()),
+        "removeCSS" => {
+            req.injection(runtime, granted)?;
+            Err("scripting.removeCSS requires a JS bridge".into())
+        }
         "registerContentScripts" => {
             let scripts = req.args.first().and_then(|v| v.as_array()).cloned().unwrap_or_default();
             let mut map = runtime.registered_content_scripts();
@@ -1394,11 +1375,15 @@ fn cookie_host_allowed(granted: &PermissionSet, scheme: &str, domain: &str, path
     let host = domain.strip_prefix('.').unwrap_or(domain);
     // A domain is a jar key, not a URL. Do not authorize a different host
     // or path after URL parsing (for example, a domain containing a slash).
-    Url::parse(&format!("{scheme}://{host}{path}")).is_ok_and(|url| {
-        url.host_str().is_some_and(|h| h.eq_ignore_ascii_case(host))
-            && url.path() == path
-            && granted.has_host(url.as_str())
-    })
+    let Ok(mut url) = Url::parse(&format!("{scheme}://{host}/")) else {
+        return false;
+    };
+    if !url.host_str().is_some_and(|h| h.eq_ignore_ascii_case(host)) {
+        return false;
+    }
+    // Encode path data only for permission matching, not for the jar key.
+    url.set_path(path);
+    granted.has_host(url.as_str())
 }
 
 fn cookie_domain_and_path(
@@ -1618,8 +1603,8 @@ fn devtools(runtime: &ExtensionRuntime, req: &ApiRequest, granted: &PermissionSe
                 let expr = req
                     .string_arg(0)
                     .ok_or("devtools.inspectedWindow.eval requires an expression")?;
-                let id = super::check_tab_access(req, granted, runtime.active_tab())?;
-                match runtime.execute_script_tab_driver(id, expr) {
+                let tab = super::check_tab_access(req, granted, runtime.active_tab())?;
+                match runtime.execute_script_tab_driver(&tab, expr) {
                     Ok(result) => Ok(json!([result, null])),
                     Err(e) => Ok(json!([null, {"value": e, "isError": true}])),
                 }

@@ -35,6 +35,9 @@ pub struct ExtensionId(pub String);
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ExtensionTab {
     pub id: u64,
+    /// Renderer-local generation. Never accept it from extension-supplied JSON.
+    #[serde(skip)]
+    pub(crate) document_id: u64,
     pub url: String,
     pub title: String,
     pub active: bool,
@@ -105,9 +108,9 @@ pub trait TabDriver: Send + Sync {
     /// Reload a tab.
     fn reload_tab(&self, id: u64) -> Result<(), String>;
     /// Insert CSS into the given tab.
-    fn insert_css(&self, tab_id: u64, extension_id: &str, css: &str) -> Result<(), String>;
+    fn insert_css(&self, tab: &ExtensionTab, extension_id: &str, css: &str) -> Result<(), String>;
     /// Execute a script in the given tab and block until the result is returned.
-    fn execute_script(&self, tab_id: u64, script: &str) -> Result<serde_json::Value, String>;
+    fn execute_script(&self, tab: &ExtensionTab, script: &str) -> Result<serde_json::Value, String>;
 }
 
 /// Background script / service worker descriptor for an extension.
@@ -454,10 +457,15 @@ impl ExtensionRuntime {
 
     pub fn new_tab(&self, tab_id: u64, url: &str) {
         let mut state = self.tab_state.lock();
+        // tabs.create may have already registered a pending tab.
+        if state.iter().any(|tab| tab.id == tab_id) {
+            return;
+        }
         let index = state.len() as u32;
         let active = state.is_empty();
         state.push(ExtensionTab {
             id: tab_id,
+            document_id: 0,
             url: url.to_string(),
             title: String::new(),
             active,
@@ -486,9 +494,10 @@ impl ExtensionRuntime {
         }
     }
 
-    pub fn update_tab_url(&self, tab_id: u64, url: &str) {
+    pub(crate) fn commit_document(&self, tab_id: u64, document_id: u64, url: &str) {
         let mut state = self.tab_state.lock();
         if let Some(t) = state.iter_mut().find(|t| t.id == tab_id) {
+            t.document_id = document_id;
             t.url = url.to_string();
         }
     }
@@ -700,20 +709,20 @@ impl ExtensionRuntime {
             .reload_tab(id)
     }
 
-    pub fn insert_css_tab_driver(&self, id: u64, extension_id: &str, css: &str) -> Result<(), String> {
+    pub fn insert_css_tab_driver(&self, tab: &ExtensionTab, extension_id: &str, css: &str) -> Result<(), String> {
         self.tab_driver
             .lock()
             .as_ref()
             .ok_or("Tab operations require a browser driver".to_string())?
-            .insert_css(id, extension_id, css)
+            .insert_css(tab, extension_id, css)
     }
 
-    pub fn execute_script_tab_driver(&self, id: u64, script: &str) -> Result<serde_json::Value, String> {
+    pub fn execute_script_tab_driver(&self, tab: &ExtensionTab, script: &str) -> Result<serde_json::Value, String> {
         self.tab_driver
             .lock()
             .as_ref()
             .ok_or("Tab operations require a browser driver".to_string())?
-            .execute_script(id, script)
+            .execute_script(tab, script)
     }
 
     /// Dispatch an API request into the adapter.
