@@ -8,9 +8,12 @@ import os
 import platform
 import subprocess
 import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from functools import partial
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Thread
 
 from playwright.sync_api import sync_playwright
 
@@ -59,7 +62,48 @@ def stage_source(evaluate, script):
         raise RuntimeError('Workload source changed in transit')
 
 
-def run(binary, rounds):
+@contextmanager
+def page_urls(same_origin):
+    pages = {'initial': compare.URL}
+    pages.update({key: f'{compare.URL}<!--{key}-->' for key in WORKLOADS | EXTRA_JS})
+    if not same_origin:
+        yield pages
+        return
+
+    # Serve the same documents, not files from the working directory. Different
+    # paths force real navigations while keeping the origin fixed.
+    bodies = {f'/{key}': url.removeprefix('data:text/html,').encode() for key, url in pages.items()}
+
+    class Fixture(BaseHTTPRequestHandler):
+        timeout = 10
+
+        def do_GET(self):
+            if self.headers.get('Host') != host or self.path not in bodies:
+                self.send_error(404)
+                return
+            body = bodies[self.path]
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/html; charset=utf-8')
+            self.send_header('Content-Length', str(len(body)))
+            self.send_header('Cache-Control', 'no-store')
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    with ThreadingHTTPServer(('127.0.0.1', 0), Fixture) as server:
+        host = f'127.0.0.1:{server.server_port}'
+        thread = Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            yield {key: f'http://{host}/{key}' for key in pages}
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def run(binary, rounds, *, same_origin=False):
     versions = {}
     scripts = {}
     results = {
@@ -67,22 +111,26 @@ def run(binary, rounds):
         'cpu': subprocess.check_output(['sysctl', '-n', 'machdep.cpu.brand_string'], text=True).strip(),
         'cores': os.cpu_count(), 'macOS': platform.mac_ver()[0], 'python': platform.python_version(),
         'rendererSha256': hashlib.sha256(binary.read_bytes()).hexdigest(),
+        'navigation': 'same-origin-http' if same_origin else 'data',
         'versions': versions, 'scriptSha256': scripts, 'runs': [],
     }
     workloads = WORKLOADS | EXTRA_JS
-    with sync_playwright() as driver:
+    with page_urls(same_origin) as urls, sync_playwright() as driver:
+        initial = urls['initial']
         engines = {
-            'rv8': partial(compare.rv8, binary),
-            'chromium': partial(compare.reference, driver.chromium, versions=versions),
-            'webkit': partial(compare.reference, driver.webkit, versions=versions),
-            'firefox': partial(compare.reference, driver.firefox, versions=versions),
-            'ladybird': partial(compare.ladybird, compare.URL, versions=versions),
+            'rv8': partial(compare.rv8, binary, initial),
+            'chromium': partial(compare.reference, driver.chromium, initial, versions=versions),
+            'webkit': partial(compare.reference, driver.webkit, initial, versions=versions),
+            'firefox': partial(compare.reference, driver.firefox, initial, versions=versions),
+            'ladybird': partial(compare.ladybird, initial, versions=versions),
         }
         for i in range(rounds):
             for engine in order(engines, i):
                 print(f'Round {i + 1}: {engine}', flush=True)
                 previous = versions.copy()
                 with engines[engine]() as (_, evaluate, navigate):
+                    if same_origin and evaluate('location.href') != initial:
+                        raise RuntimeError(f'{engine}: unexpected initial URL')
                     if engine in previous and versions[engine] != previous[engine]:
                         raise RuntimeError(f'{engine} changed versions during the run')
                     run = {'round': i + 1, 'engine': engine, 'load1': round(os.getloadavg()[0], 2), 'ms': {}}
@@ -90,7 +138,9 @@ def run(binary, rounds):
                     # JavaScript cases afterwards, alternating their order by round.
                     extra = list(reversed(EXTRA_JS)) if i % 2 else list(EXTRA_JS)
                     for key in order(WORKLOADS, (i * 3) % 10) + extra:
-                        navigate(compare.URL + '<!--' + key + '-->')
+                        navigate(urls[key])
+                        if same_origin and evaluate('location.href') != urls[key]:
+                            raise RuntimeError(f'{engine}: unexpected URL for {key}')
                         token = str(time.time_ns())
                         page = evaluate(f'globalThis.pageToken = "{token}"; '
                                         'JSON.stringify([innerWidth, innerHeight, devicePixelRatio, '
@@ -135,13 +185,14 @@ def run(binary, rounds):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('binary', type=Path)
+    parser.add_argument('--same-origin', action='store_true', help='serve all documents from one loopback origin')
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument('--smoke', action='store_true', help='check one round without exporting results')
     target.add_argument('--output', type=Path, help='write the full ten rounds to a new JSON file')
     args = parser.parse_args()
     if args.output and args.output.exists():
         parser.error('output already exists')
-    result = run(args.binary.resolve(strict=True), 1 if args.smoke else 10)
+    result = run(args.binary.resolve(strict=True), 1 if args.smoke else 10, same_origin=args.same_origin)
     if args.output:
         with args.output.open('x') as out:
             json.dump(result, out, ensure_ascii=False, indent=2, allow_nan=False)

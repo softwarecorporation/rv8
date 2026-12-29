@@ -700,6 +700,13 @@ python3 conformance/compare_pages.py "$renderer" --smoke
 python3 conformance/compare_pages.py "$renderer" --output results.json
 ```
 
+By default, each document uses a `data:` URL with a separate opaque origin.
+To check whether navigation history affects the comparison, repeat both commands
+with `--same-origin` and a different output file. The runner serves the same HTML
+at distinct paths on one loopback HTTP origin and checks the URL after every
+navigation. Each engine still decides whether to reuse a JavaScript runtime.
+Compare the two `navigation` modes separately. Do not pool their samples.
+
 The smoke run checks 35 combinations without exporting timings. The full run
 starts each engine once per round for ten rounds. Every engine occupies each
 position twice and follows every other engine twice. The same balance applies

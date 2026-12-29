@@ -9,10 +9,12 @@ import sys
 import unittest
 from contextlib import nullcontext, redirect_stdout
 from copy import deepcopy
+from http.client import HTTPConnection
 from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+from urllib.parse import urlsplit
 
 with patch.dict(sys.modules, {'playwright.sync_api': SimpleNamespace(sync_playwright=None)}):
     if __package__:
@@ -91,6 +93,24 @@ def run_page(key, warmup, measurement, *, page=PAGE, truncate_source=False):
 
 
 class PageChecks(unittest.TestCase):
+    def test_same_origin_documents(self):
+        with pages.page_urls(False) as original, pages.page_urls(True) as urls:
+            self.assertEqual(set(urls), {'initial', *pages.WORKLOADS, *pages.EXTRA_JS})
+            origin = urlsplit(urls['initial'])
+            self.assertEqual((origin.scheme, origin.hostname), ('http', '127.0.0.1'))
+            self.assertEqual(len(set(urls.values())), len(urls))
+            for key, url in urls.items():
+                address = urlsplit(url)
+                self.assertEqual((address.scheme, address.netloc), (origin.scheme, origin.netloc))
+                conn = HTTPConnection(origin.netloc, timeout=5)
+                try:
+                    conn.request('GET', address.path)
+                    response = conn.getresponse()
+                    self.assertEqual(response.status, 200)
+                    self.assertEqual('data:text/html,' + response.read().decode(), original[key])
+                finally:
+                    conn.close()
+
     def test_results(self):
         cases = list(fixtures())
         self.assertCountEqual([case[0] for case in cases], pages.WORKLOADS | pages.EXTRA_JS)
