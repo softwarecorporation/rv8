@@ -64,7 +64,8 @@ pub struct BrowserConfig {
     /// Explicit writable browser data directories for immutable deployments.
     pub data_dirs: BrowserDataDirs,
 
-    /// Enable sandboxing for renderer processes
+    /// Requested renderer isolation. RV8 does not yet implement a sandbox;
+    /// do not rely on this setting to isolate untrusted content.
     pub sandbox: bool,
 
     /// User agent override

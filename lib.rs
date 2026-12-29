@@ -8,7 +8,8 @@
 //! RV8 uses a multi-process architecture similar to Chrome:
 //!
 //! - **Browser Process**: UI, profile management, navigation
-//! - **Renderer Processes**: HTML/CSS parsing, layout, painting (sandboxed)
+//! - **Renderer Processes**: HTML/CSS parsing, layout, painting. A separate
+//!   process does not provide a renderer sandbox.
 //!
 //! Compositing and networking run in the browser. Separate GPU and network
 //! processes are not implemented.

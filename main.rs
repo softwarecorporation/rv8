@@ -75,7 +75,7 @@ fn run_browser_process(initial_url: &str) -> Result<(), String> {
     result
 }
 
-/// Run a renderer subprocess (sandboxed)
+/// Run a renderer subprocess. RV8 does not yet isolate it in a sandbox.
 fn run_renderer_process(args: &[String]) {
     info!("Starting renderer process...");
 
