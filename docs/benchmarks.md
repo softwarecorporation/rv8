@@ -1,5 +1,61 @@
 # RV8 renderer benchmarks
 
+## December 29, 2026
+
+RV8 had the lowest median for article highlights in both series. Chromium led on DOM construction, table edits, feed processing and search. Ladybird led on block layout. The calendar result changed: Ladybird had the lowest median on one HTTP origin, WebKit on separate data URLs.
+
+DOM calls still cost the most relative to Chromium. On one origin, RV8 took 4.9 times as long to build and check 5,000 rows and 5.3 times as long to edit the detached table. Chromium finished both tasks faster in every round. Layout results were closer: on data URLs RV8 and Ladybird each finished first against the other in five rounds.
+
+### One HTTP origin
+
+Each task opens a fresh path on the same loopback server. The run took place from 12:44:35 to 12:48:47 UTC. One-minute load at session start ranged from 7.19 to 15.94.
+
+| Page time in ms, median [min, max] | RV8 | Chromium 151.0.7922.34 | WebKit 26.5 | Firefox 153.0 | Ladybird 2026.52.1 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Highlight 384 phrases | 3.53 [2.11, 6.78] | 29.15 [25.00, 32.30] | 37.00 [33.00, 53.00] | 27.00 [14.00, 33.00] | 5.15 [2.00, 9.50] |
+| Process 32,768 feed records | 12.68 [5.39, 16.41] | 6.95 [6.40, 8.20] | 14.50 [6.00, 17.00] | 19.50 [7.00, 27.00] | 13.90 [12.50, 17.90] |
+| Create and verify 5,000 DOM rows | 21.57 [9.06, 29.16] | 4.40 [2.20, 6.00] | 6.00 [4.00, 9.00] | 6.00 [3.00, 10.00] | 4.75 [2.30, 6.40] |
+| Replace 3,072 detached table rows | 8.25 [3.56, 9.40] | 1.55 [1.00, 2.30] | 2.00 [1.00, 3.00] | 6.50 [3.00, 8.00] | 39.95 [34.00, 46.50] |
+| Resize 4,096 blocks 32 times | 106.80 [103.76, 114.58] | 98.35 [95.20, 129.10] | 183.00 [177.00, 186.00] | 103.00 [99.00, 108.00] | 86.20 [83.50, 102.50] |
+| Find meeting windows for 2,048 requests | 27.54 [16.41, 32.06] | 25.05 [20.30, 26.00] | 29.50 [15.00, 34.00] | 28.50 [18.00, 32.00] | 21.65 [18.80, 22.50] |
+| Index and search 1,792 multilingual itineraries | 9.78 [4.84, 10.89] | 7.85 [6.70, 8.30] | 8.00 [5.00, 12.00] | 9.00 [4.00, 12.00] | 10.35 [7.40, 11.50] |
+
+### Separate data URLs
+
+Each task opens the same HTML as above, but with a distinct opaque origin. Engines can reuse different JavaScript state between pages. This series ran separately from 12:49:14 to 12:53:39 UTC, with load between 5.97 and 13.60. The series ran in a fixed order, so a time difference alone cannot establish that changing the origin caused it.
+
+| Page time in ms, median [min, max] | RV8 | Chromium 151.0.7922.34 | WebKit 26.5 | Firefox 153.0 | Ladybird 2026.52.1 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Highlight 384 phrases | 4.08 [1.86, 9.37] | 26.90 [23.60, 33.00] | 35.00 [23.00, 49.00] | 20.50 [9.00, 32.00] | 7.10 [1.80, 8.60] |
+| Process 32,768 feed records | 13.09 [6.79, 14.78] | 6.65 [6.20, 9.50] | 14.50 [8.00, 17.00] | 16.50 [8.00, 24.00] | 13.75 [12.60, 17.30] |
+| Create and verify 5,000 DOM rows | 21.53 [9.25, 25.79] | 2.45 [2.00, 5.40] | 5.50 [3.00, 8.00] | 6.50 [3.00, 8.00] | 4.65 [2.40, 6.10] |
+| Replace 3,072 detached table rows | 6.70 [3.68, 8.43] | 1.40 [1.20, 2.30] | 2.00 [1.00, 3.00] | 7.50 [2.00, 10.00] | 39.35 [33.50, 42.40] |
+| Resize 4,096 blocks 32 times | 88.81 [83.68, 116.51] | 97.95 [95.10, 128.80] | 180.50 [171.00, 190.00] | 104.00 [95.00, 108.00] | 87.05 [83.70, 101.90] |
+| Find meeting windows for 2,048 requests | 29.15 [16.20, 34.57] | 24.15 [19.00, 25.70] | 18.50 [15.00, 36.00] | 27.50 [17.00, 36.00] | 21.85 [18.40, 22.80] |
+| Index and search 1,792 multilingual itineraries | 11.00 [5.49, 13.04] | 6.65 [4.10, 8.00] | 8.50 [4.00, 12.00] | 11.50 [5.00, 14.00] | 10.65 [7.40, 12.20] |
+
+### Reproduce both series
+
+All 700 measured runs and 700 full warmups passed their output checks on the same 15-core Apple M5 Pro running macOS 27.0. Each round starts each engine in a fresh process. Each script times its work with `performance.now()` on an 800 × 600 page. The timers exclude automation, navigation, launch and final paint. Only the block test forces synchronous layout. Engine order and the first five workloads rotate; calendar and search alternate at the end. The [charts and JSON download](https://rv8.tsc.hk/#method) keep the sessions, loads and script hashes separate. The Mac ran other jobs. Repeat small differences on an idle machine.
+
+The [renderer revision](https://github.com/softwarecorporation/rv8/commit/e37551e11e2b400a4bcbc9096b920c598f52c9ad) used a [candidate Servo revision](https://github.com/softwarecorporation/servo/commit/9ac6898ffa93c6d03615a514f17571128934cbc2) ahead of its recorded pin. The measured binary’s SHA-256 was `2f1eff02de7bf5389a402a749469e89ca209df3aefb49ce87247d450da982462`. Follow the [five-engine setup](https://github.com/softwarecorporation/rv8/blob/c90ec8f27f802c35da67a3f929c62f01f137757f/conformance/readme.md#run-all-five-engines-on-macos), then run these commands from the RV8 repository with two unused sibling paths:
+
+```sh
+git worktree add --detach ../rv8-renderer e37551e11e2b400a4bcbc9096b920c598f52c9ad
+git worktree add --detach ../rv8-benchmarks c90ec8f27f802c35da67a3f929c62f01f137757f
+cd ../rv8-renderer
+git submodule update --init --recursive
+git -C third_party/servo fetch origin 9ac6898ffa93c6d03615a514f17571128934cbc2
+git -C third_party/servo checkout --detach 9ac6898ffa93c6d03615a514f17571128934cbc2
+cargo build --locked --release --target-dir target --features experimental-indexeddb --bin rv8-conformance-renderer
+renderer="$PWD/target/release/rv8-conformance-renderer"
+cd ../rv8-benchmarks
+python3 conformance/compare_pages.py "$renderer" --same-origin --smoke
+python3 conformance/compare_pages.py "$renderer" --same-origin --output origin.json
+python3 conformance/compare_pages.py "$renderer" --smoke
+python3 conformance/compare_pages.py "$renderer" --output data.json
+```
+
 ## December 28, 2026
 
 DOM construction showed the largest gap. RV8’s fastest run took 23.20 ms, longer than the slowest of the 40 reference runs (11.00 ms). RV8 had the lowest median for article highlights and block layout, but Ladybird’s ranges overlapped both. Chromium had the lowest median for the feed and multilingual search. Ladybird had the lowest median for shared calendars. These tests do not measure total browsing speed.
@@ -18,7 +74,7 @@ All 350 measured runs and 350 full warmups passed the same output checks. The [r
 
 Only the interval measured by `performance.now()` inside each page counts. The layout workload forces synchronous reflow. No timer includes launch, automation, navigation or final paint. In a separate [Speedometer 3.1 compatibility run](../conformance/readme.md#run-speedometer-31-on-all-five-engines), each engine completed all 580 steps at 850 × 650. That run exported no scores.
 
-The Mac ran other builds during this test. One-minute load ranged from 9.41 to 112.77 at session start on a 15-core Apple M5 Pro with macOS 27.0. The [charts and downloadable JSON](https://rv8.tsc.hk/#method) include every sample, even the slowest ones. Repeat on an idle machine before interpreting small differences.
+The Mac ran other builds during this test. One-minute load ranged from 9.41 to 112.77 at session start on a 15-core Apple M5 Pro with macOS 27.0. The [archived charts and embedded JSON](https://github.com/softwarecorporation/rv8/blob/72af04f45cb234684ec8be7ea052d44044912d89/website/index.html) include every sample, even the slowest ones. Repeat on an idle machine before interpreting small differences.
 
 To reproduce, build [RV8 6d13d7a](https://github.com/softwarecorporation/rv8/commit/6d13d7a03a7e001d7f9c5939a8cd2ad01379e6fe) at its [Servo pin](https://github.com/softwarecorporation/servo/commit/6ee1436db99bb53174016e31c7d5430c2e2c1273) with `cargo build --locked --release --features experimental-indexeddb --bin rv8-conformance-renderer`. Pass the absolute path of that binary to the [five-engine instructions](https://github.com/softwarecorporation/rv8/blob/c51d4a2be7296a6766ed10b97231cbce5a1c48c7/conformance/readme.md#run-all-five-engines-on-macos) in a separate checkout of the comparison script. The measured executable’s SHA-256 was `b84e80059493bcfc5360ffe198c2ce6e9a6b6198cc2be82e8b225b570e4df736`.
 
