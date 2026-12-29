@@ -1,5 +1,102 @@
 # RV8 renderer benchmarks
 
+## December 29, 2026
+
+RV8 had the lowest median for article highlights in both series. Chromium led on DOM construction, table edits, feed processing and search. Ladybird led on block layout. The calendar result changed: Ladybird had the lowest median on one HTTP origin, WebKit on separate data URLs.
+
+DOM calls still cost the most relative to Chromium. On one origin, RV8 took 4.9 times as long to build and check 5,000 rows and 5.3 times as long to edit the detached table. Chromium finished both tasks faster in every round. Layout results were closer: on data URLs RV8 and Ladybird each finished first against the other in five rounds.
+
+### One HTTP origin
+
+Each task opens a fresh path on the same loopback server. The run took place from 12:44:35 to 12:48:47 UTC. One-minute load at session start ranged from 7.19 to 15.94.
+
+| Page time in ms, median [min, max] | RV8 | Chromium 151.0.7922.34 | WebKit 26.5 | Firefox 153.0 | Ladybird 2026.52.1 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Highlight 384 phrases | 3.53 [2.11, 6.78] | 29.15 [25.00, 32.30] | 37.00 [33.00, 53.00] | 27.00 [14.00, 33.00] | 5.15 [2.00, 9.50] |
+| Process 32,768 feed records | 12.68 [5.39, 16.41] | 6.95 [6.40, 8.20] | 14.50 [6.00, 17.00] | 19.50 [7.00, 27.00] | 13.90 [12.50, 17.90] |
+| Create and verify 5,000 DOM rows | 21.57 [9.06, 29.16] | 4.40 [2.20, 6.00] | 6.00 [4.00, 9.00] | 6.00 [3.00, 10.00] | 4.75 [2.30, 6.40] |
+| Replace 3,072 detached table rows | 8.25 [3.56, 9.40] | 1.55 [1.00, 2.30] | 2.00 [1.00, 3.00] | 6.50 [3.00, 8.00] | 39.95 [34.00, 46.50] |
+| Resize 4,096 blocks 32 times | 106.80 [103.76, 114.58] | 98.35 [95.20, 129.10] | 183.00 [177.00, 186.00] | 103.00 [99.00, 108.00] | 86.20 [83.50, 102.50] |
+| Find meeting windows for 2,048 requests | 27.54 [16.41, 32.06] | 25.05 [20.30, 26.00] | 29.50 [15.00, 34.00] | 28.50 [18.00, 32.00] | 21.65 [18.80, 22.50] |
+| Index and search 1,792 multilingual itineraries | 9.78 [4.84, 10.89] | 7.85 [6.70, 8.30] | 8.00 [5.00, 12.00] | 9.00 [4.00, 12.00] | 10.35 [7.40, 11.50] |
+
+### Separate data URLs
+
+Each task opens the same HTML as above, but with a distinct opaque origin. Engines can reuse different JavaScript state between pages. This series ran separately from 12:49:14 to 12:53:39 UTC, with load between 5.97 and 13.60. The series ran in a fixed order, so a time difference alone cannot establish that changing the origin caused it.
+
+| Page time in ms, median [min, max] | RV8 | Chromium 151.0.7922.34 | WebKit 26.5 | Firefox 153.0 | Ladybird 2026.52.1 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Highlight 384 phrases | 4.08 [1.86, 9.37] | 26.90 [23.60, 33.00] | 35.00 [23.00, 49.00] | 20.50 [9.00, 32.00] | 7.10 [1.80, 8.60] |
+| Process 32,768 feed records | 13.09 [6.79, 14.78] | 6.65 [6.20, 9.50] | 14.50 [8.00, 17.00] | 16.50 [8.00, 24.00] | 13.75 [12.60, 17.30] |
+| Create and verify 5,000 DOM rows | 21.53 [9.25, 25.79] | 2.45 [2.00, 5.40] | 5.50 [3.00, 8.00] | 6.50 [3.00, 8.00] | 4.65 [2.40, 6.10] |
+| Replace 3,072 detached table rows | 6.70 [3.68, 8.43] | 1.40 [1.20, 2.30] | 2.00 [1.00, 3.00] | 7.50 [2.00, 10.00] | 39.35 [33.50, 42.40] |
+| Resize 4,096 blocks 32 times | 88.81 [83.68, 116.51] | 97.95 [95.10, 128.80] | 180.50 [171.00, 190.00] | 104.00 [95.00, 108.00] | 87.05 [83.70, 101.90] |
+| Find meeting windows for 2,048 requests | 29.15 [16.20, 34.57] | 24.15 [19.00, 25.70] | 18.50 [15.00, 36.00] | 27.50 [17.00, 36.00] | 21.85 [18.40, 22.80] |
+| Index and search 1,792 multilingual itineraries | 11.00 [5.49, 13.04] | 6.65 [4.10, 8.00] | 8.50 [4.00, 12.00] | 11.50 [5.00, 14.00] | 10.65 [7.40, 12.20] |
+
+### Reproduce both series
+
+All 700 measured runs and 700 full warmups passed their output checks on the same 15-core Apple M5 Pro running macOS 27.0. Each round starts each engine in a fresh process. Each script times its work with `performance.now()` on an 800 × 600 page. The timers exclude automation, navigation, launch and final paint. Only the block test forces synchronous layout. Engine order and the first five workloads rotate; calendar and search alternate at the end. The [charts and JSON download](https://rv8.tsc.hk/#method) keep the sessions, loads and script hashes separate. The Mac ran other jobs. Repeat small differences on an idle machine.
+
+The [renderer revision](https://github.com/softwarecorporation/rv8/commit/e37551e11e2b400a4bcbc9096b920c598f52c9ad) used a [candidate Servo revision](https://github.com/softwarecorporation/servo/commit/9ac6898ffa93c6d03615a514f17571128934cbc2) ahead of its recorded pin. The measured binary’s SHA-256 was `2f1eff02de7bf5389a402a749469e89ca209df3aefb49ce87247d450da982462`. Follow the [five-engine setup](https://github.com/softwarecorporation/rv8/blob/c90ec8f27f802c35da67a3f929c62f01f137757f/conformance/readme.md#run-all-five-engines-on-macos), then run these commands from the RV8 repository with two unused sibling paths:
+
+```sh
+git worktree add --detach ../rv8-renderer e37551e11e2b400a4bcbc9096b920c598f52c9ad
+git worktree add --detach ../rv8-benchmarks c90ec8f27f802c35da67a3f929c62f01f137757f
+cd ../rv8-renderer
+git submodule update --init --recursive
+git -C third_party/servo fetch origin 9ac6898ffa93c6d03615a514f17571128934cbc2
+git -C third_party/servo checkout --detach 9ac6898ffa93c6d03615a514f17571128934cbc2
+cargo build --locked --release --target-dir target --features experimental-indexeddb --bin rv8-conformance-renderer
+renderer="$PWD/target/release/rv8-conformance-renderer"
+cd ../rv8-benchmarks
+python3 conformance/compare_pages.py "$renderer" --same-origin --smoke
+python3 conformance/compare_pages.py "$renderer" --same-origin --output origin.json
+python3 conformance/compare_pages.py "$renderer" --smoke
+python3 conformance/compare_pages.py "$renderer" --output data.json
+```
+
+## December 28, 2026
+
+DOM construction showed the largest gap. RV8’s fastest run took 23.20 ms, longer than the slowest of the 40 reference runs (11.00 ms). RV8 had the lowest median for article highlights and block layout, but Ladybird’s ranges overlapped both. Chromium had the lowest median for the feed and multilingual search. Ladybird had the lowest median for shared calendars. These tests do not measure total browsing speed.
+
+| Page time in ms, median [min, max] | RV8 | Chromium 151.0.7922.34 | WebKit 26.5 | Firefox 153.0 | Ladybird 2026.52.1 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Highlight 384 phrases | 6.05 [4.31, 14.04] | 53.10 [31.40, 65.00] | 59.50 [45.00, 85.00] | 34.50 [30.00, 61.00] | 9.00 [2.10, 11.10] |
+| Process 32,768 feed records | 14.88 [10.36, 29.11] | 13.20 [10.00, 15.00] | 16.00 [13.00, 31.00] | 29.50 [20.00, 48.00] | 25.45 [19.20, 29.60] |
+| Create and verify 5,000 DOM rows | 33.45 [23.20, 63.03] | 4.60 [3.40, 8.50] | 7.00 [4.00, 9.00] | 8.00 [7.00, 11.00] | 5.25 [4.20, 5.50] |
+| Replace 3,072 detached table rows | 15.48 [8.71, 19.48] | 2.90 [1.80, 3.70] | 4.50 [3.00, 6.00] | 8.00 [6.00, 10.00] | 67.80 [43.30, 89.40] |
+| Resize 4,096 blocks 32 times | 191.28 [165.55, 282.11] | 201.65 [149.60, 361.50] | 481.00 [319.00, 531.00] | 298.00 [182.00, 1659.00] | 241.65 [131.50, 420.20] |
+| Find meeting windows for 2,048 requests | 39.56 [20.17, 42.78] | 38.55 [24.20, 48.10] | 34.00 [28.00, 39.00] | 47.00 [28.00, 233.00] | 33.60 [21.10, 41.00] |
+| Index and search 1,792 multilingual itineraries | 12.30 [6.10, 20.30] | 8.55 [6.60, 10.70] | 10.00 [7.00, 22.00] | 13.00 [10.00, 63.00] | 13.80 [9.40, 16.60] |
+
+All 350 measured runs and 350 full warmups passed the same output checks. The [runner](https://github.com/softwarecorporation/rv8/blob/c51d4a2be7296a6766ed10b97231cbce5a1c48c7/conformance/compare_pages.py) checked script hashes, the initial state of each new 800 × 600 page and the identity of each result. Across ten rounds, each engine ran twice in each position. The first five workloads rotated the same way. Calendar and search alternated in the last two positions.
+
+Only the interval measured by `performance.now()` inside each page counts. The layout workload forces synchronous reflow. No timer includes launch, automation, navigation or final paint. In a separate [Speedometer 3.1 compatibility run](../conformance/readme.md#run-speedometer-31-on-all-five-engines), each engine completed all 580 steps at 850 × 650. That run exported no scores.
+
+The Mac ran other builds during this test. One-minute load ranged from 9.41 to 112.77 at session start on a 15-core Apple M5 Pro with macOS 27.0. The [archived charts and embedded JSON](https://github.com/softwarecorporation/rv8/blob/72af04f45cb234684ec8be7ea052d44044912d89/website/index.html) include every sample, even the slowest ones. Repeat on an idle machine before interpreting small differences.
+
+To reproduce, build [RV8 6d13d7a](https://github.com/softwarecorporation/rv8/commit/6d13d7a03a7e001d7f9c5939a8cd2ad01379e6fe) at its [Servo pin](https://github.com/softwarecorporation/servo/commit/6ee1436db99bb53174016e31c7d5430c2e2c1273) with `cargo build --locked --release --features experimental-indexeddb --bin rv8-conformance-renderer`. Pass the absolute path of that binary to the [five-engine instructions](https://github.com/softwarecorporation/rv8/blob/c51d4a2be7296a6766ed10b97231cbce5a1c48c7/conformance/readme.md#run-all-five-engines-on-macos) in a separate checkout of the comparison script. The measured executable’s SHA-256 was `b84e80059493bcfc5360ffe198c2ce6e9a6b6198cc2be82e8b225b570e4df736`.
+
+## JavaScript feed comparison
+
+Run `python3 conformance/compare.py "$renderer" --javascript-feed --engines chromium webkit firefox` with the setup below. The page timer covers JSON parsing, filtering, stable sorting and Unicode string formatting. Input generation, result transfer and the independent Python check of every visible record are outside that timer. This measures one JavaScript workload, not layout, painting or overall browser speed.
+
+On a shared 15-core M5 Pro, the optimized [RV8 build](https://github.com/softwarecorporation/rv8/commit/6d13d7a03a7e001d7f9c5939a8cd2ad01379e6fe) with [Servo](https://github.com/softwarecorporation/servo/commit/6ee1436db99bb53174016e31c7d5430c2e2c1273) returned the same feed as all three references. Each process warmed up on 2,048 records. All five rotating rounds passed. One-minute load rose from 50 to 211 during this run, so repeat on an idle machine before drawing conclusions about small differences.
+
+| 32,768 records, ms | Median | Range |
+| --- | ---: | ---: |
+| RV8 | 18.68 | 14.30–20.60 |
+| Chromium 151.0.7922.34 | 9.90 | 9.50–12.40 |
+| WebKit 26.5 | 14.00 | 13.00–16.00 |
+| Firefox 153.0 | 27.00 | 24.00–32.00 |
+
+### Repeated JavaScript feed phases
+
+Run `python3 conformance/compare.py "$renderer" --javascript-feed-phases --engines chromium webkit firefox` to see which part of the feed takes time. Each fresh page installs one function, calls it once to warm up, then calls the same function five more times. Each call generates 32,768 records before the page timer starts. Python checks the complete formatted output and stable order after every call, including warmup.
+
+Each process reports the median of its five measured calls for JSON parse, filter, stable sort, format (map and join), total page time and host round trip. The summary gives the median and range of those process medians. Phase medians need not add up to the median total. A zero phase can mean the clock did not resolve it. The host timer includes input generation and result transfer but excludes Python validation. This diagnostic uses a different warmup and more clock reads than `--javascript-feed`; compare results within each workload.
+
 ## December 27, 2026
 
 [RV8 732c833](https://github.com/softwarecorporation/rv8/commit/732c83393d7e180fb97005f8b3c76c570fb3a3c3) with [Servo e885014](https://github.com/softwarecorporation/servo/commit/e88501461a0cd1bc1ff76f72a68045fb499de110) led on article highlights and trailed all three reference engines on DOM construction and table edits. The same optimized binary passed 100,457 assertions on 2,022 selected WPT pages on each of two Macs, including fork regression cases.
@@ -11,11 +108,10 @@ The [comparison script](../conformance/compare.py) rotates engine order across f
 | Highlight 384 phrases | 3.71 [3.59, 3.92] | 31.00 [30.50, 31.70] | 43.00 [42.00, 61.00] | 16.00 [16.00, 19.00] |
 | Replace 3,072 table rows | 9.86 [9.07, 11.88] | 2.10 [2.10, 2.20] | 3.00 [3.00, 4.00] | 6.00 [5.00, 6.00] |
 | Create and verify 5,000 DOM rows | 20.48 [19.24, 22.69] | 5.00 [4.70, 6.80] | 5.00 [5.00, 15.00] | 6.00 [6.00, 10.00] |
-| Host round trips for 200 script calls | 6.65 [6.04, 8.97] | 99.18 [86.90, 109.77] | 94.27 [93.45, 118.40] | 117.70 [108.76, 131.76] |
 
-The first three rows time synchronous work inside the page. They exclude startup, navigation and paint. The article test applies four highlights per editable paragraph, then verifies the complete HTML and final selection. The detached table keeps 4,096 rows as it moves forward 2,048 entries and back 1,024. The script checks both orders outside the timer. The DOM test includes checking the attributes, text, count and checksum.
+These rows time synchronous work inside the page. They exclude startup, navigation and paint. The article test applies four highlights per editable paragraph, then verifies the complete HTML and final selection. The detached table keeps 4,096 rows as it moves forward 2,048 entries and back 1,024. The script checks both orders outside the timer. The DOM test includes checking the attributes, text, count and checksum.
 
-The last row times the host waiting for each result before issuing the next call. RV8 uses its renderer pipe. The other three engines use Playwright. Each call increments a counter and the host checks its value. The timing includes transport and automation overhead, so it cannot rank JavaScript engines.
+The remaining 20 batches measured a different operation: 200 sequential host calls. Both clocks included the round trips through RV8’s pipe or Playwright. Use `--evaluations --baseline` to compare host latency between two RV8 builds. Those samples do not enter engine comparisons.
 
 The timer matters for table edits. Chromium spent 2.10 ms on the edits alone, but the host waited 55.81 ms for setup, edits and both order checks. RV8 spent 9.86 ms on edits and 30.64 ms on the full request. For DOM rows, the host waited 20.86 ms for RV8 and 6.55 ms for Chromium. Most of RV8's row time went into page work.
 
@@ -24,7 +120,6 @@ The timer matters for table edits. Chromium spent 2.10 ms on the edits alone, bu
 | Article highlights | 3.47 [3.45, 3.55] | 12.69 [12.61, 12.75] | 1.92 [1.75, 2.00] |
 | Table edits | 22.42 [22.39, 22.52] | 13.34 [13.33, 13.52] | 9.94 [9.86, 10.00] |
 | DOM rows | 43.77 [43.58, 43.98] | 33.67 [33.23, 33.75] | 10.28 [10.16, 10.55] |
-| Script calls | 0.42 [0.41, 0.42] | 0.95 [0.92, 1.00] | 4.30 [4.22, 4.62] |
 
 RSS growth is the difference between two snapshots of resident memory, after warmup and after the workload. It includes setup and validation. Summing a process tree can count shared pages more than once. WebKit uses macOS XPC processes outside the sampled tree, so its memory is unavailable. These measurements do not capture peaks or total browser memory.
 
@@ -187,20 +282,19 @@ Build [RV8 1b8ccdd](https://github.com/softwarecorporation/rv8/commit/1b8ccdd7fe
 blood-browser --version
 python3 conformance/compare.py "$renderer" --engines blood chromium webkit firefox
 python3 conformance/compare.py "$renderer" --row-phases --engines blood chromium webkit firefox
-python3 conformance/compare.py "$renderer" --evaluations --engines blood chromium webkit firefox
 ```
 
-All 75 samples passed their output checks. Each engine reported an 800 × 600 viewport. These are medians [min, max] from five rotating rounds per workload on the M5 Pro during concurrent builds. The row test measures interleaved DOM operations. The last column times a separate workload of 200 sequential increments with each reply checked after 20 warmups.
+All 50 row and phase samples passed their output checks. Each engine reported an 800 × 600 viewport. These are medians [min, max] from five rotating rounds per workload on the M5 Pro during concurrent builds. The row test measures interleaved DOM operations.
 
-| Engine | Rows, page ms | Rows, host ms | Rows, RSS growth MiB | 200 calls, host ms |
-| --- | ---: | ---: | ---: | ---: |
-| RV8 | 30.34 [26.43, 36.15] | 30.81 [26.95, 36.86] | 45.06 [41.27, 45.30] | 24.33 [17.98, 197.06] |
-| Blood 0.1.1 | 9.20 [6.70, 10.00] | 11.30 [8.25, 12.90] | 8.19 [7.17, 9.34] | 246.01 [204.57, 372.63] |
-| Chromium 151.0.7922.34 | 5.20 [3.80, 5.50] | 7.37 [5.54, 7.66] | 33.69 [30.33, 33.88] | 342.07 [243.80, 526.57] |
-| WebKit 26.5 | 5.00 [4.00, 6.00] | 7.27 [5.95, 8.67] | unavailable | 286.35 [220.25, 415.46] |
-| Firefox 153.0 | 6.00 [6.00, 8.00] | 14.51 [8.27, 69.83] | 10.22 [9.92, 10.28] | 364.91 [334.34, 531.01] |
+| Engine | Rows, page ms | Rows, RSS growth MiB |
+| --- | ---: | ---: |
+| RV8 | 30.34 [26.43, 36.15] | 45.06 [41.27, 45.30] |
+| Blood 0.1.1 | 9.20 [6.70, 10.00] | 8.19 [7.17, 9.34] |
+| Chromium 151.0.7922.34 | 5.20 [3.80, 5.50] | 33.69 [30.33, 33.88] |
+| WebKit 26.5 | 5.00 [4.00, 6.00] | unavailable |
+| Firefox 153.0 | 6.00 [6.00, 8.00] | 10.22 [9.92, 10.28] |
 
-RSS growth compares RV8's renderer with headless process trees. It excludes startup and differs from proportional memory in a multi-page crawl. The call timings include different transports: RV8's native pipe versus Playwright for every reference. They measure host latency, not JavaScript throughput or the time to finish an agent task.
+RSS growth compares RV8's renderer with headless process trees. It excludes startup and differs from proportional memory in a multi-page crawl.
 
 With `--row-phases`, element creation took 8.00 ms [6.00, 10.61] in RV8 and 1.60 ms [1.00, 1.90] in Blood. Setting text took 7.32 ms [5.62, 9.38] and 1.40 ms [0.90, 1.80], respectively. Selector time overlapped at 0.29 ms [0.23, 0.76] and 0.30 ms [0.10, 0.50]. Blood stores [nodes in an arena](https://github.com/context-dot-dev/blood-browser/blob/38f6a2459b53ebb882a5b4be82f89be4b1bbf2cf/pkg/dom/dom.blood#L1-L2) and [checks for existing wrappers](https://github.com/context-dot-dev/blood-browser/blob/38f6a2459b53ebb882a5b4be82f89be4b1bbf2cf/pkg/engine/web/node_reads.blood#L3-L28) on common reads. The comparison does not isolate the effect of either design.
 

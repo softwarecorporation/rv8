@@ -680,6 +680,95 @@ in the same cycle; Chromium 151 and Firefox 153 first fire it on the next resize
 The reference check records `same_cycle` and allows only this difference.
 See the [timing and memory results](../docs/benchmarks.md#media-queries-without-listeners).
 
+## Run all five engines on macOS
+
+Use a release renderer, Python Playwright and the WebDriver bundled with the
+[Ladybird macOS release](https://github.com/LadybirdBrowser/ladybird/releases).
+Set `LADYBIRD_DRIVER` if the executable is neither on `PATH` nor in
+`/Applications/Ladybird.app/Contents/MacOS`. The driver runs headlessly on
+loopback with a disposable profile. The pages contain only synthetic data.
+
+Run `python3 -B conformance/test_compare_pages.py` to check the result validators
+without a browser. The smoke run below also executes the scripts in each engine.
+
+```sh
+cargo build --locked --release --features experimental-indexeddb --bin rv8-conformance-renderer
+renderer=target/release/rv8-conformance-renderer
+python3 -m pip install playwright==1.62.0
+python3 -m playwright install chromium webkit firefox
+python3 conformance/compare_pages.py "$renderer" --smoke
+python3 conformance/compare_pages.py "$renderer" --output results.json
+```
+
+By default, each document uses a `data:` URL with a separate opaque origin.
+To check whether navigation history affects the comparison, repeat both commands
+with `--same-origin` and a different output file. The runner serves the same HTML
+at distinct paths on one loopback HTTP origin and checks the URL after every
+navigation. Each engine still decides whether to reuse a JavaScript runtime.
+Compare the two `navigation` modes separately. Do not pool their samples.
+
+The smoke run checks 35 combinations without exporting timings. The full run
+starts each engine once per round for ten rounds. Every engine occupies each
+position twice and follows every other engine twice. The same balance applies
+to the first five workloads: DOM construction, table edits, highlights, feed
+processing and layout. Two extra JavaScript workloads alternate between sixth
+and seventh place. They find meeting windows in 64 calendars and index 1,792
+multilingual itineraries. Python checks every interval and ranked search hit
+using separate algorithms.
+
+Each workload runs twice in a fresh 800 × 600 standards-mode document, once
+to warm up and once to measure. Large scripts travel in the same chunks on
+every engine to fit Ladybird’s WebDriver request limit. The runner reads the
+source back before execution, checks both results and rejects stale replies
+and script hash changes. A failure aborts the run. The full export contains
+350 page timings and never replaces an existing file.
+
+Only the page's `performance.now()` intervals enter the [charts](https://rv8.tsc.hk).
+Transport, launch, navigation and presentation are outside them. The raw export
+includes the engine order, timings in milliseconds, browser versions, renderer
+and script hashes, and host load at the start of each session. Run on an idle
+machine before interpreting small gaps. `compare.py --evaluations` measures
+automation round trips and cannot establish which engine runs JavaScript faster.
+
+To isolate one workload, use `compare.py` with `--engines ladybird chromium
+webkit firefox`. `--wide-blocks` forces 32 resizes over 4,096 siblings, reads
+four widths on each resize, then verifies all final rectangles and four
+positioned markers outside the timer. Single-workload runs use smaller warmups
+and must not be pooled with `compare_pages.py` samples.
+
+## Run Speedometer 3.1 on all five engines
+
+Use macOS, Python 3.11 or later, the release renderer and the browsers above.
+Point `LADYBIRD_DRIVER` at the packaged `ladybird-driver`. Save the
+[pinned Speedometer archive](https://codeload.github.com/WebKit/Speedometer/tar.gz/1386415be8fef2f6b6bbdbe1828872471c5d802a)
+as `Speedometer.tar.gz`. The runner verifies its SHA-256 and all 1,118 files,
+then serves them unchanged on loopback. It does not download or build anything.
+
+```sh
+python3 -B conformance/test_speedometer.py
+renderer=target/release/rv8-conformance-renderer
+python3 -B conformance/speedometer.py all --archive Speedometer.tar.gz \
+  --renderer "$renderer" --renderer-sha256 "$(shasum -a 256 "$renderer" | awk '{print $1}')" \
+  --output speedometer-check
+```
+
+The default checks compatibility and saves no scores. Each engine gets a
+fresh profile, an 850 × 650 viewport and the suite's 800 × 600 workload frame.
+Before clicking Start Test, the runner waits for two advancing animation
+frames and checks focus, visibility and viewport size. Cold graphics startup
+counts against `--startup`, not the 120-second limit between steps. The runner
+checks all 20 default workloads across ten iterations (580 steps) and
+reconciles both of Speedometer's result formats.
+Inspect `result.json` and the engine's HTTP and page logs for failures. Use
+`rv8`, `ladybird`, `chromium`, `webkit` or `firefox` instead of `all` to
+diagnose one engine. Each invocation needs a new output directory.
+
+To collect scores, close other applications, wait for builds to finish and
+add `--score`. Keep the machine awake and leave the benchmark in focus. A
+hidden document, loss of focus during a workload, a missing asset or an
+incomplete run prevents score export for the whole comparison. These are
+headless application workloads, separate from the synchronous page charts.
+
 ## Compare synchronous page work
 
 The [release measurements](../docs/benchmarks.md) cover row creation, flattened slot reads (`--slot-bulk`) and geometry lists (`--rect-lists`). Use the same workload and build flags on both sides of a comparison.

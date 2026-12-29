@@ -1043,18 +1043,53 @@ impl ServoRenderer {
     /// Releases the key even if the page did not acknowledge key-down.
     pub fn key_press_and_wait(&mut self, key: &str) -> Result<(), String> {
         use keyboard_types::{Code, Key, KeyState, KeyboardEvent, Modifiers};
+        // Printable input from the embedder uses US physical key positions.
+        let mut shift = false;
         let code = match key.as_bytes() {
             [letter] if letter.is_ascii_alphabetic() => {
+                shift = letter.is_ascii_uppercase();
                 format!("Key{}", letter.to_ascii_uppercase() as char)
                     .parse()
                     .unwrap_or(Code::Unidentified)
             }
             [b'0'..=b'9'] => format!("Digit{key}").parse().unwrap_or(Code::Unidentified),
             b" " => Code::Space,
+            [byte] => {
+                let pairs = [
+                    (b"1!", Code::Digit1),
+                    (b"2@", Code::Digit2),
+                    (b"3#", Code::Digit3),
+                    (b"4$", Code::Digit4),
+                    (b"5%", Code::Digit5),
+                    (b"6^", Code::Digit6),
+                    (b"7&", Code::Digit7),
+                    (b"8*", Code::Digit8),
+                    (b"9(", Code::Digit9),
+                    (b"0)", Code::Digit0),
+                    (b"-_", Code::Minus),
+                    (b"=+", Code::Equal),
+                    (b"[{", Code::BracketLeft),
+                    (b"]}", Code::BracketRight),
+                    (b"\\|", Code::Backslash),
+                    (b";:", Code::Semicolon),
+                    (b"'\"", Code::Quote),
+                    (b",<", Code::Comma),
+                    (b".>", Code::Period),
+                    (b"/?", Code::Slash),
+                    (b"`~", Code::Backquote),
+                ];
+                match pairs.into_iter().find(|(pair, _)| pair.contains(byte)) {
+                    Some((pair, code)) => {
+                        shift = *byte == pair[1];
+                        code
+                    }
+                    None => Code::Unidentified,
+                }
+            }
             _ => Code::Unidentified,
         };
         let mut modifiers = Modifiers::empty();
-        modifiers.set(Modifiers::SHIFT, matches!(key.as_bytes(), [b'A'..=b'Z']));
+        modifiers.set(Modifiers::SHIFT, shift);
         let mut result = Ok(());
         for state in [KeyState::Down, KeyState::Up] {
             let ack = self.key_event_and_wait(KeyboardEvent {
@@ -1178,6 +1213,19 @@ impl ServoRenderer {
 
     pub fn capture_frame(&mut self, generation: u64) -> Option<RenderFrame> {
         self.capture_frame_into(generation, Vec::new())
+    }
+
+    /// Capture for an RGBA consumer such as a PNG encoder. The native macOS
+    /// surface uses BGRA for presentation; the software fallback already reads RGBA.
+    pub fn capture_rgba_frame(&mut self, generation: u64) -> Option<RenderFrame> {
+        let mut frame = self.capture_frame(generation)?;
+        #[cfg(all(target_os = "macos", feature = "servo-render"))]
+        if self.native_surface.is_some() {
+            for pixel in frame.pixels.chunks_exact_mut(4) {
+                pixel.swap(0, 2);
+            }
+        }
+        Some(frame)
     }
 
     pub(super) fn capture_frame_into(
@@ -1595,6 +1643,19 @@ mod tests {
             log,
             "down|click 120,80|key h|key i",
             "the page's log after two keys",
+        )?;
+
+        renderer.evaluate_script_sync(
+            "codes = []; field.onkeydown = field.onkeyup = e => codes.push(e.code + ':' + e.shiftKey)",
+        )?;
+        for key in ["@", ".", "?"] {
+            renderer.key_press_and_wait(key)?;
+        }
+        wait_for_page_value(
+            &mut renderer,
+            "field.value + '|' + codes.join('|')",
+            "hi@.?|Digit2:true|Digit2:true|Period:false|Period:false|Slash:true|Slash:true",
+            "typed punctuation retains its text, physical key and Shift state",
         )?;
 
         for tag in ["input", "textarea"] {
@@ -2053,16 +2114,14 @@ mod tests {
             ));
         }
 
-        // Frame bytes are in BGRA order on macOS. The link and the button are
-        // solid dark colours, so a pixel well inside each rectangle has that
-        // colour, and a pixel just outside the link has the page's white.
-        let frame = renderer.capture_frame(1).ok_or("no frame of the page")?;
+        // An encoder must see the CSS colours in RGBA order on either rendering path.
+        let frame = renderer.capture_rgba_frame(1).ok_or("no frame of the page")?;
         if frame.width != 800 || frame.height != 600 {
             return Err(format!("the frame is {} by {}", frame.width, frame.height));
         }
         let pixel = |x: usize, y: usize| -> Option<[u8; 3]> {
             let at = (y * frame.width as usize + x) * 4;
-            frame.pixels.get(at..at + 3).map(|px| [px[2], px[1], px[0]])
+            frame.pixels.get(at..at + 3).map(|px| [px[0], px[1], px[2]])
         };
         for (x, y, colour, what) in [
             (190, 30, [1, 2, 3], "inside the link"),

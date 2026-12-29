@@ -1,6 +1,7 @@
 """macOS: python3 conformance/compare.py target/release/rv8-conformance-renderer
 
-Reference engines need Python Playwright. Use --baseline for RV8 alone. Each sample
+Ladybird uses its packaged WebDriver. Other reference engines need Python Playwright.
+Use --baseline for RV8 alone. Each sample
 starts a fresh process, opens one 800x600 page, warms it up and measures one
 batch, or --cached-import-batches batches in the same session for --cached-imports.
 Repeated import batches each create a fresh graph; reported times are batch totals.
@@ -23,6 +24,13 @@ from contextlib import ExitStack, contextmanager
 from functools import partial
 from statistics import median
 
+if __package__:
+    from .compare_ladybird import ladybird
+    from .compare_wide_blocks import wide_blocks
+else:
+    from compare_ladybird import ladybird
+    from compare_wide_blocks import wide_blocks
+
 URL = 'data:text/html,<!doctype html><main></main>'
 ROWS = 5000
 SCRIPT = """(n => {
@@ -42,7 +50,12 @@ SCRIPT = """(n => {
             throw new Error('incorrect DOM at ' + i);
         sum += Number(value);
     }
-    return JSON.stringify([performance.now() - start, rows.length, sum]);
+    const elapsed = performance.now() - start;
+    const children = root.childNodes;
+    if (children.length !== n) throw Error('incorrect direct child count');
+    for (let i = 0; i < n; ++i)
+        if (children[i] !== rows[i]) throw Error('incorrect direct child at ' + i);
+    return JSON.stringify([elapsed, rows.length, sum]);
 })"""
 
 
@@ -92,19 +105,23 @@ def rv8(binary, url=URL, *, env=None):
 
 
 @contextmanager
-def reference(engine, url=URL, *, blood=None, channel=None):
-    before = {p for p, _, _ in process_snapshot()}
-    with engine.launch(headless=True, executable_path=blood, env={} if blood else None, channel=channel) as browser:
-        page = browser.new_page(viewport={'width': 800, 'height': 600})
+def reference(engine, url=URL, *, blood=None, channel=None, versions=None, viewport=(800, 600), **launch):
+    # The page-only suite records versions instead of sampling process trees.
+    measure_rss = versions is None
+    before = {p for p, _, _ in process_snapshot()} if measure_rss else set()
+    with engine.launch(headless=True, executable_path=blood, env={} if blood else None,
+                       channel=channel, timeout=720000, **launch) as browser:
+        page = browser.new_page(viewport={'width': viewport[0], 'height': viewport[1]})
+        page.set_default_navigation_timeout(90000)
         page.goto(url)
         pid = None
-        if blood or engine.name == 'firefox':
+        if measure_rss and (blood or engine.name == 'firefox'):
             # Blood speaks CDP but returns an empty SystemInfo process list.
             # The Playwright driver is our child; its new child is the browser.
             snapshot = process_snapshot()
             drivers = {p for p, parent, _ in snapshot if parent == os.getpid() and p in before}
             pid, = [p for p, parent, _ in snapshot if parent in drivers and p not in before]
-        elif engine.name == 'chromium':
+        elif measure_rss and engine.name == 'chromium':
             session = browser.new_browser_cdp_session()
             processes = session.send('SystemInfo.getProcessInfo')['processInfo']
             pid = next(p['id'] for p in processes if p['type'] == 'browser')
@@ -112,6 +129,8 @@ def reference(engine, url=URL, *, blood=None, channel=None):
         # WebKit's macOS XPC processes are outside this tree, so omit its RSS.
         if not blood:
             print(engine.name, browser.version)
+            if versions is not None:
+                versions[engine.name] = browser.version
         yield pid, page.evaluate, page.goto
 
 
@@ -124,6 +143,73 @@ def batch(evaluate, count):
     if rows != count or checksum != count * (count - 1) // 2 or (count == ROWS and not page_ms > 0):
         raise RuntimeError(f'invalid batch: {result}')
     return page_ms, elapsed
+
+
+def javascript_feed(evaluate, count=32768):
+    script = '''(n => {
+        const input = JSON.stringify(Array.from({length: n}, (_, id) =>
+            ({id, title: `Café ${id} 🦊`, rank: id % 97, hidden: id % 5 === 0})));
+        const start = performance.now();
+        const parsed = JSON.parse(input);
+        const items = parsed.filter(item => !item.hidden);
+        items.sort((a, b) => b.rank - a.rank);
+        const output = items.map(item => `${item.id}:${item.title}`).join('\\n');
+        const elapsed = performance.now() - start;
+        if (parsed.length !== n) throw Error('incorrect feed length');
+        for (let i = 0; i < n; ++i) {
+            const item = parsed[i];
+            if (item.id !== i || item.rank !== i % 97 || item.hidden !== (i % 5 === 0) ||
+                item.title !== `Café ${i} 🦊`) throw Error('incorrect feed input at ' + i);
+        }
+        return JSON.stringify([elapsed, output]);
+    })''' + f'({count})'
+    start = time.perf_counter()
+    result = evaluate(script)
+    elapsed = (time.perf_counter() - start) * 1000
+    page_ms, output = json.loads(result)
+    check_javascript_feed(count, page_ms, output)
+    return page_ms, elapsed
+
+
+def check_javascript_feed(count, page_ms, output):
+    visible = sorted((i for i in range(count) if i % 5), key=lambda i: -(i % 97))
+    if output != '\n'.join(f'{i}:Café {i} 🦊' for i in visible) or (count == 32768 and not page_ms > 0):
+        raise RuntimeError('incorrect JavaScript feed content, order or timing')
+
+
+FEED_PHASES = ('parse', 'filter', 'sort', 'format')
+
+
+def javascript_feed_phases(evaluate, warmup=False):
+    if warmup:
+        evaluate(r'''(() => {
+            window.runFeed = n => {
+                const input = JSON.stringify(Array.from({length: n}, (_, id) =>
+                    ({id, title: `Café ${id} 🦊`, rank: id % 97, hidden: id % 5 === 0})));
+                const start = performance.now();
+                const records = JSON.parse(input);
+                const parsed = performance.now();
+                const items = records.filter(item => !item.hidden);
+                const filtered = performance.now();
+                items.sort((a, b) => b.rank - a.rank);
+                const sorted = performance.now();
+                const output = items.map(item => `${item.id}:${item.title}`).join('\n');
+                const end = performance.now();
+                return JSON.stringify([[parsed - start, filtered - parsed,
+                    sorted - filtered, end - sorted], output]);
+            };
+        })()''')
+    samples = []
+    for _ in range(1 if warmup else 5):
+        start = time.perf_counter()
+        result = evaluate('window.runFeed(32768)')
+        elapsed = (time.perf_counter() - start) * 1000
+        phases, output = json.loads(result)
+        if len(phases) != len(FEED_PHASES) or not all(0 <= t < float('inf') for t in phases):
+            raise RuntimeError(f'invalid JavaScript feed phases: {phases}')
+        check_javascript_feed(32768, sum(phases), output)
+        samples.append((sum(phases), elapsed, *phases))
+    return tuple(map(median, zip(*samples)))
 
 
 ROW_PHASES = ('create', 'attributes', 'text', 'append', 'query', 'read and check')
@@ -682,11 +768,12 @@ def table_edits(evaluate, warmup=False):
         for (let i = 0; i < n; ++i)
             body.insertRow().insertCell().textContent = 'entry ' + i;
 
-        function check(first) {
+        function check(first, removed) {
+            if (removed.some(row => row.parentNode !== null)) throw Error('deleted row still attached');
             let count = 0;
             for (let row = body.firstChild; row; row = row.nextSibling) {
                 const cell = row.firstChild;
-                if (row.localName !== 'tr' || !cell || cell.localName !== 'td' ||
+                if (rows[count] !== row || row.localName !== 'tr' || !cell || cell.localName !== 'td' ||
                     cell.nextSibling || cell.textContent !== 'entry ' + (first + count))
                     throw Error('incorrect table entry at ' + count);
                 ++count;
@@ -694,20 +781,22 @@ def table_edits(evaluate, warmup=False):
             return [rows.length, count];
         }
 
+        const head = Array.from(rows).slice(0, n / 2);
         let start = performance.now();
         for (let i = 0; i < n / 2; ++i) {
             table.deleteRow(0);
             table.insertRow().insertCell().textContent = 'entry ' + (n + i);
         }
         let elapsed = performance.now() - start;
-        const forward = check(n / 2);
+        const forward = check(n / 2, head);
+        const tail = Array.from(rows).slice(-n / 4);
         start = performance.now();
         for (let i = n / 2 - 1; i >= n / 4; --i) {
             table.deleteRow(-1);
             table.insertRow(0).insertCell().textContent = 'entry ' + i;
         }
         elapsed += performance.now() - start;
-        return JSON.stringify([elapsed, forward, check(n / 4)]);
+        return JSON.stringify([elapsed, forward, check(n / 4, tail)]);
     })(''' + str(size) + ')')
     elapsed = (time.perf_counter() - start) * 1000
     page_ms, forward, backward = json.loads(result)
@@ -6559,6 +6648,8 @@ def article_edits(evaluate, count=96):
             }
         }
         article.focus();
+        if (!article.isContentEditable || document.activeElement !== article)
+            throw Error('article did not receive editing focus');
         const selection = getSelection();
         const start = performance.now();
         for (const [text, from, to] of edits) {
@@ -6569,6 +6660,9 @@ def article_edits(evaluate, count=96):
             const middle = text.splitText(from);
             text.parentNode.replaceChild(mark, middle);
             selection.setBaseAndExtent(mark.firstChild, 0, mark.firstChild, to - from);
+            if (selection.anchorNode !== mark.firstChild || selection.anchorOffset !== 0 ||
+                selection.focusNode !== mark.firstChild || selection.focusOffset !== to - from)
+                throw Error('incorrect selection after highlighting');
         }
         const elapsed = performance.now() - start;
         const last = article.lastChild.querySelector('mark').firstChild;
@@ -6584,7 +6678,7 @@ def article_edits(evaluate, count=96):
         'Near the café they recorded <mark>water levels</mark> and mapped the <mark>reed beds</mark> before sunset.</p>'
         for i in range(1, count + 1))
     phrase = f'crew {count}'
-    if (html != expected or selection != [1, phrase, True, 0, True, len(phrase)]
+    if (html != expected or json.dumps(selection) != json.dumps([1, phrase, True, 0, True, len(phrase)])
             or not (page_ms > 0 or (count == 8 and page_ms == 0))):
         raise RuntimeError(f'invalid article: markup={html == expected}, selection={selection}, ms={page_ms}')
     return page_ms, (time.perf_counter() - start) * 1000
@@ -7949,8 +8043,10 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
     samples = {name: [] for name in runners}
     label, measure = {
         'rows': (f'{ROWS} rows', lambda evaluate: batch(evaluate, ROWS)),
+        'javascript-feed': ('parse, filter, stable-sort and format 32,768 records', javascript_feed),
+        'javascript-feed-phases': ('median of five calls to one feed function on 32,768 records each', javascript_feed_phases),
         'row-phases': (f'{ROWS} rows grouped by operation', row_phases),
-        'evaluations': ('200 sequential script evaluations with each result checked', evaluations),
+        'evaluations': ('Automation diagnostic only (not engine speed): 200 sequential script calls', evaluations),
         'indexed': ('1,500,000 NodeList reads', indexed_reads),
         'list-search': ('50,000 indexOf calls on a static NodeList, shadowing length halfway through', list_search),
         'list-properties': ('50,000 distinct missing NodeList names and 50,000 length reads', list_properties),
@@ -8112,6 +8208,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'editable-reads': ('16,384 checked isContentEditable reads at depth 64 with 16 ancestor writes', editable_reads),
         'block-depth': ('128 checked width changes through 48 levels with two children each', block_layout),
         'block-width': ('128 checked width changes over eight branches of 12 levels each', partial(block_layout, wide=True)),
+        'wide-blocks': ('32 checked width changes over 4,096 flat siblings with positioned descendants', wide_blocks),
         'form-validity': ('2,048 distinct nonempty required text value edits among 256 connected text inputs in one fieldset, checking value and form/fieldset/input :valid each time', form_validity),
         'form-checks': ('256 valid and 256 invalid checkValidity calls on 128 required inputs under 12 ancestors, with 512 checked invalid events', form_checks),
         'textarea-values': ('200 equal 64 KiB LF multiline value writes on one detached textarea', textarea_values),
@@ -8181,6 +8278,8 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         'detached': ('1,000 unrelated style changes and detached image size reads', detached_reads),
     }[workload]
     warmup = {'encoding': '500 encodeInto calls', 'clone': '100 structuredClone calls',
+              'javascript-feed': '2,048 warmup records',
+              'javascript-feed-phases': 'one checked full-size warmup call',
               'encoding-prefix': 'same cases with a 32-unit suffix, one untimed pass before each batch',
               'evaluations': '20 sequential calls',
               'sparse-iterator': 'four checked cycles on a separate tree',
@@ -8319,6 +8418,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
               'editable-reads': '2,048 checked reads with both inherited and blocked editing, then reparent',
               'block-depth': 'eight checked resizes on a separate narrow tree',
               'block-width': 'eight checked resizes on a separate wide tree',
+              'wide-blocks': 'eight checked resizes on a separate 4,096-row list',
               'form-validity': '64 checked edits on a separate 16-input form, with full invalidation/restoration controls, then remove',
               'form-checks': 'eight valid and eight invalid calls on a separate form, then disable, repair and remove',
               'textarea-values': '10 equal writes, then release warmup textarea and closure',
@@ -8540,7 +8640,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         page_label, host_label = 'page range updates and comparisons', 'host including setup and reorder check'
     elif workload == 'editable-reads':
         page_label, host_label = 'page editability checks and ancestor writes', 'host including construction, reparenting and removal'
-    elif workload in ('block-depth', 'block-width'):
+    elif workload in ('block-depth', 'block-width', 'wide-blocks'):
         page_label, host_label = 'page resizes and geometry checks', 'host including construction and removal'
     elif workload == 'form-validity':
         page_label, host_label = 'page value edits and validity checks', 'host including setup, invalidation/restoration controls and cleanup'
@@ -8581,7 +8681,11 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
         offset = i % len(names)
         for name in names[offset:] + names[:offset]:
             with runners[name]() as (pid, evaluate, _):
-                if workload == 'row-phases':
+                if workload == 'javascript-feed':
+                    javascript_feed(evaluate, 2048)
+                elif workload == 'javascript-feed-phases':
+                    measure(evaluate, warmup=True)
+                elif workload == 'row-phases':
                     row_phases(evaluate, 500)
                 elif workload in ('range-clone', 'range-clone-rss'):
                     measure(evaluate, warmup=True)
@@ -8745,7 +8849,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
                     measure(evaluate, 8)
                 elif workload == 'editable-reads':
                     measure(evaluate, 2048)
-                elif workload in ('block-depth', 'block-width'):
+                elif workload in ('block-depth', 'block-width', 'wide-blocks'):
                     measure(evaluate, 8)
                 elif workload == 'form-validity':
                     form_validity(evaluate, 64, 16)
@@ -8842,6 +8946,7 @@ def compare(runners, workload, rounds, cached_import_batches=1, font_requests=No
     print('Median [min, max]; all batches validated. No launch, top-level navigation or paint timing.')
     print('Summed RSS can double-count shared pages: standalone renderer vs whole headless browser.')
     phases = {'row-phases': ROW_PHASES, 'row-reflow': ('construction', 'first layout'),
+              'javascript-feed-phases': FEED_PHASES,
               'form-checks': ('valid checks', 'invalid checks and events')}.get(workload, ())
     labels = [label + ' ms' for label in (page_label, host_label, *phases)]
     if workload == 'range-clone':
@@ -8863,6 +8968,10 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('binary')
     workloads = parser.add_mutually_exclusive_group()
+    workloads.add_argument('--javascript-feed', dest='workload', action='store_const', const='javascript-feed',
+                           help='check pure JavaScript feed processing without DOM or layout')
+    workloads.add_argument('--javascript-feed-phases', dest='workload', action='store_const', const='javascript-feed-phases',
+                           help='report median parse, filter, sort and format times for five calls to one feed function')
     workloads.add_argument('--row-phases', dest='workload', action='store_const', const='row-phases',
                            help='group the row workload by operation and report each phase separately')
     workloads.add_argument('--indexed', dest='workload', action='store_const', const='indexed',
@@ -9186,6 +9295,8 @@ if __name__ == '__main__':
                            help='resize a 48-level narrow block tree 128 times and check geometry')
     workloads.add_argument('--block-width', dest='workload', action='store_const', const='block-width',
                            help='resize eight 12-level block branches 128 times and check geometry')
+    workloads.add_argument('--wide-blocks', dest='workload', action='store_const', const='wide-blocks',
+                           help='resize 4,096 flat block siblings and check every row plus positioned markers')
     workloads.add_argument('--form-validity', dest='workload', action='store_const', const='form-validity',
                            help='make 2,048 distinct nonempty required text value edits in a 256-input form and fieldset, checking :valid and untimed invalidation/restoration')
     workloads.add_argument('--form-checks', dest='workload', action='store_const', const='form-checks',
@@ -9314,7 +9425,7 @@ if __name__ == '__main__':
                            help='read a detached image size after unrelated layout changes')
     parser.set_defaults(workload='rows')
     targets = parser.add_mutually_exclusive_group()
-    targets.add_argument('--engines', nargs='+', choices=['chromium', 'webkit', 'firefox', 'blood'],
+    targets.add_argument('--engines', nargs='+', choices=['chromium', 'webkit', 'firefox', 'ladybird', 'blood'],
                          default=['chromium'])
     targets.add_argument('--baseline', help='compare with another RV8 binary in ten alternating pairs')
     parser.add_argument('--cached-import-batches', type=int, default=1,
@@ -9338,11 +9449,13 @@ if __name__ == '__main__':
             runners['Baseline'] = lambda: rv8(args.baseline, url)
             compare(runners, args.workload, 10, args.cached_import_batches, font_requests)
         else:
-            from playwright.sync_api import sync_playwright
-
-            driver = stack.enter_context(sync_playwright())
+            if any(name != 'ladybird' for name in args.engines):
+                from playwright.sync_api import sync_playwright
+                driver = stack.enter_context(sync_playwright())
             for name in args.engines:
-                if name == 'blood':
+                if name == 'ladybird':
+                    runners[name] = partial(ladybird, url)
+                elif name == 'blood':
                     binary = shutil.which('blood-browser')
                     if not binary:
                         parser.error('--engines blood requires blood-browser on PATH')

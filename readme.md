@@ -4,21 +4,21 @@ RV8 is an independent browser engine written in Rust. It runs JavaScript in V8 a
 
 You can embed RV8 in a Rust app, run it in a separate process, or drive it from a browser agent. For a desktop browser with tabs and an address bar, see [Roverite](https://github.com/softwarecorporation/roverite).
 
-## Speed and memory
+## Page benchmarks
 
-RV8 applied 384 highlights to an editable article in **3.71 ms**, faster than the three reference engines. Building and checking 5,000 DOM rows took **20.48 ms**, about four times as long as Chromium or WebKit.
+On pages from one local HTTP origin, RV8 had the lowest median for article highlights. Chromium led on DOM construction, table edits, feed processing and search. Ladybird led on block layout and calendars. This RV8 build used a [candidate Servo revision](https://github.com/softwarecorporation/servo/commit/9ac6898ffa93c6d03615a514f17571128934cbc2) newer than the repository pin.
 
-| Workload | RV8 | Chromium 151 | WebKit 26.5 | Firefox 153 |
-| --- | ---: | ---: | ---: | ---: |
-| Highlight 384 phrases in 96 paragraphs | 3.71 ms | 31.00 ms | 43.00 ms | 16.00 ms |
-| Replace 3,072 rows in a detached 4,096-row table | 9.86 ms | 2.10 ms | 3.00 ms | 6.00 ms |
-| Create and verify 5,000 DOM rows | 20.48 ms | 5.00 ms | 5.00 ms | 6.00 ms |
-| Resident memory growth for those 5,000 rows | 43.77 MiB | 33.67 MiB | Unavailable | 10.28 MiB |
-| Make 200 sequential script calls from the host | 6.65 ms | 99.18 ms | 94.27 ms | 117.70 ms |
+| Median in ms, 10 rounds | RV8 | Chromium 151 | WebKit 26.5 | Firefox 153 | Ladybird 2026.52.1 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Highlight 384 phrases | 3.53 | 29.15 | 37.00 | 27.00 | 5.15 |
+| Process 32,768 feed records | 12.68 | 6.95 | 14.50 | 19.50 | 13.90 |
+| Create and verify 5,000 DOM rows | 21.57 | 4.40 | 6.00 | 6.00 | 4.75 |
+| Replace 3,072 detached table rows | 8.25 | 1.55 | 2.00 | 6.50 | 39.95 |
+| Resize 4,096 blocks 32 times | 106.80 | 98.35 | 183.00 | 103.00 | 86.20 |
+| Find meeting windows for 2,048 requests | 27.54 | 25.05 | 29.50 | 28.50 | 21.65 |
+| Index and search 1,792 multilingual itineraries | 9.78 | 7.85 | 8.00 | 9.00 | 10.35 |
 
-These are medians from five rotating rounds on an Apple M1 Pro running macOS 26.5.1, using the [December 27 release build](https://github.com/softwarecorporation/rv8/commit/732c83393d7e180fb97005f8b3c76c570fb3a3c3). The first three rows time work inside the page, excluding startup, navigation and paint. The last row compares RV8's direct pipe with Playwright, so it includes automation overhead.
-
-Memory is the change after warmup for one RV8 renderer or the visible browser process tree. WebKit's macOS processes fall outside that tree. The [benchmark report](docs/benchmarks.md#december-27-2026) includes ranges, reproduction commands and an earlier comparison with Blood.
+Each engine ran the same scripts on an Apple M5 Pro. Page clocks exclude startup, navigation, automation and final paint. Many ranges overlap. [Compare HTTP pages and separate data URLs](https://rv8.tsc.hk/#benchmarks) or [read the ranges and reproduce both runs](docs/benchmarks.md#december-29-2026). The [earlier memory comparison](docs/benchmarks.md#december-27-2026) used a different build and Mac.
 
 ## Architecture
 
@@ -73,7 +73,7 @@ The last reply is `RV8:{"Ok":"RV8: Ready"}`. The default build omits Servo rende
 
 ## Compatibility and tests
 
-The same release binary passed **100,457 assertions on 2,022 selected Web Platform Test pages** on each of two Macs. This count includes fork regression cases. It measures a subset of WPT, not the percentage of the web that works. The [Rover integration checks](docs/rover-gates.md) cover browser automation separately.
+The [December 27 build](https://github.com/softwarecorporation/rv8/commit/732c83393d7e180fb97005f8b3c76c570fb3a3c3) passed **100,457 assertions on 2,022 selected Web Platform Test pages** on each of two Macs. This count includes fork regression cases. It measures a subset of WPT, not the percentage of the web that works. The [Rover integration checks](docs/rover-gates.md) cover browser automation separately.
 
 ```sh
 cargo test --locked

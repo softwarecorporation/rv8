@@ -100,7 +100,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         let _ = tx.send(Event::Eof);
     });
-    let mut view = ServoRenderer::with_waker(800, 600, move || {
+    let (width, height) = match std::env::var("RV8_CONFORMANCE_VIEWPORT").as_deref() {
+        Err(std::env::VarError::NotPresent) | Ok("800x600") => (800, 600),
+        Ok("850x650") => (850, 650),
+        _ => return Err("RV8_CONFORMANCE_VIEWPORT must be 800x600 or 850x650".into()),
+    };
+    let mut view = ServoRenderer::with_waker(width, height, move || {
         let _ = wake.try_send(Event::Wake);
     })?;
     loop {
