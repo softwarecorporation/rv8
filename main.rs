@@ -3,8 +3,6 @@
 //! Launches the RV8 browser with multi-process architecture.
 
 use log::{error, info, warn};
-use rv8::compositor;
-use rv8::networking;
 use std::env;
 
 use rv8::core::{Browser, BrowserConfig};
@@ -34,9 +32,9 @@ fn main() {
         let ptype = process_type.strip_prefix("--type=").unwrap();
         match ptype {
             "renderer" => run_renderer_process(&args),
-            "gpu" => run_gpu_process(&args),
-            "network" => run_network_process(&args),
-            "utility" => run_utility_process(&args),
+            "gpu" => unsupported_process("GPU", &args),
+            "network" => unsupported_process("Network", &args),
+            "utility" => unsupported_process("Utility", &args),
             _ => {
                 error!("Unknown process type: {}", ptype);
                 std::process::exit(1);
@@ -46,44 +44,38 @@ fn main() {
     }
 
     // Main browser process
-    run_browser_process(initial_url);
+    if let Err(error) = run_browser_process(initial_url) {
+        eprintln!("{error}");
+        std::process::exit(1);
+    }
 }
 
 /// Coordinate tabs and renderer processes without a desktop window.
-fn run_browser_process(initial_url: &str) {
+fn run_browser_process(initial_url: &str) -> Result<(), String> {
     info!("Starting browser process...");
 
-    let url = initial_url.to_string();
-    // Spawn backend logic in background thread
-    std::thread::spawn(move || {
-        let rt = tokio::runtime::Builder::new_multi_thread()
-            .enable_all()
-            .build()
-            .expect("Failed to create Tokio runtime");
-
-        rt.block_on(async {
-            info!("Backend initialized");
-            let config = BrowserConfig::appliance();
-            match Browser::new(config).await {
-                Ok(mut browser) => {
-                    if let Err(e) = browser.new_tab(&url).await {
-                        error!("Failed to open new tab: {}", e);
-                    }
-                    browser.run().await;
-                }
-                Err(e) => {
-                    error!("Failed to create browser: {}", e);
-                }
-            }
-        });
+    let runtime = tokio::runtime::Runtime::new()
+        .map_err(|e| format!("Failed to create Tokio runtime: {e}"))?;
+    let result = runtime.block_on(async {
+        let mut browser = Browser::new(BrowserConfig::appliance())
+            .await
+            .map_err(|e| format!("Failed to create browser: {e}"))?;
+        browser
+            .new_tab(initial_url)
+            .await
+            .map_err(|error| format!("Failed to open new tab: {error}"))?;
+        browser.run().await;
+        info!("Browser process terminated");
+        Ok(())
     });
-
-    std::thread::park();
-
-    info!("Browser process terminated");
+    if result.is_err() {
+        // A timed-out renderer bootstrap can leave a blocking IPC accept outstanding.
+        runtime.shutdown_timeout(std::time::Duration::from_secs(1));
+    }
+    result
 }
 
-/// Run a renderer subprocess (sandboxed)
+/// Run a renderer subprocess. RV8 does not yet isolate it in a sandbox.
 fn run_renderer_process(args: &[String]) {
     info!("Starting renderer process...");
 
@@ -178,61 +170,11 @@ fn run_renderer_process(args: &[String]) {
     });
 }
 
-/// Run the GPU process (compositing)
-fn run_gpu_process(args: &[String]) {
-    info!("Starting GPU process...");
-
-    let channel_id = args
-        .iter()
-        .find(|a| a.starts_with("--channel-id="))
-        .map(|a| a.strip_prefix("--channel-id=").unwrap())
-        .expect("GPU process requires --channel-id");
-
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("Failed to create Tokio runtime");
-
-    rt.block_on(async {
-        let gpu = compositor::GpuProcess::new(channel_id).await;
-        gpu.run().await;
-    });
-}
-
-/// Run the network process
-fn run_network_process(args: &[String]) {
-    info!("Starting network process...");
-
-    let channel_id = args
-        .iter()
-        .find(|a| a.starts_with("--channel-id="))
-        .map(|a| a.strip_prefix("--channel-id=").unwrap())
-        .expect("Network process requires --channel-id");
-
-    let rt = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(4)
-        .enable_all()
-        .build()
-        .expect("Failed to create Tokio runtime");
-
-    rt.block_on(async {
-        let network = networking::NetworkProcess::new(channel_id).await;
-        network.run().await;
-    });
-}
-
-/// Run a utility process
-fn run_utility_process(args: &[String]) {
-    info!("Starting utility process...");
-
-    let channel_id = args
-        .iter()
-        .find(|a| a.starts_with("--channel-id="))
-        .map(|a| a.strip_prefix("--channel-id=").unwrap())
-        .expect("Utility process requires --channel-id");
-
-    info!("Utility process running with channel: {}", channel_id);
-
-    // Utility processes handle various tasks like extensions, etc.
-    std::thread::park();
+fn unsupported_process(kind: &str, args: &[String]) -> ! {
+    assert!(
+        args.iter().any(|arg| arg.starts_with("--channel-id=")),
+        "{kind} process requires --channel-id"
+    );
+    eprintln!("{kind} process is not implemented");
+    std::process::exit(1);
 }

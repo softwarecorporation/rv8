@@ -136,10 +136,17 @@ impl RendererClient {
 
     pub fn send_inject_content_scripts(
         &self,
+        document_id: u64,
         scripts: Vec<ContentScriptInjection>,
     ) -> Result<(), String> {
         self.tx
-            .send(RendererMessage::InjectContentScripts { scripts })
+            .send(RendererMessage::InjectContentScripts { document_id, scripts })
+            .map_err(|e| e.to_string())
+    }
+
+    pub(crate) fn send_extension_script(&self, document_id: u64, script: String, callback_id: u64) -> Result<(), String> {
+        self.tx
+            .send(RendererMessage::ExecuteExtensionScript { document_id, script, callback_id })
             .map_err(|e| e.to_string())
     }
 

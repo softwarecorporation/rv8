@@ -52,15 +52,15 @@ const SHIM: &str = r#"
     function makeScripting() {
         return {
             executeScript: function(injection) {
-                var arg;
-                if (typeof injection === 'string') {
-                    arg = injection;
-                } else if (injection && typeof injection.func === 'function') {
-                    arg = { code: '(' + injection.func.toString() + ')();' };
-                } else if (injection && typeof injection.code === 'string') {
-                    arg = { code: injection.code };
-                } else {
-                    arg = injection;
+                if (!injection || typeof injection !== 'object') {
+                    throw new TypeError('scripting.executeScript requires an injection object');
+                }
+                if ('files' in injection || 'args' in injection) {
+                    throw new Error('scripting.executeScript: files and args are not supported');
+                }
+                var arg = injection;
+                if (typeof injection.func === 'function') {
+                    arg = { target: injection.target, code: '(' + injection.func.toString() + ')();' };
                 }
                 return rv8_api('scripting', 'executeScript', [arg]);
             }
@@ -240,7 +240,7 @@ fn send_message(
 }
 
 fn handle_api(
-    scope: &v8::PinScope,
+    scope: &mut v8::PinScope,
     state: &BridgeState,
     namespace: &str,
     method: &str,
@@ -258,58 +258,46 @@ fn handle_api(
         Err(_) => Vec::new(),
     };
     let req = ApiRequest::new(namespace, method, state.extension_id.clone()).with_args(args);
-    let out = match runtime.call_api(req) {
-        Ok(value) => serde_json::to_string(&value).unwrap_or_default(),
-        Err(e) => e,
-    };
+    // Keep the bridge's local execution semantics; do not send this code to
+    // the browser tab driver. The manifest and target checks still apply.
+    let out = if namespace == "scripting" && method == "executeScript" {
+        crate::extensions::api::check_permissions(&runtime, &req)
+            .and_then(|granted| req.injection(&runtime, &granted).map(|_| ()))
+            .and_then(|_| execute_script_locally(scope, req))
+    } else {
+        runtime
+            .call_api(req)
+            .map(|value| serde_json::to_string(&value).unwrap_or_default())
+    }
+    .unwrap_or_else(|error| error);
     if let Some(s) = v8::String::new(scope, &out) {
         rv.set(s.into());
     }
 }
 
-fn handle_scripting(
-    scope: &v8::PinScope,
-    state: &BridgeState,
-    method: &str,
-    args_json: &str,
-    rv: &mut v8::ReturnValue,
-) {
-    if method != "executeScript" {
-        handle_api(scope, state, "scripting", method, args_json, rv);
-        return;
-    }
-    let parsed = serde_json::from_str::<Value>(args_json).unwrap_or(Value::Null);
-    let code = parsed
-        .as_array()
-        .and_then(|a| a.first())
-        .cloned()
-        .unwrap_or(Value::Null);
-    let code_str = match code {
-        Value::String(s) => s,
-        Value::Object(mut o) => {
-            if let Some(Value::String(s)) = o.remove("code") {
-                s
-            } else if let Some(Value::String(s)) = o.remove("func") {
-                format!("({})();", s)
-            } else {
-                String::new()
-            }
-        }
-        _ => String::new(),
+fn execute_script_locally(scope: &mut v8::PinScope, req: ApiRequest) -> Result<String, String> {
+    let Some(Value::Object(mut injection)) = req.args.into_iter().next() else {
+        return Err("scripting.executeScript requires an injection object".into());
     };
-    let result_json = if code_str.is_empty() {
-        "null".to_string()
-    } else {
-        let code_v8 = v8::String::new(scope, &code_str).unwrap();
-        let result = v8::Script::compile(scope, code_v8, None).and_then(|s| s.run(scope));
-        result
-            .and_then(|v| v8_value_to_json_string(scope, v))
-            .unwrap_or_else(|| "null".into())
-    };
-    let out = format!("[{{\"result\":{}}}]", result_json);
-    if let Some(s) = v8::String::new(scope, &out) {
-        rv.set(s.into());
+    // Extensions can also call the native bridge without the shim.
+    if injection.contains_key("files") || injection.contains_key("args") {
+        return Err("scripting.executeScript: files and args are not supported".into());
     }
+    let code = match (injection.remove("code"), injection.remove("func")) {
+        (Some(Value::String(code)), _) if !code.trim().is_empty() => code,
+        (_, Some(Value::String(func))) if !func.trim().is_empty() => format!("({func})();"),
+        _ => return Err("scripting.executeScript requires non-empty code or func".into()),
+    };
+
+    v8::tc_scope!(let tc, scope);
+    let source = v8::String::new(tc, &code).ok_or("scripting.executeScript: invalid source")?;
+    let script = v8::Script::compile(tc, source, None)
+        .ok_or("scripting.executeScript: compilation failed")?;
+    let result = script
+        .run(tc)
+        .ok_or("scripting.executeScript: execution failed")?;
+    let result_json = v8_value_to_json_string(tc, result).unwrap_or_else(|| "null".into());
+    Ok(format!("[{{\"result\":{result_json}}}]"))
 }
 
 fn handle_runtime(
@@ -372,7 +360,6 @@ fn extension_api_callback(
 
     match namespace.as_str() {
         "runtime" => handle_runtime(scope, &args, &state, &method, &args_json, &mut rv),
-        "scripting" => handle_scripting(scope, &state, &method, &args_json, &mut rv),
         _ => handle_api(scope, &state, &namespace, &method, &args_json, &mut rv),
     }
 }
@@ -419,6 +406,79 @@ fn background_listener_can_remove_itself_during_dispatch() {
         chrome.runtime.onMessage.addListener(once);
         if (browser.runtime.sendMessage('!') !== 'test!') throw Error('missing reply');
         if (chrome.runtime.sendMessage('!') !== undefined) throw Error('stale listener');
+    "#,
+    )
+    .unwrap();
+}
+
+#[cfg(all(test, feature = "rv8-v8"))]
+#[test]
+fn background_scripting_checks_the_target_before_local_execution() {
+    use std::sync::Arc;
+
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("manifest.json"),
+        r#"{"manifest_version":3,"name":"P","version":"1.0",
+            "permissions":["scripting"],"host_permissions":["https://example.com/*"]}"#,
+    )
+    .unwrap();
+    let runtime = Arc::new(ExtensionRuntime::new(dir.path().join("extensions")));
+    let id = runtime.load_from_dir(dir.path()).unwrap();
+    runtime.new_tab(1, "https://example.com/");
+    runtime.new_tab(2, "https://other.test/");
+
+    crate::js::init_v8();
+    let mut isolate = v8::Isolate::new(Default::default());
+    v8::scope!(let hs, &mut isolate);
+    let context = v8::Context::new(hs, Default::default());
+    let scope = &mut v8::ContextScope::new(hs, context);
+    install_bridge(scope, id, Arc::downgrade(&runtime)).unwrap();
+    run_script(
+        scope,
+        r#"
+        const target = {tabId: 1};
+        for (const {scripting} of [chrome, browser]) {
+            function rejects(injection, reason) {
+                try {
+                    scripting.executeScript(injection);
+                } catch (error) {
+                    if (!error.message.includes(reason)) throw error;
+                    return;
+                }
+                throw Error('expected rejection: ' + reason);
+            }
+
+            const code = 'globalThis.ran = true';
+            const func = () => { globalThis.ran = true; };
+            rejects({target: {tabId: 2}, code}, 'host permission');
+            rejects({target, files: ['a.js']}, 'files');
+            rejects({target, func, args: [1]}, 'args');
+            rejects({target, code, args: []}, 'args');
+            func.toString = () => { throw Error('unexpected function rewrite'); };
+            rejects({target, func, files: []}, 'files');
+            rejects({target, func, args: []}, 'args');
+            if (globalThis.ran) throw Error('expected denial before execution');
+
+            for (const body of [{}, {code: 1}, {code: '  '}, {func: null}, {func: ''}]) {
+                rejects({target, ...body}, 'code or func');
+            }
+            rejects({target, code: '('}, 'compilation failed');
+            rejects({target, func: '42'}, 'execution failed');
+
+            for (const body of [{code: '6 * 7'}, {func: () => 42}, {func: '() => 42'}]) {
+                const result = scripting.executeScript({target, ...body});
+                if (result[0].result !== 42) throw Error('missing result');
+            }
+            const result = scripting.executeScript({target, code: 'void (globalThis.ran = true)'});
+            if (!globalThis.ran || result[0].result !== null) throw Error('expected a void script');
+            globalThis.ran = false;
+        }
+        for (const key of ['files', 'args']) {
+            const input = JSON.stringify([{target, code: 'globalThis.ran = true', [key]: []}]);
+            const error = __rv8_extension_api('scripting', 'executeScript', input);
+            if (globalThis.ran || !error.includes(key)) throw Error('native bridge accepted ' + key);
+        }
     "#,
     )
     .unwrap();

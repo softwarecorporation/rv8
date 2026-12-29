@@ -80,6 +80,69 @@ fn renderer_replies_to_the_assigned_tab_and_exits_on_disconnect() {
     });
 }
 
+#[cfg(not(feature = "servo-render"))]
+#[test]
+fn extension_execution_tracks_redirects_failed_loads_and_same_url_reloads() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", server.local_addr().unwrap());
+    let responder = std::thread::spawn(move || {
+        for (path, status) in [
+            ("/start", "302 Found\r\nLocation: /final"),
+            ("/final", "200 OK"),
+            ("/failed", "404 Not Found"),
+            ("/final", "200 OK"),
+        ] {
+            let (mut stream, _) = server.accept().unwrap();
+            let mut lines = BufReader::new(&stream).lines();
+            let request = lines.next().unwrap().unwrap();
+            assert_eq!(request.split_whitespace().nth(1), Some(path));
+            while !lines.next().unwrap().unwrap().is_empty() {}
+            write!(stream, "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: 4\r\n\r\npage").unwrap();
+        }
+    });
+    with_renderer(move |renderer, events| {
+        let navigate = |path: &str| {
+            renderer.send(RendererMessage::Navigate { url: format!("{origin}{path}") }).unwrap();
+        };
+        let committed = || loop {
+            if let BrowserMessage::Navigate { url, document_id, .. } = events.recv().unwrap() {
+                assert_eq!(url, format!("{origin}/final"));
+                return document_id;
+            }
+        };
+        let run = |document_id| {
+            renderer.send(RendererMessage::ExecuteExtensionScript {
+                document_id, script: "6 * 7".into(), callback_id: 81,
+            }).unwrap();
+        };
+        let result = || loop {
+            match events.recv().unwrap() {
+                BrowserMessage::Navigate { url, .. } => panic!("unexpected commit: {url}"),
+                BrowserMessage::ScriptResult { callback_id: 81, result, .. } => return result,
+                _ => (),
+            }
+        };
+        navigate("/start");
+        let first = committed();
+        navigate("/failed");
+        run(first);
+        #[cfg(feature = "rv8-v8")]
+        assert_eq!(result().unwrap(), rv8::JsValue::Number(42.0));
+        #[cfg(not(feature = "rv8-v8"))]
+        assert_eq!(result().unwrap_err(), "JavaScript backend not enabled");
+
+        renderer.send(RendererMessage::Reload).unwrap();
+        run(first);
+        assert_ne!(committed(), first);
+        assert!(result().unwrap_err().contains("document changed"));
+        renderer.send(RendererMessage::Shutdown).unwrap();
+    });
+    responder.join().unwrap();
+}
+
 #[cfg(feature = "servo-render")]
 #[test]
 fn renderer_exits_when_the_browser_cannot_receive_frames() {
@@ -325,4 +388,82 @@ fn test_utility_process_requires_channel_id() {
         stderr.contains("Utility process requires --channel-id") || stdout.contains("Utility process requires --channel-id"),
         "Expected panic message not found. stdout: {}, stderr: {}", stdout, stderr
     );
+}
+
+async fn assert_cli_failure(args: &[&str], profile: &std::path::Path, message: &str) {
+    use std::process::Stdio;
+    use tokio::io::AsyncReadExt;
+    use tokio::time::timeout;
+
+    let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_rv8"))
+        .args(args)
+        .env("SOLILOQUY_PROFILE_DIR", profile)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut stderr = child.stderr.take().unwrap();
+    let mut output = String::new();
+    // Allow for a cold macOS launch, but bound both exit and pipe EOF.
+    let result = timeout(Duration::from_secs(180), async {
+        tokio::try_join!(child.wait(), stderr.read_to_string(&mut output))
+    })
+    .await;
+    let status = match result {
+        Ok(Ok((status, _))) => status,
+        failure => {
+            let _ = child.start_kill();
+            timeout(Duration::from_secs(5), child.wait())
+                .await
+                .expect("timed out reaping rv8")
+                .expect("failed to reap rv8");
+            panic!("rv8 {args:?} did not finish: {failure:?}; stderr: {output}");
+        }
+    };
+    assert_eq!(status.code(), Some(1), "rv8 {args:?}: {output}");
+    assert!(
+        output.contains(message),
+        "rv8 {args:?}: expected {message:?} in stderr: {output}"
+    );
+}
+
+#[tokio::test]
+async fn unsupported_children_exit_even_with_a_channel() {
+    let profile = tempfile::tempdir().unwrap();
+    for (arg, kind) in [
+        ("--type=gpu", "GPU"),
+        ("--type=network", "Network"),
+        ("--type=utility", "Utility"),
+    ] {
+        assert_cli_failure(
+            &[arg, "--channel-id=test"],
+            profile.path(),
+            &format!("{kind} process is not implemented"),
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn browser_exits_when_storage_cannot_initialize() {
+    // A regular file cannot be a profile directory, even when running as root.
+    let profile = tempfile::NamedTempFile::new().unwrap();
+    assert_cli_failure(
+        &[],
+        profile.path(),
+        "Failed to create browser: Failed to init storage:",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn browser_exits_when_the_first_navigation_fails() {
+    let profile = tempfile::tempdir().unwrap();
+    assert_cli_failure(
+        &[""],
+        profile.path(),
+        "Failed to open new tab: Invalid URL:",
+    )
+    .await;
 }

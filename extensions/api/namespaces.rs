@@ -10,19 +10,19 @@ use std::collections::HashMap;
 use url::Url;
 
 use super::{ApiRequest, ApiResponse};
-use crate::extensions::permissions::Permission;
+use crate::extensions::permissions::{Permission, PermissionSet};
 use crate::storage::{Cookie, SameSite};
 use crate::extensions::runtime::{ExtensionId, ExtensionRuntime, ExtensionTab};
 use crate::extensions::storage::StorageArea;
 use crate::extensions::runtime::{self, LoadedExtension};
 
-pub fn handle(runtime: &ExtensionRuntime, req: ApiRequest) -> ApiResponse {
+pub fn handle(runtime: &ExtensionRuntime, req: ApiRequest, granted: &PermissionSet) -> ApiResponse {
     // Storage namespaces are dotted and are not events.
     if let Some(area) = StorageArea::from_namespace(&req.namespace) {
         return storage(runtime, &req, area);
     }
     if req.namespace.starts_with("devtools.") {
-        return devtools(runtime, &req);
+        return devtools(runtime, &req, granted);
     }
 
     if let Some((ns, event)) = req.namespace.split_once('.') {
@@ -63,12 +63,12 @@ pub fn handle(runtime: &ExtensionRuntime, req: ApiRequest) -> ApiResponse {
         "notifications" => notifications(runtime, &req),
         "contextMenus" => context_menus(runtime, &req),
         "menus" => context_menus(runtime, &req),
-        "scripting" => scripting(runtime, &req),
+        "scripting" => scripting(runtime, &req, granted),
         "declarativeNetRequest" => declarative_net_request(runtime, &req),
         "i18n" => i18n(runtime, &req),
         "permissions" => permissions(runtime, &req),
         "commands" => commands(runtime, &req),
-        "cookies" => cookies(runtime, &req),
+        "cookies" => cookies(runtime, &req, granted),
         "management" => management(runtime, &req),
         "omnibox" => omnibox(runtime, &req),
         "find" => find(runtime, &req),
@@ -271,31 +271,10 @@ fn tabs(runtime: &ExtensionRuntime, req: &ApiRequest) -> ApiResponse {
             let active = opts.get("active").and_then(|v| v.as_bool()).unwrap_or(true);
             let pinned = opts.get("pinned").and_then(|v| v.as_bool()).unwrap_or(false);
             let id = runtime.create_tab_driver(&url, active)?;
-            let mut new_tab = ExtensionTab {
-                id,
-                url,
-                title: String::new(),
-                active,
-                pinned,
-                highlighted: active,
-                incognito: false,
-                window_id: runtime.current_window_id(),
-                index: 0,
-                status: Some("loading".into()),
-                favicon_url: None,
-            };
-            {
-                let mut state = runtime.tab_state();
-                new_tab.index = state.len() as u32;
-                if active {
-                    for t in state.iter_mut() {
-                        t.active = false;
-                        t.highlighted = false;
-                    }
-                }
-                state.push(new_tab.clone());
-            }
-            Ok(tab_to_value(new_tab))
+            let mut state = runtime.tab_state();
+            let tab = state.iter_mut().find(|t| t.id == id).ok_or("Tab closed during creation")?;
+            tab.pinned = pinned;
+            Ok(tab_to_value(tab.clone()))
         }
         "update" => {
             let (id, props) = if let Some(props) = req.options(0) {
@@ -312,8 +291,7 @@ fn tabs(runtime: &ExtensionRuntime, req: &ApiRequest) -> ApiResponse {
             let mut updated = None;
             for t in state.iter_mut() {
                 if t.id == id {
-                    if let Some(url) = props.get("url").and_then(|v| v.as_str()) {
-                        t.url = url.to_string();
+                    if props.get("url").is_some_and(Value::is_string) {
                         t.status = Some("loading".into());
                     }
                     if let Some(pinned) = props.get("pinned").and_then(|v| v.as_bool()) {
@@ -1056,22 +1034,10 @@ fn context_menus(runtime: &ExtensionRuntime, req: &ApiRequest) -> ApiResponse {
 
 // ── scripting ──
 
-fn scripting(runtime: &ExtensionRuntime, req: &ApiRequest) -> ApiResponse {
+fn scripting(runtime: &ExtensionRuntime, req: &ApiRequest, granted: &PermissionSet) -> ApiResponse {
     match req.method.as_str() {
         "executeScript" => {
-            let injection = req
-                .args
-                .first()
-                .and_then(|v| v.as_object())
-                .ok_or("scripting.executeScript requires an injection object")?;
-            let target = injection
-                .get("target")
-                .and_then(|v| v.as_object())
-                .ok_or("scripting.executeScript requires a target")?;
-            let tab_id = target
-                .get("tabId")
-                .and_then(|v| v.as_u64())
-                .ok_or("scripting.executeScript requires target.tabId")?;
+            let (injection, tab) = req.injection(runtime, granted)?;
             let code = if let Some(code) = injection.get("code").and_then(|v| v.as_str()) {
                 code.to_string()
             } else if let Some(func) = injection.get("func").and_then(|v| v.as_str()) {
@@ -1098,31 +1064,22 @@ fn scripting(runtime: &ExtensionRuntime, req: &ApiRequest) -> ApiResponse {
             } else {
                 return Err("scripting.executeScript requires code, func, or files".into());
             };
-            let result = runtime.execute_script_tab_driver(tab_id, &code)?;
+            let result = runtime.execute_script_tab_driver(&tab, &code)?;
             Ok(json!([{"result": result}]))
         }
         "insertCSS" => {
-            let injection = req
-                .args
-                .first()
-                .and_then(|v| v.as_object())
-                .ok_or("scripting.insertCSS requires an injection object")?;
-            let target = injection
-                .get("target")
-                .and_then(|v| v.as_object())
-                .ok_or("scripting.insertCSS requires a target")?;
-            let tab_id = target
-                .get("tabId")
-                .and_then(|v| v.as_u64())
-                .ok_or("scripting.insertCSS requires target.tabId")?;
+            let (injection, tab) = req.injection(runtime, granted)?;
             let css = injection
                 .get("css")
                 .and_then(|v| v.as_str())
                 .ok_or("scripting.insertCSS requires css")?;
-            runtime.insert_css_tab_driver(tab_id, &req.extension_id.0, css)?;
+            runtime.insert_css_tab_driver(&tab, &req.extension_id.0, css)?;
             Ok(Value::Null)
         }
-        "removeCSS" => Err("scripting.removeCSS requires a JS bridge".into()),
+        "removeCSS" => {
+            req.injection(runtime, granted)?;
+            Err("scripting.removeCSS requires a JS bridge".into())
+        }
         "registerContentScripts" => {
             let scripts = req.args.first().and_then(|v| v.as_array()).cloned().unwrap_or_default();
             let mut map = runtime.registered_content_scripts();
@@ -1348,69 +1305,107 @@ fn commands(runtime: &ExtensionRuntime, req: &ApiRequest) -> ApiResponse {
 
 // ── cookies ──
 
-fn cookies(runtime: &ExtensionRuntime, req: &ApiRequest) -> ApiResponse {
-    let jar = runtime.cookie_jar().ok_or("cookies API requires a cookie jar".to_string())?;
+fn cookies(runtime: &ExtensionRuntime, req: &ApiRequest, granted: &PermissionSet) -> ApiResponse {
+    let jar = || {
+        runtime
+            .cookie_jar()
+            .ok_or("cookies API requires a cookie jar")
+    };
+    let denied = || {
+        format!(
+            "cookies.{} requires host permission for the cookie's url",
+            req.method
+        )
+    };
     match req.method.as_str() {
-        "get" => {
-            let details = req.options(0).ok_or("cookies.get requires details")?;
-            let (domain, path) = cookie_domain_and_path(details)?;
-            let name = details.get("name").and_then(|v| v.as_str()).unwrap_or("");
+        "get" | "set" | "remove" => {
+            let details = req.options(0).ok_or_else(denied)?;
+            let (domain, path) = cookie_domain_and_path(details, granted).ok_or_else(denied)?;
+            let jar = jar()?;
+            if req.method == "set" {
+                let cookie = cookie_from_details(details, domain, path);
+                jar.insert(cookie.clone()).map_err(|e| e.to_string())?;
+                return Ok(cookie_to_value(cookie));
+            }
+            let name = details.get("name").and_then(Value::as_str).unwrap_or("");
+            if req.method == "remove" {
+                return Ok(json!(jar.remove(&domain, &path, name).unwrap_or(false)));
+            }
             Ok(jar.get(&domain, &path, name).map(cookie_to_value).unwrap_or(Value::Null))
         }
         "getAll" => {
-            let details = req.options(0).cloned().unwrap_or_default();
-            let domain = details.get("url").and_then(|v| v.as_str()).and_then(|u| Url::parse(u).ok().and_then(|u| u.host_str().map(|h| h.to_string()))).unwrap_or_default();
-            let name_filter = details.get("name").and_then(|v| v.as_str()).map(|s| s.to_string());
-            let cookies = jar
-                .cookies_for_domain(&domain)
+            // Only URL scopes this query. The jar also returns parent domains
+            // and all paths, so check each returned cookie against the grant.
+            let details = req.options(0).ok_or_else(denied)?;
+            let url = cookie_url(details, granted).ok_or_else(denied)?;
+            let domain = url.host_str().ok_or_else(denied)?;
+            let name_filter = details.get("name").and_then(Value::as_str);
+            let cookies = jar()?
+                .cookies_for_domain(domain)
                 .into_iter()
-                .filter(|c| name_filter.as_ref().map_or(true, |f| &c.name == f))
+                .filter(|c| name_filter.map_or(true, |f| c.name == f))
+                .filter(|c| cookie_host_allowed(granted, url.scheme(), &c.domain, &c.path))
                 .map(cookie_to_value)
                 .collect::<Vec<_>>();
             Ok(Value::Array(cookies))
         }
         "getAllCookieStores" => {
+            jar()?;
             let tabs = runtime.tabs().into_iter().map(|t| t.id).collect::<Vec<_>>();
             Ok(json!([{"id":"0","tabIds":tabs,"incognito":false}]))
         }
-        "set" => {
-            let details = req.options(0).ok_or("cookies.set requires details")?;
-            let cookie = cookie_from_details(details)?;
-            jar.insert(cookie.clone()).map_err(|e| e.to_string())?;
-            Ok(cookie_to_value(cookie))
+        "onChanged" => {
+            jar()?;
+            event_dispatch(runtime, req)
         }
-        "remove" => {
-            let details = req.options(0).ok_or("cookies.remove requires details")?;
-            let (domain, path) = cookie_domain_and_path(details)?;
-            let name = details.get("name").and_then(|v| v.as_str()).unwrap_or("");
-            Ok(json!(jar.remove(&domain, &path, name).unwrap_or(false)))
-        }
-        "onChanged" => event_dispatch(runtime, req),
         _ => Err(format!("cookies.{} is not supported", req.method)),
     }
 }
 
-fn cookie_domain_and_path(details: &Map<String, Value>) -> Result<(String, String), String> {
-    if let Some(url) = details.get("url").and_then(|v| v.as_str()) {
-        let parsed = Url::parse(url).map_err(|e| e.to_string())?;
-        let domain = parsed.host_str().unwrap_or("").to_string();
-        let path = parsed.path().to_string();
-        return Ok((domain, path));
-    }
-    let domain = details.get("domain").and_then(|v| v.as_str()).unwrap_or("").to_string();
-    let path = details.get("path").and_then(|v| v.as_str()).unwrap_or("/").to_string();
-    Ok((domain, path))
+fn cookie_url(details: &Map<String, Value>, granted: &PermissionSet) -> Option<Url> {
+    let url = Url::parse(details.get("url")?.as_str()?).ok()?;
+    (matches!(url.scheme(), "http" | "https") && granted.has_host(url.as_str())).then_some(url)
 }
 
-fn cookie_from_details(details: &Map<String, Value>) -> Result<Cookie, String> {
-    let (domain, path) = cookie_domain_and_path(details)?;
+fn cookie_host_allowed(granted: &PermissionSet, scheme: &str, domain: &str, path: &str) -> bool {
+    let host = domain.strip_prefix('.').unwrap_or(domain);
+    // A domain is a jar key, not a URL. Do not authorize a different host
+    // or path after URL parsing (for example, a domain containing a slash).
+    let Ok(mut url) = Url::parse(&format!("{scheme}://{host}/")) else {
+        return false;
+    };
+    if !url.host_str().is_some_and(|h| h.eq_ignore_ascii_case(host)) {
+        return false;
+    }
+    // Encode path data only for permission matching, not for the jar key.
+    url.set_path(path);
+    granted.has_host(url.as_str())
+}
+
+fn cookie_domain_and_path(
+    details: &Map<String, Value>,
+    granted: &PermissionSet,
+) -> Option<(String, String)> {
+    if details.contains_key("url") {
+        let url = cookie_url(details, granted)?;
+        return Some((url.host_str()?.to_string(), url.path().to_string()));
+    }
+    let domain = details.get("domain")?.as_str()?;
+    let path = details.get("path").and_then(Value::as_str).unwrap_or("/");
+    ["https", "http"]
+        .into_iter()
+        .any(|scheme| cookie_host_allowed(granted, scheme, domain, path))
+        .then(|| (domain.to_string(), path.to_string()))
+}
+
+fn cookie_from_details(details: &Map<String, Value>, domain: String, path: String) -> Cookie {
     let name = details.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let value = details.get("value").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let secure = details.get("secure").and_then(|v| v.as_bool()).unwrap_or(false);
     let http_only = details.get("httpOnly").and_then(|v| v.as_bool()).unwrap_or(false);
     let expires_at = details.get("expirationDate").and_then(|v| v.as_f64()).map(|f| f as i64);
     let same_site = details.get("sameSite").and_then(|v| v.as_str()).and_then(parse_same_site);
-    Ok(Cookie {
+    Cookie {
         name,
         value,
         domain,
@@ -1420,7 +1415,7 @@ fn cookie_from_details(details: &Map<String, Value>) -> Result<Cookie, String> {
         secure,
         http_only,
         same_site,
-    })
+    }
 }
 
 fn parse_same_site(s: &str) -> Option<SameSite> {
@@ -1596,7 +1591,7 @@ fn identity(_runtime: &ExtensionRuntime, req: &ApiRequest) -> ApiResponse {
 
 // ── devtools ──
 
-fn devtools(runtime: &ExtensionRuntime, req: &ApiRequest) -> ApiResponse {
+fn devtools(runtime: &ExtensionRuntime, req: &ApiRequest, granted: &PermissionSet) -> ApiResponse {
     let rest = req.namespace.strip_prefix("devtools.").unwrap_or("");
     match rest {
         "inspectedWindow" => match req.method.as_str() {
@@ -1604,8 +1599,8 @@ fn devtools(runtime: &ExtensionRuntime, req: &ApiRequest) -> ApiResponse {
                 let expr = req
                     .string_arg(0)
                     .ok_or("devtools.inspectedWindow.eval requires an expression")?;
-                let id = runtime.active_tab().map(|t| t.id).unwrap_or(0);
-                match runtime.execute_script_tab_driver(id, expr) {
+                let tab = super::check_tab_access(req, granted, runtime.active_tab())?;
+                match runtime.execute_script_tab_driver(&tab, expr) {
                     Ok(result) => Ok(json!([result, null])),
                     Err(e) => Ok(json!([null, {"value": e, "isError": true}])),
                 }

@@ -309,9 +309,14 @@ impl Tab {
     /// Inject content scripts (JS/CSS) into the renderer.
     pub fn inject_content_scripts(
         &self,
+        document_id: u64,
         scripts: Vec<crate::ipc::ContentScriptInjection>,
     ) -> Result<(), String> {
-        self.renderer_client.send_inject_content_scripts(scripts)
+        self.renderer_client.send_inject_content_scripts(document_id, scripts)
+    }
+
+    pub(crate) fn execute_extension_script(&self, document_id: u64, script: String, callback_id: u64) -> Result<(), String> {
+        self.renderer_client.send_extension_script(document_id, script, callback_id)
     }
 
     /// Execute JavaScript in the renderer and receive the result via ScriptResult.

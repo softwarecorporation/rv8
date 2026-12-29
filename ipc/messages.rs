@@ -28,7 +28,7 @@ pub struct ContentScriptInjection {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum BrowserMessage {
     /// The renderer committed this URL, including redirects and history updates.
-    Navigate { tab_id: u64, url: String },
+    Navigate { tab_id: u64, document_id: u64, url: String },
     /// Document title changed
     TitleChanged { tab_id: u64, title: String },
     /// Page finished loading
@@ -74,8 +74,10 @@ pub enum RendererMessage {
     GoForward,
     /// Execute JavaScript
     ExecuteScript { script: String, callback_id: u64 },
-    /// Inject content scripts (JS + CSS) into the current document
-    InjectContentScripts { scripts: Vec<ContentScriptInjection> },
+    /// An extension grant is valid only for the renderer commit that was checked.
+    ExecuteExtensionScript { document_id: u64, script: String, callback_id: u64 },
+    /// Inject content scripts (JS + CSS) into the matching document.
+    InjectContentScripts { document_id: u64, scripts: Vec<ContentScriptInjection> },
     /// Shutdown renderer
     Shutdown,
     /// The browser consumed or discarded the frame.

@@ -17,6 +17,8 @@ pub struct RendererProcess {
     browser_channel: RendererChannel,
     /// Servo embedder for rendering
     embedder: ServoEmbedder,
+    /// Monotonic within this tab, including reloads of the same URL.
+    document_id: u64,
     /// Is shutting down
     shutting_down: bool,
 }
@@ -37,6 +39,7 @@ impl RendererProcess {
             tab_id,
             browser_channel,
             embedder,
+            document_id: 0,
             shutting_down: false,
         })
     }
@@ -111,8 +114,19 @@ impl RendererProcess {
             } => {
                 self.execute_script(&script, callback_id).await;
             }
-            RendererMessage::InjectContentScripts { scripts } => {
-                self.embedder.inject_content_scripts(scripts).await;
+            RendererMessage::ExecuteExtensionScript { document_id, script, callback_id } => {
+                if self.is_current_document(document_id) {
+                    self.execute_script(&script, callback_id).await;
+                } else {
+                    let _ = self.browser_channel.send_script_result(
+                        callback_id, Err("The target document changed before execution".into()),
+                    );
+                }
+            }
+            RendererMessage::InjectContentScripts { document_id, scripts } => {
+                if self.is_current_document(document_id) {
+                    self.embedder.inject_content_scripts(scripts).await;
+                }
             }
             RendererMessage::SetFrameDelivery(enabled) => {
                 #[cfg(feature = "servo-render")]
@@ -139,10 +153,15 @@ impl RendererProcess {
         }
     }
 
-    #[cfg(feature = "servo-render")]
-    fn report_url(&self) {
+    fn is_current_document(&self, document_id: u64) -> bool {
+        document_id != 0 && document_id == self.document_id && self.embedder.can_inject()
+    }
+
+    fn report_url(&mut self) {
+        self.document_id += 1;
         let _ = self.browser_channel.to_browser.send(BrowserMessage::Navigate {
             tab_id: self.tab_id,
+            document_id: self.document_id,
             url: self.embedder.current_url().to_owned(),
         });
     }
@@ -165,7 +184,6 @@ impl RendererProcess {
             return;
         }
 
-        #[cfg(feature = "servo-render")]
         self.report_url();
         let _ = self.browser_channel.send_title_changed(self.embedder.title());
 

@@ -35,6 +35,9 @@ pub struct ExtensionId(pub String);
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ExtensionTab {
     pub id: u64,
+    /// Renderer-local generation. Never accept it from extension-supplied JSON.
+    #[serde(skip)]
+    pub(crate) document_id: u64,
     pub url: String,
     pub title: String,
     pub active: bool,
@@ -105,9 +108,9 @@ pub trait TabDriver: Send + Sync {
     /// Reload a tab.
     fn reload_tab(&self, id: u64) -> Result<(), String>;
     /// Insert CSS into the given tab.
-    fn insert_css(&self, tab_id: u64, extension_id: &str, css: &str) -> Result<(), String>;
+    fn insert_css(&self, tab: &ExtensionTab, extension_id: &str, css: &str) -> Result<(), String>;
     /// Execute a script in the given tab and block until the result is returned.
-    fn execute_script(&self, tab_id: u64, script: &str) -> Result<serde_json::Value, String>;
+    fn execute_script(&self, tab: &ExtensionTab, script: &str) -> Result<serde_json::Value, String>;
 }
 
 /// Background script / service worker descriptor for an extension.
@@ -453,11 +456,25 @@ impl ExtensionRuntime {
     // ── Tab state mirror (updated by Browser) ──
 
     pub fn new_tab(&self, tab_id: u64, url: &str) {
-        let mut state = self.tab_state.lock();
+        Self::insert_tab(&mut self.tab_state.lock(), tab_id, url, false);
+    }
+
+    fn insert_tab(state: &mut Vec<ExtensionTab>, tab_id: u64, url: &str, active: bool) {
+        // tabs.create may have already registered a pending tab.
+        if state.iter().any(|tab| tab.id == tab_id) {
+            return;
+        }
         let index = state.len() as u32;
-        let active = state.is_empty();
+        let active = active || state.is_empty();
+        if active {
+            for tab in state.iter_mut() {
+                tab.active = false;
+                tab.highlighted = false;
+            }
+        }
         state.push(ExtensionTab {
             id: tab_id,
+            document_id: 0,
             url: url.to_string(),
             title: String::new(),
             active,
@@ -469,7 +486,6 @@ impl ExtensionRuntime {
             status: Some("loading".into()),
             favicon_url: None,
         });
-        self.reindex_tabs(&mut state);
     }
 
     pub fn close_tab(&self, tab_id: u64) {
@@ -486,9 +502,10 @@ impl ExtensionRuntime {
         }
     }
 
-    pub fn update_tab_url(&self, tab_id: u64, url: &str) {
+    pub(crate) fn commit_document(&self, tab_id: u64, document_id: u64, url: &str) {
         let mut state = self.tab_state.lock();
         if let Some(t) = state.iter_mut().find(|t| t.id == tab_id) {
+            t.document_id = document_id;
             t.url = url.to_string();
         }
     }
@@ -669,11 +686,13 @@ impl ExtensionRuntime {
     }
 
     pub fn create_tab_driver(&self, url: &str, active: bool) -> Result<u64, String> {
-        self.tab_driver
-            .lock()
-            .as_ref()
-            .ok_or("Tab operations require a browser driver".to_string())?
-            .create_tab(url, active)
+        let driver = self.tab_driver.lock().clone().ok_or("Tab operations require a browser driver")?;
+        // The browser can consume the nonblocking send immediately. Its cleanup
+        // must see the pending tab, even if creation fails before navigation.
+        let mut state = self.tab_state.lock();
+        let id = driver.create_tab(url, active)?;
+        Self::insert_tab(&mut state, id, "", active);
+        Ok(id)
     }
 
     pub fn close_tabs_driver(&self, ids: &[u64]) -> Result<(), String> {
@@ -700,20 +719,14 @@ impl ExtensionRuntime {
             .reload_tab(id)
     }
 
-    pub fn insert_css_tab_driver(&self, id: u64, extension_id: &str, css: &str) -> Result<(), String> {
-        self.tab_driver
-            .lock()
-            .as_ref()
-            .ok_or("Tab operations require a browser driver".to_string())?
-            .insert_css(id, extension_id, css)
+    pub fn insert_css_tab_driver(&self, tab: &ExtensionTab, extension_id: &str, css: &str) -> Result<(), String> {
+        let driver = self.tab_driver.lock().clone().ok_or("Tab operations require a browser driver")?;
+        driver.insert_css(tab, extension_id, css)
     }
 
-    pub fn execute_script_tab_driver(&self, id: u64, script: &str) -> Result<serde_json::Value, String> {
-        self.tab_driver
-            .lock()
-            .as_ref()
-            .ok_or("Tab operations require a browser driver".to_string())?
-            .execute_script(id, script)
+    pub fn execute_script_tab_driver(&self, tab: &ExtensionTab, script: &str) -> Result<serde_json::Value, String> {
+        let driver = self.tab_driver.lock().clone().ok_or("Tab operations require a browser driver")?;
+        driver.execute_script(tab, script)
     }
 
     /// Dispatch an API request into the adapter.
