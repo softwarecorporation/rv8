@@ -3,7 +3,7 @@
 use log::{debug, info};
 use std::collections::HashMap;
 use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, Mutex as StdMutex};
+use std::sync::Arc;
 use tokio::sync::{Mutex, RwLock};
 use tokio::task::JoinSet;
 
@@ -17,7 +17,7 @@ use crate::networking::NetworkManager;
 use crate::optimizations::MemoryOptimizer;
 use crate::storage::StorageManager;
 
-type ScriptCallbackMap = Arc<StdMutex<HashMap<u64, Sender<Result<JsValue, String>>>>>;
+type ScriptReply = Sender<Result<JsValue, String>>;
 
 /// Operations requested by the extension runtime for the browser to perform on tabs.
 #[derive(Debug)]
@@ -26,13 +26,7 @@ pub enum BrowserTabOp {
     Close { ids: Vec<u64> },
     Update { id: u64, props: serde_json::Value },
     Reload { id: u64 },
-    ExecuteScript { id: u64, document_id: u64, script: String, callback_id: u64 },
-    InsertCss {
-        id: u64,
-        document_id: u64,
-        extension_id: String,
-        css: String,
-    },
+    ExecuteScript { id: u64, document_id: u64, script: String, reply: ScriptReply },
 }
 
 /// Tab driver that sends extension tab operations to the Browser event loop.
@@ -40,23 +34,6 @@ pub enum BrowserTabOp {
 pub struct BrowserTabDriver {
     next_tab_id: Arc<std::sync::atomic::AtomicU64>,
     tx: tokio::sync::mpsc::Sender<BrowserTabOp>,
-    next_script_callback_id: Arc<std::sync::atomic::AtomicU64>,
-    script_callbacks: ScriptCallbackMap,
-}
-
-impl BrowserTabDriver {
-    pub fn new(
-        next_tab_id: Arc<std::sync::atomic::AtomicU64>,
-        tx: tokio::sync::mpsc::Sender<BrowserTabOp>,
-        script_callbacks: ScriptCallbackMap,
-    ) -> Self {
-        Self {
-            next_tab_id,
-            tx,
-            next_script_callback_id: Arc::new(std::sync::atomic::AtomicU64::new(1)),
-            script_callbacks,
-        }
-    }
 }
 
 impl crate::extensions::runtime::TabDriver for BrowserTabDriver {
@@ -78,34 +55,21 @@ impl crate::extensions::runtime::TabDriver for BrowserTabDriver {
         self.tx.try_send(BrowserTabOp::Reload { id }).map_err(|e| e.to_string())
     }
 
-    fn insert_css(&self, tab: &ExtensionTab, extension_id: &str, css: &str) -> Result<(), String> {
-        self.tx
-            .try_send(BrowserTabOp::InsertCss {
-                id: tab.id,
-                document_id: tab.document_id,
-                extension_id: extension_id.to_string(),
-                css: css.to_string(),
-            })
-            .map_err(|e| e.to_string())
+    fn insert_css(&self, tab: &ExtensionTab, _extension_id: &str, css: &str) -> Result<(), String> {
+        self.execute_script(tab, &crate::servo_embed::style_script(css)).map(|_| ())
     }
 
     fn execute_script(&self, tab: &ExtensionTab, script: &str) -> Result<serde_json::Value, String> {
-        let callback_id = self.next_script_callback_id.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let (tx, rx) = mpsc::channel::<Result<JsValue, String>>();
-        {
-            let mut callbacks = self.script_callbacks.lock().unwrap();
-            callbacks.insert(callback_id, tx);
-        }
-        if let Err(error) = self.tx.try_send(BrowserTabOp::ExecuteScript {
-            id: tab.id,
-            document_id: tab.document_id,
-            script: script.to_string(),
-            callback_id,
-        }) {
-            self.script_callbacks.lock().unwrap().remove(&callback_id);
-            return Err(error.to_string());
-        }
-        let result = rx.recv().map_err(|e| e.to_string())?;
+        let (reply, rx) = mpsc::channel();
+        self.tx
+            .try_send(BrowserTabOp::ExecuteScript {
+                id: tab.id,
+                document_id: tab.document_id,
+                script: script.to_string(),
+                reply,
+            })
+            .map_err(|e| e.to_string())?;
+        let result = rx.recv().map_err(|_| "Tab closed or renderer disconnected before execution")?;
         result.map(|v| v.to_json())
     }
 }
@@ -149,8 +113,9 @@ pub struct Browser {
     browser_events: tokio::sync::mpsc::UnboundedReceiver<BrowserEvent>,
     /// Extension tab operation receiver
     tab_op_rx: tokio::sync::mpsc::Receiver<BrowserTabOp>,
-    /// Pending script execution callbacks keyed by callback id.
-    script_callbacks: ScriptCallbackMap,
+    /// Only the event loop owns replies, so closing a tab drops its pending callbacks.
+    script_callbacks: HashMap<(u64, u64), ScriptReply>,
+    next_script_callback_id: u64,
 }
 
 impl Browser {
@@ -180,12 +145,10 @@ impl Browser {
 
         let (tab_op_tx, tab_op_rx) = tokio::sync::mpsc::channel(64);
         let next_tab_id = Arc::new(std::sync::atomic::AtomicU64::new(1));
-        let script_callbacks: ScriptCallbackMap = Arc::new(StdMutex::new(HashMap::new()));
-        let tab_driver = Arc::new(BrowserTabDriver::new(
-            next_tab_id.clone(),
-            tab_op_tx,
-            script_callbacks.clone(),
-        ));
+        let tab_driver = Arc::new(BrowserTabDriver {
+            next_tab_id: next_tab_id.clone(),
+            tx: tab_op_tx,
+        });
         extension_runtime.set_tab_driver(tab_driver);
 
         // Initialize process manager
@@ -226,11 +189,12 @@ impl Browser {
             shutdown: shutdown_tx,
             browser_events: browser_event_rx,
             tab_op_rx,
-            script_callbacks,
+            script_callbacks: HashMap::new(),
+            next_script_callback_id: 1,
         })
     }
 
-    async fn handle_renderer_message(&self, msg: BrowserMessage) {
+    async fn handle_renderer_message(&mut self, msg: BrowserMessage) {
         match msg {
             BrowserMessage::Navigate { tab_id, document_id, url } => {
                 if let Some(tab) = self.tabs.read().await.get(&TabId(tab_id)) {
@@ -290,6 +254,7 @@ impl Browser {
                 }
             }
             BrowserMessage::RendererCrashed { tab_id } => {
+                self.script_callbacks.retain(|&(id, _), _| id != tab_id);
                 let tab_id = TabId(tab_id);
                 let tabs = self.tabs.read().await;
                 // Closing a tab removes it before the IPC disconnect arrives.
@@ -300,11 +265,11 @@ impl Browser {
                 self.process_manager.terminate_renderer(tab_id).await;
             }
             BrowserMessage::ScriptResult {
+                tab_id,
                 callback_id,
                 result,
-                ..
             } => {
-                if let Some(sender) = self.script_callbacks.lock().unwrap().remove(&callback_id) {
+                if let Some(sender) = self.script_callbacks.remove(&(tab_id, callback_id)) {
                     let _ = sender.send(result);
                 }
             }
@@ -441,6 +406,7 @@ impl Browser {
 
     async fn release_tab(&mut self, tab_id: TabId) {
         info!("Closing tab {}", tab_id.0);
+        self.script_callbacks.retain(|&(id, _), _| id != tab_id.0);
 
         let mut tabs = self.tabs.write().await;
         if let Some(tab) = tabs.remove(&tab_id) {
@@ -469,6 +435,11 @@ impl Browser {
         }
 
         self.extension_runtime.close_tab(tab_id.0);
+        if was_active {
+            if let Some(next) = next {
+                self.extension_runtime.set_active_tab(next.0);
+            }
+        }
 
         // Terminate renderer process
         self.process_manager.terminate_renderer(tab_id).await;
@@ -496,6 +467,9 @@ impl Browser {
                     }
                 } else {
                     self.extension_runtime.close_tab(id);
+                    if let Some(current) = self.active_tab().await {
+                        self.extension_runtime.set_active_tab(current.0);
+                    }
                 }
             }
             BrowserTabOp::Close { ids } => {
@@ -510,7 +484,6 @@ impl Browser {
                 if let Some(active) = props.get("active").and_then(|v| v.as_bool()) {
                     if active {
                         let _ = self.set_active_tab(TabId(id)).await;
-                        self.extension_runtime.set_active_tab(id);
                     }
                 }
             }
@@ -521,37 +494,19 @@ impl Browser {
                 id,
                 document_id,
                 script,
-                callback_id,
+                reply,
             } => {
+                let callback_id = self.next_script_callback_id;
+                self.next_script_callback_id += 1;
                 let tabs = self.tabs.read().await;
                 let result = match tabs.get(&TabId(id)) {
                     Some(tab) => tab.lock().await.execute_extension_script(document_id, script, callback_id),
                     None => Err(format!("Tab {id} closed before execution")),
                 };
                 if let Err(error) = result {
-                    if let Some(sender) = self.script_callbacks.lock().unwrap().remove(&callback_id) {
-                        let _ = sender.send(Err(error));
-                    }
-                }
-            }
-            BrowserTabOp::InsertCss {
-                id,
-                document_id,
-                extension_id,
-                css,
-            } => {
-                let tabs = self.tabs.read().await;
-                if let Some(tab) = tabs.get(&TabId(id)) {
-                    let tab = tab.lock().await;
-                    let injection = ContentScriptInjection {
-                        extension_id,
-                        js: Vec::new(),
-                        css: vec![css],
-                        run_at: "document_idle".to_string(),
-                        all_frames: false,
-                        match_about_blank: false,
-                    };
-                    let _ = tab.inject_content_scripts(document_id, vec![injection]);
+                    let _ = reply.send(Err(error));
+                } else {
+                    self.script_callbacks.insert((id, callback_id), reply);
                 }
             }
         }
@@ -707,6 +662,9 @@ impl Browser {
     /// Shutdown the browser
     async fn shutdown(&mut self) {
         info!("Shutting down browser...");
+
+        self.tab_op_rx.close();
+        while self.tab_op_rx.try_recv().is_ok() {}
 
         // Close all tabs
         let tab_ids: Vec<TabId> = self.tabs.read().await.keys().copied().collect();
@@ -1028,6 +986,59 @@ mod tests {
 
     #[cfg(not(feature = "servo-render"))]
     #[tokio::test]
+    async fn failed_extension_create_restores_the_active_tab() {
+        let (mut browser, _dir) = create_test_browser().await;
+        let original = browser.new_tab("about:blank").await.unwrap();
+        let runtime = browser.extension_runtime.clone();
+        let pending = runtime.create_tab_driver("", true).unwrap();
+        assert_eq!(runtime.active_tab().unwrap().id, pending);
+        let op = browser.tab_op_rx.try_recv().unwrap();
+        browser.process_tab_op(op).await;
+        assert_eq!(browser.active_tab().await, Some(original));
+        assert_eq!(runtime.active_tab().unwrap().id, original.0);
+        assert!(runtime.tab(pending).is_none());
+
+        let second = browser.new_tab("about:blank").await.unwrap();
+        browser.close_tab(original).await.unwrap();
+        assert_eq!(runtime.active_tab().unwrap().id, second.0);
+        browser.tab_op_rx.close();
+        assert!(runtime.create_tab_driver("about:blank", true).is_err());
+        assert_eq!(runtime.tabs().len(), 1);
+        assert_eq!(runtime.active_tab().unwrap().id, second.0);
+    }
+
+    #[cfg(not(feature = "servo-render"))]
+    #[tokio::test]
+    async fn insert_css_returns_the_renderers_document_rejection() {
+        use crate::extensions::api::ApiRequest;
+        use std::time::Duration;
+
+        let (mut browser, dir) = create_test_browser().await;
+        let tab = browser.new_tab("about:blank").await.unwrap();
+        let runtime = browser.extension_runtime.clone();
+        let ext = dir.path().join("css-test");
+        std::fs::create_dir(&ext).unwrap();
+        std::fs::write(
+            ext.join("manifest.json"),
+            r#"{"name":"CSS","version":"1.0","manifest_version":3,"permissions":["scripting"],"host_permissions":["https://example.com/*"]}"#,
+        ).unwrap();
+        let id = runtime.load_from_dir(&ext).unwrap();
+        // The grant is for the previous document, not the renderer's blank page.
+        runtime.commit_document(tab.0, 7, "https://example.com/");
+        let request = ApiRequest::new("scripting", "insertCSS", id).with_args(vec![serde_json::json!({
+            "target": {"tabId": tab.0}, "css": "body { color: green; }"
+        })]);
+        let result = tokio::task::spawn_blocking(move || runtime.call_api(request));
+        tokio::select! {
+            _ = browser.run() => panic!("browser stopped before replying"),
+            response = result => assert!(response.unwrap().unwrap_err().contains("document changed")),
+            _ = tokio::time::sleep(Duration::from_secs(5)) => panic!("insertCSS did not reply"),
+        }
+        browser.shutdown().await;
+    }
+
+    #[cfg(not(feature = "servo-render"))]
+    #[tokio::test]
     async fn test_set_active_tab() {
         let (mut browser, _dir) = create_test_browser().await;
 
@@ -1174,7 +1185,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_crash_detection_marks_tab_as_crashed() {
-        let (browser, _dir) = create_test_browser().await;
+        let (mut browser, _dir) = create_test_browser().await;
         let tab_id = TabId(42);
 
         browser

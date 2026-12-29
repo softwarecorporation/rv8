@@ -52,6 +52,13 @@ use self::dom::{DomEvent, DomTree};
 #[cfg(not(feature = "servo-render"))]
 use self::web_apis::{ConsoleApi, StorageApi, TimerManager};
 
+pub(crate) fn style_script(css: &str) -> String {
+    let text = serde_json::json!(css);
+    format!(
+        "(function(){{var s=document.createElement('style');s.textContent={text};(document.head||document.body||document.documentElement).appendChild(s);}})();"
+    )
+}
+
 /// Servo embedding configuration
 #[derive(Debug, Clone)]
 pub struct ServoConfig {
@@ -339,11 +346,7 @@ impl ServoEmbedder {
                 return;
             }
             if !inj.css.is_empty() {
-                let css = inj.css.join("\n");
-                let css_script = format!(
-                    "(function(){{var s=document.createElement('style');s.textContent={:?};(document.head||document.body||document.documentElement).appendChild(s);}})();",
-                    css
-                );
+                let css_script = style_script(&inj.css.join("\n"));
                 if let Err(e) = self.execute_script(&css_script).await {
                     warn!("Failed to inject content CSS for {}: {}", inj.extension_id, e);
                 }

@@ -271,10 +271,6 @@ fn tabs(runtime: &ExtensionRuntime, req: &ApiRequest) -> ApiResponse {
             let active = opts.get("active").and_then(|v| v.as_bool()).unwrap_or(true);
             let pinned = opts.get("pinned").and_then(|v| v.as_bool()).unwrap_or(false);
             let id = runtime.create_tab_driver(&url, active)?;
-            runtime.new_tab(id, "");
-            if active {
-                runtime.set_active_tab(id);
-            }
             let mut state = runtime.tab_state();
             let tab = state.iter_mut().find(|t| t.id == id).ok_or("Tab closed during creation")?;
             tab.pinned = pinned;
