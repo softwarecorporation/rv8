@@ -326,3 +326,81 @@ fn test_utility_process_requires_channel_id() {
         "Expected panic message not found. stdout: {}, stderr: {}", stdout, stderr
     );
 }
+
+async fn assert_cli_failure(args: &[&str], profile: &std::path::Path, message: &str) {
+    use std::process::Stdio;
+    use tokio::io::AsyncReadExt;
+    use tokio::time::timeout;
+
+    let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_rv8"))
+        .args(args)
+        .env("SOLILOQUY_PROFILE_DIR", profile)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut stderr = child.stderr.take().unwrap();
+    let mut output = String::new();
+    // Allow for a cold macOS launch, but bound both exit and pipe EOF.
+    let result = timeout(Duration::from_secs(180), async {
+        tokio::try_join!(child.wait(), stderr.read_to_string(&mut output))
+    })
+    .await;
+    let status = match result {
+        Ok(Ok((status, _))) => status,
+        failure => {
+            let _ = child.start_kill();
+            timeout(Duration::from_secs(5), child.wait())
+                .await
+                .expect("timed out reaping rv8")
+                .expect("failed to reap rv8");
+            panic!("rv8 {args:?} did not finish: {failure:?}; stderr: {output}");
+        }
+    };
+    assert_eq!(status.code(), Some(1), "rv8 {args:?}: {output}");
+    assert!(
+        output.contains(message),
+        "rv8 {args:?}: expected {message:?} in stderr: {output}"
+    );
+}
+
+#[tokio::test]
+async fn unsupported_children_exit_even_with_a_channel() {
+    let profile = tempfile::tempdir().unwrap();
+    for (arg, kind) in [
+        ("--type=gpu", "GPU"),
+        ("--type=network", "Network"),
+        ("--type=utility", "Utility"),
+    ] {
+        assert_cli_failure(
+            &[arg, "--channel-id=test"],
+            profile.path(),
+            &format!("{kind} process is not implemented"),
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn browser_exits_when_storage_cannot_initialize() {
+    // A regular file cannot be a profile directory, even when running as root.
+    let profile = tempfile::NamedTempFile::new().unwrap();
+    assert_cli_failure(
+        &[],
+        profile.path(),
+        "Failed to create browser: Failed to init storage:",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn browser_exits_when_the_first_navigation_fails() {
+    let profile = tempfile::tempdir().unwrap();
+    assert_cli_failure(
+        &[""],
+        profile.path(),
+        "Failed to open new tab: Invalid URL:",
+    )
+    .await;
+}

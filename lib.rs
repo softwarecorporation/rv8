@@ -9,8 +9,9 @@
 //!
 //! - **Browser Process**: UI, profile management, navigation
 //! - **Renderer Processes**: HTML/CSS parsing, layout, painting (sandboxed)
-//! - **GPU Process**: Compositing and hardware acceleration
-//! - **Network Process**: HTTP/HTTPS, caching, cookies
+//!
+//! Compositing and networking run in the browser. Separate GPU and network
+//! processes are not implemented.
 //!
 //! ## Modules
 //!
@@ -23,16 +24,25 @@
 //! - [`ipc`] - Inter-process communication
 //! - [`optimizations`] - Performance optimizations
 //!
-//! ## Example
+//! ## Embedding with default features
+//!
+//! Set `SOLILOQUY_PROFILE_DIR` to a writable directory. Run the renderer in
+//! process so the embedding executable need not handle `--type=renderer`.
+//! This example does not use `servo-render`.
 //!
 //! ```no_run
 //! use rv8::{Browser, BrowserConfig};
 //!
 //! #[tokio::main]
-//! async fn main() {
-//!     let mut browser = Browser::new(BrowserConfig::default()).await.expect("Failed to create browser");
-//!     browser.new_tab("https://example.com").await.expect("Navigation failed");
+//! async fn main() -> Result<(), String> {
+//!     let config = BrowserConfig {
+//!         multi_process: false,
+//!         ..Default::default()
+//!     };
+//!     let mut browser = Browser::new(config).await?;
+//!     browser.new_tab("https://example.com").await?;
 //!     browser.run().await;
+//!     Ok(())
 //! }
 //! ```
 

@@ -8,7 +8,6 @@ use nix::sched::sched_setaffinity;
 #[cfg(target_os = "linux")]
 use nix::sched::CpuSet;
 use std::collections::HashMap;
-use std::process::{Child, Command};
 use std::sync::{Arc, Mutex as StdMutex, Weak};
 use std::time::Duration;
 use tokio::process::Child as RendererChild;
@@ -46,13 +45,7 @@ pub struct ProcessManager {
     multi_process: bool,
 
     /// Active renderer processes (tab_id -> child process)
-    renderers: Mutex<HashMap<TabId, ChildProcess<RendererChild>>>,
-
-    /// GPU process
-    gpu_process: Mutex<Option<ChildProcess>>,
-
-    /// Network process
-    network_process: Mutex<Option<ChildProcess>>,
+    renderers: Mutex<HashMap<TabId, ChildProcess>>,
 
     /// IPC server for child process communication
     ipc_server: IpcServer,
@@ -66,8 +59,8 @@ pub struct ProcessManager {
 }
 
 /// Wrapper for child process
-struct ChildProcess<T = Child> {
-    _child: T,
+struct ChildProcess {
+    _child: RendererChild,
     channel_id: String,
 }
 
@@ -78,8 +71,6 @@ impl ProcessManager {
         ProcessManager {
             multi_process: true,
             renderers: Mutex::new(HashMap::new()),
-            gpu_process: Mutex::new(None),
-            network_process: Mutex::new(None),
             ipc_server: IpcServer::new(),
             #[cfg(target_os = "linux")]
             core_counter: std::sync::atomic::AtomicUsize::new(0),
@@ -93,8 +84,6 @@ impl ProcessManager {
         ProcessManager {
             multi_process: false,
             renderers: Mutex::new(HashMap::new()),
-            gpu_process: Mutex::new(None),
-            network_process: Mutex::new(None),
             ipc_server: IpcServer::new(),
             #[cfg(target_os = "linux")]
             core_counter: std::sync::atomic::AtomicUsize::new(0),
@@ -357,88 +346,24 @@ impl ProcessManager {
         }
     }
 
-    async fn stop_renderer(&self, mut process: ChildProcess<RendererChild>) {
+    async fn stop_renderer(&self, mut process: ChildProcess) {
         Self::reap_renderer(&mut process._child).await;
         self.ipc_server.close_channel(&process.channel_id).await;
     }
 
-    /// Spawn GPU process (if not already running)
+    /// A separate GPU process is unsupported. Single-process mode needs no child.
     pub async fn ensure_gpu_process(&self) -> Result<(), String> {
-        if !self.multi_process {
-            return Ok(());
+        if self.multi_process {
+            return Err("GPU process is not implemented".into());
         }
-
-        let mut gpu = self.gpu_process.lock().await;
-        if gpu.is_some() {
-            return Ok(());
-        }
-
-        let channel_id = "gpu-process";
-        info!("Spawning GPU process with channel {}", channel_id);
-
-        let (_channel, _rx) = self.ipc_server.create_channel(channel_id)?;
-
-        let exe =
-            std::env::current_exe().map_err(|e| format!("Failed to get current exe: {}", e))?;
-
-        if !channel_id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-        {
-            return Err("Invalid channel id".into());
-        }
-
-        let child = Command::new(exe)
-            .arg("--type=gpu")
-            .arg(format!("--channel-id={}", channel_id))
-            .spawn()
-            .map_err(|e| format!("Failed to spawn GPU process: {}", e))?;
-
-        *gpu = Some(ChildProcess {
-            _child: child,
-            channel_id: channel_id.to_string(),
-        });
-
         Ok(())
     }
 
-    /// Spawn network process (if not already running)
+    /// A separate network process is unsupported. Single-process mode needs no child.
     pub async fn ensure_network_process(&self) -> Result<(), String> {
-        if !self.multi_process {
-            return Ok(());
+        if self.multi_process {
+            return Err("Network process is not implemented".into());
         }
-
-        let mut network = self.network_process.lock().await;
-        if network.is_some() {
-            return Ok(());
-        }
-
-        let channel_id = "network-process";
-        info!("Spawning network process with channel {}", channel_id);
-
-        let (_channel, _rx) = self.ipc_server.create_channel(channel_id)?;
-
-        let exe =
-            std::env::current_exe().map_err(|e| format!("Failed to get current exe: {}", e))?;
-
-        if !channel_id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-        {
-            return Err("Invalid channel id".into());
-        }
-
-        let child = Command::new(exe)
-            .arg("--type=network")
-            .arg(format!("--channel-id={}", channel_id))
-            .spawn()
-            .map_err(|e| format!("Failed to spawn network process: {}", e))?;
-
-        *network = Some(ChildProcess {
-            _child: child,
-            channel_id: channel_id.to_string(),
-        });
-
         Ok(())
     }
 
@@ -452,19 +377,25 @@ impl ProcessManager {
             debug!("Terminating renderer for tab {}", tab_id.0);
             self.stop_renderer(process).await;
         }
-
-        // Terminate GPU process
-        if let Some(mut process) = self.gpu_process.lock().await.take() {
-            debug!("Terminating GPU process");
-            let _ = process._child.kill();
-        }
-
-        // Terminate network process
-        if let Some(mut process) = self.network_process.lock().await.take() {
-            debug!("Terminating network process");
-            let _ = process._child.kill();
-        }
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn unsupported_helpers_fail_only_when_a_child_is_required() {
+    let manager = ProcessManager::new_multi_process();
+    assert_eq!(
+        manager.ensure_gpu_process().await,
+        Err("GPU process is not implemented".into())
+    );
+    assert_eq!(
+        manager.ensure_network_process().await,
+        Err("Network process is not implemented".into())
+    );
+
+    let local = ProcessManager::new_single_process();
+    local.ensure_gpu_process().await.unwrap();
+    local.ensure_network_process().await.unwrap();
 }
 
 #[cfg(test)]

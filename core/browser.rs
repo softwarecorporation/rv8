@@ -386,7 +386,11 @@ impl Browser {
         }
 
         // Navigate to URL
-        self.navigate_tab(tab_id, url).await?;
+        if let Err(error) = self.navigate_tab(tab_id, url).await {
+            // The new tab has not been persisted. A previous session may own this ID.
+            self.release_tab(tab_id).await;
+            return Err(error);
+        }
 
         let _ = self.storage.session.upsert_tab(crate::storage::SessionTab {
             tab_id: tab_id.0,
@@ -424,6 +428,12 @@ impl Browser {
 
     /// Close a tab
     pub async fn close_tab(&mut self, tab_id: TabId) -> Result<(), String> {
+        self.release_tab(tab_id).await;
+        let _ = self.storage.session.remove_tab(tab_id.0);
+        Ok(())
+    }
+
+    async fn release_tab(&mut self, tab_id: TabId) {
         info!("Closing tab {}", tab_id.0);
 
         let mut tabs = self.tabs.write().await;
@@ -456,10 +466,6 @@ impl Browser {
 
         // Terminate renderer process
         self.process_manager.terminate_renderer(tab_id).await;
-
-        let _ = self.storage.session.remove_tab(tab_id.0);
-
-        Ok(())
     }
 
     /// Reload a tab
@@ -992,7 +998,21 @@ mod tests {
     #[tokio::test]
     async fn test_new_tab_empty_url() {
         let (mut browser, _dir) = create_test_browser().await;
+        let session = &browser.storage.session;
+        session
+            .upsert_tab(crate::storage::SessionTab {
+                tab_id: 1,
+                url: "https://example.org/".into(),
+                title: "Saved tab".into(),
+            })
+            .unwrap();
+        session.set_active_tab(Some(1)).unwrap();
+        let saved = session.snapshot();
         assert!(browser.new_tab("").await.is_err());
+        assert_eq!(browser.tab_count().await, 0);
+        assert!(browser.active_tab().await.is_none());
+        assert!(browser.extension_runtime.active_tab().is_none());
+        assert_eq!(browser.storage.session.snapshot(), saved);
     }
 
     #[cfg(not(feature = "servo-render"))]
