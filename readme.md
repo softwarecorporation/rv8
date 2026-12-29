@@ -20,6 +20,8 @@ On pages from one local HTTP origin, RV8 had the lowest median for article highl
 
 Each engine ran the same scripts on an Apple M5 Pro. Page clocks exclude startup, navigation, automation and final paint. Many ranges overlap. [Compare HTTP pages and separate data URLs](https://rv8.tsc.hk/#benchmarks) or [read the ranges and reproduce both runs](docs/benchmarks.md#december-29-2026). The [earlier memory comparison](docs/benchmarks.md#december-27-2026) used a different build and Mac.
 
+In [Speedometer 3.1](docs/benchmarks.md#speedometer-31), RV8 scored 12.78 points across ten rounds, behind Chromium (54.35), WebKit (40.80), Ladybird (33.74) and Firefox (33.14). These are median scores from experimental headless runs. The two news apps and the jQuery to-do list took 89% of RV8’s measured workload time. [Compare all 20 workloads](https://rv8.tsc.hk/#applications), including their synchronous and asynchronous timings.
+
 ## Architecture
 
 ```mermaid

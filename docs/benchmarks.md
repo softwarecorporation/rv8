@@ -56,6 +56,55 @@ python3 conformance/compare_pages.py "$renderer" --smoke
 python3 conformance/compare_pages.py "$renderer" --output data.json
 ```
 
+### Speedometer 3.1
+
+RV8 finished behind all four other engines in every round. Chromium had the lowest median time in 19 of the 20 workloads. WebKit had the lowest in Charts-chartjs. These experimental headless scores measure the applications as each engine ran them. Completing every step does not establish that all five engines drew the same content.
+
+The two news sites and TodoMVC-jQuery accounted for 89.17% of RV8’s summed workload time (88.68% to 89.78% across rounds). The same three accounted for 25.85% in Chromium. Speedometer uses the geometric mean of all 20 times, so those percentages describe elapsed work, not shares of the score.
+
+The [interactive charts and JSON](https://rv8.tsc.hk/#applications) separate each workload into Sync and Async. Sync times the scripted action, including any layout it forces. Async starts after the action returns and ends after the next measurement callback reads the page height. Sync accounted for a median of 94.49% of RV8’s NewsSite-Next time, 95.68% of NewsSite-Nuxt and 99.51% of TodoMVC-jQuery. Neither phase isolates the JavaScript engine or measures when pixels reach the screen.
+
+Each cell gives the median [minimum, maximum] of ten rounds. A round averages ten iterations. Higher scores are better. All other rows are milliseconds, where lower is better.
+
+| Workload | RV8 | Chromium 151.0.7922.34 | WebKit 26.5 | Firefox 153.0 | Ladybird 2026.52.1 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Score | 12.78 [7.63, 14.11] | 54.35 [35.90, 57.20] | 40.80 [26.74, 41.56] | 33.14 [16.65, 35.80] | 33.74 [26.42, 39.13] |
+| TodoMVC-JavaScript-ES5 | 115.41 [101.54, 190.75] | 20.51 [18.52, 32.23] | 26.60 [25.40, 42.10] | 32.75 [30.30, 66.40] | 25.22 [21.44, 33.10] |
+| TodoMVC-JavaScript-ES6-Webpack-Complex-DOM | 151.26 [134.18, 251.35] | 19.02 [17.84, 28.72] | 25.95 [25.10, 40.20] | 31.75 [29.60, 60.20] | 22.87 [19.05, 29.71] |
+| TodoMVC-WebComponents | 27.11 [22.48, 43.80] | 8.31 [7.86, 12.10] | 13.90 [13.60, 24.20] | 13.30 [11.80, 26.50] | 12.77 [10.74, 17.75] |
+| TodoMVC-React-Complex-DOM | 37.95 [33.93, 70.02] | 16.97 [15.74, 25.92] | 22.70 [21.70, 34.90] | 25.75 [22.80, 57.10] | 28.04 [23.64, 35.62] |
+| TodoMVC-React-Redux | 35.09 [30.02, 65.72] | 17.22 [16.33, 25.97] | 22.35 [21.70, 35.60] | 25.75 [23.70, 61.00] | 29.51 [24.77, 37.13] |
+| TodoMVC-Backbone | 38.24 [34.67, 70.42] | 12.34 [11.69, 18.17] | 22.45 [18.10, 29.50] | 21.15 [19.80, 48.50] | 21.23 [18.26, 27.69] |
+| TodoMVC-Angular-Complex-DOM | 40.67 [35.12, 75.42] | 16.28 [14.48, 23.79] | 22.75 [21.80, 35.20] | 28.10 [25.20, 63.00] | 30.68 [25.78, 40.48] |
+| TodoMVC-Vue | 23.32 [20.68, 40.85] | 11.18 [10.64, 16.74] | 16.55 [16.10, 25.50] | 19.90 [17.40, 38.90] | 22.86 [19.19, 28.65] |
+| TodoMVC-jQuery | 1253.23 [1136.54, 2239.63] | 52.13 [47.68, 85.39] | 68.10 [66.30, 110.20] | 96.65 [89.10, 205.50] | 77.31 [65.25, 95.58] |
+| TodoMVC-Preact-Complex-DOM | 25.01 [23.18, 35.12] | 6.56 [6.22, 9.54] | 10.30 [9.70, 15.40] | 10.75 [9.40, 22.30] | 12.06 [10.19, 15.50] |
+| TodoMVC-Svelte-Complex-DOM | 20.86 [19.23, 35.90] | 6.01 [5.65, 8.74] | 9.85 [9.00, 13.40] | 10.10 [9.20, 18.80] | 10.68 [9.05, 15.48] |
+| TodoMVC-Lit-Complex-DOM | 28.12 [26.85, 51.85] | 8.52 [8.09, 12.38] | 13.75 [12.10, 18.60] | 15.90 [13.60, 31.10] | 14.64 [12.12, 18.84] |
+| NewsSite-Next | 3171.30 [2873.32, 5790.68] | 34.57 [32.40, 53.82] | 49.85 [47.60, 76.30] | 67.95 [61.10, 155.20] | 64.17 [50.31, 84.41] |
+| NewsSite-Nuxt | 2975.69 [2517.92, 5322.15] | 29.88 [27.81, 45.02] | 43.35 [42.10, 67.10] | 58.25 [52.70, 119.20] | 50.57 [42.24, 62.09] |
+| Editor-CodeMirror | 23.18 [20.08, 36.85] | 14.26 [12.70, 21.28] | 19.00 [18.20, 29.40] | 17.30 [15.00, 32.60] | 28.31 [23.38, 35.98] |
+| Editor-TipTap | 131.98 [114.14, 171.68] | 35.89 [33.85, 54.16] | 43.35 [42.10, 65.60] | 39.35 [36.10, 73.60] | 39.05 [31.40, 49.48] |
+| Charts-observable-plot | 45.46 [38.38, 83.51] | 25.58 [23.91, 40.31] | 36.90 [31.20, 48.30] | 39.15 [36.30, 70.50] | 50.18 [41.04, 62.34] |
+| Charts-chartjs | 58.74 [46.48, 98.06] | 44.77 [41.77, 68.44] | 24.90 [24.30, 37.50] | 55.70 [51.80, 101.90] | 42.22 [35.04, 53.31] |
+| React-Stockcharts-SVG | 66.99 [54.74, 119.88] | 41.66 [37.90, 64.79] | 54.80 [51.40, 82.10] | 66.70 [59.40, 131.30] | 86.82 [71.69, 116.85] |
+| Perf-Dashboard | 63.60 [45.15, 100.18] | 29.10 [27.27, 45.57] | 33.25 [32.40, 57.50] | 77.30 [70.70, 155.70] | 54.41 [43.98, 73.72] |
+
+The same M5 Pro ran the same binaries in two windows on December 29 UTC. Rounds 1 through 4 ran from 15:40 to 15:59. Rounds 5 through 10 ran from 17:34 to 17:58. The one-minute load at session start had a median of 9.93 in the first window and 5.72 in the second. All five engines scored higher in the second window. The windows do not measure a code change.
+
+| Median score | RV8 | Chromium | WebKit | Firefox | Ladybird |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Rounds 1 to 4 | 7.75 | 38.24 | 27.97 | 16.91 | 26.55 |
+| Rounds 5 to 10 | 13.67 | 56.69 | 41.11 | 34.99 | 38.91 |
+
+#### Reproduce the application runs
+
+Use the release renderer from [the page tests](#reproduce-both-series). Each engine ran alone with a fresh profile, an 850 × 650 viewport and an 800 × 600 workload frame. The driver served [Speedometer 3.1](https://github.com/WebKit/Speedometer/tree/1386415be8fef2f6b6bbdbe1828872471c5d802a) unchanged over loopback. It sampled progress every half second. Speedometer measured each step inside the page. The driver checked all 580 steps per session and both result formats. A separate check confirmed that all 50 sessions loaded the 156 resources common to all five engines in round 1.
+
+The measured [runner](https://github.com/softwarecorporation/rv8/blob/3361b0354ab88249a72f72dde4827e428e36611f/conformance/speedometer.py) had SHA-256 `a43c7595d45fff7c9c4c623aafbc7647dda538894c13e54ffc4aee237a4c061d`. An external loop selected the engine order. The [ten-round command](https://github.com/softwarecorporation/rv8/blob/79e8b6bbcb9e5e2c366bbeff18d7b96fb7416743/conformance/readme.md#run-speedometer-31-on-all-five-engines) now selects the same order with `--round`. Add `--startup 900` to match the startup allowance. Each engine ran twice in each position and followed each other engine twice.
+
+Three attempts exported no scores. WebKit reported no focus after steps 290 and 406 in rounds 5 and 8, and Chromium after step 464 in round 10. All three reports came after the next iteration loaded its first frame. All five engines repeated each affected round in the same order. The table includes every completed round and every iteration in it.
+
 ## December 28, 2026
 
 DOM construction showed the largest gap. RV8’s fastest run took 23.20 ms, longer than the slowest of the 40 reference runs (11.00 ms). RV8 had the lowest median for article highlights and block layout, but Ladybird’s ranges overlapped both. Chromium had the lowest median for the feed and multilingual search. Ladybird had the lowest median for shared calendars. These tests do not measure total browsing speed.
