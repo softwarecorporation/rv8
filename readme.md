@@ -1,138 +1,88 @@
 # RV8
 
-A standalone browser-engine repo for Soliloquy and Roverite, combining Servo rendering with V8 JavaScript execution.
+RV8 is an independent browser engine written in Rust. It runs JavaScript in V8 against a live Servo DOM. Stylo resolves CSS, Servo lays out the page, and WebRender paints it.
 
-## Related repos
+You can embed RV8 in a Rust app, run it in a separate process, or drive it from a browser agent. For a desktop browser with tabs and an address bar, see [Roverite](https://github.com/softwarecorporation/roverite).
 
-| Repo | Role |
-|------|------|
-| **this repo** (`atechnology-company/rv8`) | Canonical browser engine: multi-process IPC, Servo embed, V8, storage, extensions, `viewportd` |
-| [`atechnology-company/soliloquy`](https://github.com/atechnology-company/soliloquy) | Appliance runtime; in-tree `src/rv8` stays aligned with this repo |
-| `roverite` | Desktop app shell (`src/bin/roverite.rs`) |
+## Page benchmarks
 
-`atechnology-company/rover` is archived (single-process engine + `rover-proto` contracts); its useful ideas are covered by the RV8 engine + `ipc/messages.rs`.
+On pages from one local HTTP origin, RV8 had the lowest median for article highlights. Chromium led on DOM construction, table edits, feed processing and search. Ladybird led on block layout and calendars. This RV8 build used a [candidate Servo revision](https://github.com/softwarecorporation/servo/commit/9ac6898ffa93c6d03615a514f17571128934cbc2) newer than the repository pin.
+
+| Median in ms, 10 rounds | RV8 | Chromium 151 | WebKit 26.5 | Firefox 153 | Ladybird 2026.52.1 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Highlight 384 phrases | 3.53 | 29.15 | 37.00 | 27.00 | 5.15 |
+| Process 32,768 feed records | 12.68 | 6.95 | 14.50 | 19.50 | 13.90 |
+| Create and verify 5,000 DOM rows | 21.57 | 4.40 | 6.00 | 6.00 | 4.75 |
+| Replace 3,072 detached table rows | 8.25 | 1.55 | 2.00 | 6.50 | 39.95 |
+| Resize 4,096 blocks 32 times | 106.80 | 98.35 | 183.00 | 103.00 | 86.20 |
+| Find meeting windows for 2,048 requests | 27.54 | 25.05 | 29.50 | 28.50 | 21.65 |
+| Index and search 1,792 multilingual itineraries | 9.78 | 7.85 | 8.00 | 9.00 | 10.35 |
+
+Each engine ran the same scripts on an Apple M5 Pro. Page clocks exclude startup, navigation, automation and final paint. Many ranges overlap. [Compare HTTP pages and separate data URLs](https://rv8.tsc.hk/#benchmarks) or [read the ranges and reproduce both runs](docs/benchmarks.md#december-29-2026). The [earlier memory comparison](docs/benchmarks.md#december-27-2026) used a different build and Mac.
 
 ## Architecture
 
-RV8 uses a Chrome-like multi-process architecture:
-
-```
-┌─────────────────────────────────────────────────────────┐
-│                   Browser Process                       │
-│  • Tab Management    • Navigation    • Process Control  │
-│  • Extension Runtime   • WebExtensions API adapter      │
-├─────────────────────────────────────────────────────────┤
-│                    IPC Channels                         │
-├─────────────────────────────────────────────────────────┤
-│  ┌──────────────────┐  ┌──────────────────────────────┐│
-│  │ Renderer Process │  │           GPU Process        ││
-│  │ (per tab)        │  │         (Compositor)         ││
-│  │ • HTML/CSS Parse │  │  • Layer Compositing         ││
-│  │ • Layout         │  │  • Hardware Acceleration     ││
-│  │ • V8 JavaScript  │  └──────────────────────────────┘│
-│  └──────────────────┘                                   │
-│  ┌──────────────────────────────────────────────────┐  │
-│  │              Network Process                      │  │
-│  │         • HTTP/HTTPS • Caching • Cookies          │  │
-│  └──────────────────────────────────────────────────┘  │
-└─────────────────────────────────────────────────────────┘
+```mermaid
+flowchart TD
+    browser["rv8 · tabs and navigation"] <-->|IPC| child["Renderer process · ServoEmbedder"]
+    app["Roverite or Rust app"] --> host["ServoHost · render thread"]
+    client["External host"] <-->|stdin and stdout| daemon["viewportd · ServoViewport"]
+    child --> renderer["ServoRenderer"]
+    host --> renderer
+    daemon --> renderer
+    tests["WPT and automation renderer"] --> renderer
+    renderer --> view["Servo WebView"]
+    view --> dom["HTML parser and live DOM"]
+    v8["V8 · page and host scripts"] <-->|WebIDL bindings| dom
+    dom --> layout["Stylo and Servo layout"]
+    layout --> paint["WebRender · frames and native surfaces"]
 ```
 
-## Features
+The [browser process](core/browser.rs) owns tab IDs and renderer lifetimes. [Roverite](https://github.com/softwarecorporation/roverite) links `ServoHost` directly. Hosts that need a process boundary can use [the viewport daemon](docs/viewportd.md) instead. These are alternative ways to reach the same [renderer](servo_embed/servo_renderer.rs).
 
-- **V8 JavaScript Engine**: TurboFan + Sparkplug compilation
-- **Servo Rendering**: WebRender-based GPU rendering
-- **WebExtensions API Adapter**: Manifest V2/V3 + WebKit/Chromium/Firefox namespace parity scaffold
-- **Chrome-like Optimizations**: Tab discarding, prefetching, code caching
-- **Multi-Process**: Sandboxed renderers, site isolation
-- **Modern Standards**: HTTP/3, Web APIs, DevTools Protocol
+RV8 maintains [a fork of Servo](https://github.com/softwarecorporation/servo) and pins it in `third_party/servo`. The fork connects V8 to generated DOM bindings through `js_stub`. Some bindings still use the JSAPI calling convention. See the [engine design](docs/engine-architecture-memo.md) and [how to review upstream changes](conformance/readme.md#review-upstream-servo-changes).
 
-## `viewportd` (host embed protocol)
+## What the engine supports
 
-Roverite and other GPUI shells spawn `viewportd` as a subprocess to avoid linking Servo into the UI crate.
+| Area | Behavior |
+| --- | --- |
+| Rendering | Load local and remote pages, inspect live layout, resize, scroll and capture frames. Static pages do not stream duplicate frames. |
+| JavaScript | Run classic scripts, modules and dedicated workers. V8 calls the live DOM through WebIDL bindings. |
+| Web APIs | Handle events, timers, Fetch, Web Storage, forms, ranges and selections. The `experimental-indexeddb` feature adds IndexedDB coverage. |
+| Navigation | Replace a pending load, report timeouts and open another page after a failed request. Tabs in one renderer share in-memory cookies and storage. |
+| Input and editing | Deliver mouse and keyboard input to page listeners. Read back focus, selection and edited text after the page handles the input. |
+| Browser agents | Read up to 500 visible controls and headings with names, roles, DOM paths and bounds, including open shadow roots. Host scripts can keep their own state while using the live DOM. |
+| Browser services | The [storage layer](storage/) manages profiles, cookies and session snapshots. The [WebExtensions adapter](extensions/) handles manifests, permissions, tabs, scripting, messaging and extension storage. |
 
-```bash
-cargo build -p rv8 --bin viewportd
-RV8_VIEWPORT_WIDTH=1280 RV8_VIEWPORT_HEIGHT=800 ./target/debug/viewportd
+The renderer uses Servo's networking and storage. RV8's separate browser profile database does not persist renderer sessions across processes. The extension adapter and standalone network manager have unit coverage, but their integration with live page loads is incomplete.
+
+## Run a page without a desktop window
+
+Use a recent stable Rust toolchain and the [native build prerequisites](.github/workflows/ci.yml). On macOS, select Xcode with its macOS SDK. From the repository root:
+
+```sh
+git submodule update --init --recursive
+cargo build --locked --features servo-render --bin rv8-conformance-renderer
+./target/debug/rv8-conformance-renderer <<'EOF'
+{"Navigate":"data:text/html,<title>RV8</title><button>Ready</button>"}
+{"Evaluate":"document.title + ': ' + document.querySelector('button').textContent"}
+EOF
 ```
 
-**Stdin (line-based):**
+The last reply is `RV8:{"Ok":"RV8: Ready"}`. The default build omits Servo rendering. To run the multi-process browser, set [writable profile paths](AGENTS.md#build-and-test) and run `cargo run --locked --features servo-render --bin rv8 -- https://example.com`.
 
-| Command | Example |
-|---------|---------|
-| Navigate | `NAV https://example.com/` |
-| Resize | `SIZE 1280 800` |
-| Scroll | `SCROLL 0.0 120.0` (device pixels; positive `y` reveals content below) |
-| Quit | `QUIT` |
+## Compatibility and tests
 
-**Stdout:** `RV8M` metadata frames (title/url), then `RV8F` length-prefixed RGBA frames. See `src/bin/viewportd.rs` and `servo_embed/viewport.rs`.
+The [December 27 build](https://github.com/softwarecorporation/rv8/commit/732c83393d7e180fb97005f8b3c76c570fb3a3c3) passed **100,457 assertions on 2,022 selected Web Platform Test pages** on each of two Macs. This count includes fork regression cases. It measures a subset of WPT, not the percentage of the web that works. The [Rover integration checks](docs/rover-gates.md) cover browser automation separately.
 
-Product-side clients should stay thin (`roverite`); engine behavior, extensions, and polyfills belong here in `rv8`.
-
-## Quick Start
-
-```bash
-# Build
-cargo build
-
-# Run
-cargo run -- https://example.com
-
-# Run with single-process (debugging)
-cargo run --features single-process -- https://example.com
+```sh
+cargo test --locked
+cargo test --locked --features servo-render --lib servo_v8_linking_smoke
+python3 conformance/wpt.py --renderer target/debug/rv8-conformance-renderer --timeout 150
 ```
 
-## Structure
+Run tests that start Servo in separate processes. See [the conformance guide](conformance/readme.md#run-static-web-platform-tests) for focused suites and reference browsers.
 
-```
-.
-├── lib.rs              # Library entry
-├── main.rs             # Binary entry (multi-process)
-├── core/               # Browser process
-│   ├── browser.rs      # Main browser coordinator
-│   ├── tab.rs          # Tab management
-│   ├── config.rs       # Configuration
-│   └── process_manager.rs # Child process spawning
-├── extensions/         # WebExtensions API adapter
-├── renderer/           # Renderer process (Servo-based)
-├── js/                 # JavaScript engine (V8)
-├── compositor/         # GPU compositing
-├── networking/         # Network stack
-├── storage/            # sled persistence (cookies, session, profile)
-├── ipc/                # Inter-process communication
-└── optimizations/      # Performance tuning
-    ├── flags.rs        # Chrome-like optimization flags
-    ├── monitor.rs      # Performance monitoring
-    └── preload.rs      # Resource prefetching
-```
+The wider suites still expose differences in module error ordering, CSS animation composition and some WebIDL conversions. The input driver implements only a subset of WebDriver. Site isolation and renderer sandboxing are unfinished. A host must restart `viewportd` if a page gets stuck in JavaScript. See [open work](TODO.md).
 
-## Storage
-
-Persistent browser state lives under the profile directory in `storage.sled` (sled-backed). Incognito mode uses in-memory stores only.
-
-| Subsystem | Module | Notes |
-|-----------|--------|-------|
-| Profile metadata | `storage/profile.rs` | Profile id and meta tree |
-| Cookies | `storage/cookie.rs` | `CookieJar` with insert/get/replace |
-| Session | `storage/session.rs` | Tab snapshots per profile |
-
-Profile paths are defined in `core/config.rs` (`BrowserDataDirs`); see [AGENTS.md](./AGENTS.md) for env vars and defaults.
-
-```rust
-use rv8::StorageManager;
-use std::path::Path;
-
-let storage = StorageManager::open(Path::new("/var/lib/soliloquy/browser/profiles/default"), false)?;
-storage.cookies.insert(cookie)?;
-storage.flush().await;
-```
-
-Product adapters and sync protocols live outside this engine repo; the RV8 engine exposes the extension and browser APIs consumed by Roverite and Soliloquy.
-
-## Integrates with the Plates ecosystem (optional)
-
-## 4 different views
-- Arc
-- Chrome/Standard
-- Minimal
-- and our own take on the browser
+RV8 is licensed under the [Mozilla Public License 2.0](LICENSE).

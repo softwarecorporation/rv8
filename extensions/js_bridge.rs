@@ -6,13 +6,14 @@
 use log::{info, warn};
 use rusty_v8 as v8;
 use serde_json::{json, Value};
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::mpsc::{channel, Sender};
 use std::sync::Weak;
 use std::thread::{self, JoinHandle};
 
 use crate::extensions::api::ApiRequest;
 use crate::extensions::runtime::{ExtensionId, ExtensionRuntime};
-use crate::js::JsEngine;
 
 const SHIM: &str = r#"
 (function() {
@@ -95,41 +96,29 @@ impl BackgroundScriptRuntime {
     ) -> Self {
         let (tx, rx) = channel();
         let handle = thread::spawn(move || {
-            let mut engine = match JsEngine::new() {
-                Ok(e) => e,
-                Err(e) => {
-                    warn!("Failed to create JsEngine for {}: {}", extension_id.0, e);
-                    return;
-                }
-            };
-            let mut state = BridgeState {
-                extension_id,
-                runtime,
-                listeners: Vec::new(),
-            };
-            if let Err(e) = install_bridge(&mut engine, &mut state) {
-                warn!(
-                    "Failed to install bridge for {}: {}",
-                    state.extension_id.0, e
-                );
+            #[cfg(feature = "rv8-v8")]
+            crate::js::init_v8();
+            #[cfg(not(feature = "rv8-v8"))]
+            js::ensure_v8();
+
+            let mut isolate = v8::Isolate::new(Default::default());
+            v8::scope!(let hs, &mut isolate);
+            let context = v8::Context::new(hs, Default::default());
+            let scope = &mut v8::ContextScope::new(hs, context);
+            if let Err(e) = install_bridge(scope, extension_id.clone(), runtime) {
+                warn!("Failed to install bridge for {}: {}", extension_id.0, e);
                 return;
             }
             for script in scripts {
-                if let Err(e) = engine.execute(&script) {
-                    warn!(
-                        "Background script error for {}: {}",
-                        state.extension_id.0, e
-                    );
+                if let Err(e) = run_script(scope, &script) {
+                    warn!("Background script error for {}: {}", extension_id.0, e);
                 } else {
-                    info!("Executed background script for {}", state.extension_id.0);
+                    info!("Executed background script for {}", extension_id.0);
                 }
             }
-            #[allow(clippy::never_loop)]
-            while let Ok(cmd) = rx.recv() {
-                match cmd {
-                    BridgeCommand::Shutdown => break,
-                }
-            }
+            let _ = rx.recv();
+            // Release persistent function handles before disposing their isolate.
+            context.remove_slot::<BridgeState>();
         });
         Self {
             sender: tx,
@@ -154,19 +143,25 @@ impl Drop for BackgroundScriptRuntime {
 struct BridgeState {
     extension_id: ExtensionId,
     runtime: Weak<ExtensionRuntime>,
-    listeners: Vec<v8::Global<v8::Function>>,
+    listeners: RefCell<Vec<v8::Global<v8::Function>>>,
 }
 
-fn v8_value_to_string(scope: &mut v8::HandleScope, value: v8::Local<v8::Value>) -> Option<String> {
+fn run_script(scope: &mut v8::PinScope, source: &str) -> Result<(), &'static str> {
+    v8::scope!(let hs, scope);
+    v8::tc_scope!(let tc, hs);
+    let source = v8::String::new(tc, source).ok_or("Failed to create script string")?;
+    let script = v8::Script::compile(tc, source, None).ok_or("Failed to compile script")?;
+    script.run(tc).ok_or("Script execution failed")?;
+    Ok(())
+}
+
+fn v8_value_to_string(scope: &v8::PinScope, value: v8::Local<v8::Value>) -> Option<String> {
     value
         .to_string(scope)
         .map(|s| s.to_rust_string_lossy(scope))
 }
 
-fn v8_value_to_json_string(
-    scope: &mut v8::HandleScope,
-    value: v8::Local<v8::Value>,
-) -> Option<String> {
+fn v8_value_to_json_string(scope: &v8::PinScope, value: v8::Local<v8::Value>) -> Option<String> {
     if value.is_undefined() {
         return None;
     }
@@ -180,15 +175,15 @@ fn v8_value_to_json_string(
 }
 
 fn send_response_noop(
-    _scope: &mut v8::HandleScope,
+    _scope: &mut v8::PinScope,
     _args: v8::FunctionCallbackArguments,
     _rv: v8::ReturnValue,
 ) {
 }
 
 fn send_message(
-    scope: &mut v8::HandleScope,
-    state: &mut BridgeState,
+    scope: &mut v8::PinScope,
+    state: &BridgeState,
     message: Value,
     rv: &mut v8::ReturnValue,
 ) {
@@ -222,9 +217,14 @@ fn send_message(
     let context = scope.get_current_context();
     let recv: v8::Local<v8::Value> = context.global(scope).into();
 
-    let listeners: Vec<v8::Global<v8::Function>> = state.listeners.clone();
-    for listener in listeners {
-        let local = v8::Local::new(scope, listener);
+    // A listener can add or remove listeners while it runs.
+    let listeners: Vec<_> = state
+        .listeners
+        .borrow()
+        .iter()
+        .map(|g| v8::Local::new(scope, g))
+        .collect();
+    for local in listeners {
         let result = local.call(scope, recv, &[message_v8, sender_v8, send_response]);
         if let Some(result) = result {
             if result.boolean_value(scope) {
@@ -240,8 +240,8 @@ fn send_message(
 }
 
 fn handle_api(
-    scope: &mut v8::HandleScope,
-    state: &mut BridgeState,
+    scope: &v8::PinScope,
+    state: &BridgeState,
     namespace: &str,
     method: &str,
     args_json: &str,
@@ -268,8 +268,8 @@ fn handle_api(
 }
 
 fn handle_scripting(
-    scope: &mut v8::HandleScope,
-    state: &mut BridgeState,
+    scope: &v8::PinScope,
+    state: &BridgeState,
     method: &str,
     args_json: &str,
     rv: &mut v8::ReturnValue,
@@ -313,24 +313,27 @@ fn handle_scripting(
 }
 
 fn handle_runtime(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: &v8::FunctionCallbackArguments,
-    state: &mut BridgeState,
+    state: &BridgeState,
     method: &str,
     args_json: &str,
     rv: &mut v8::ReturnValue,
 ) {
     if method == "onMessage.addListener" {
         if let Ok(listener) = v8::Local::<v8::Function>::try_from(args.get(3)) {
-            state.listeners.push(v8::Global::new(scope, listener));
+            state
+                .listeners
+                .borrow_mut()
+                .push(v8::Global::new(scope, listener));
         }
         return;
     }
     if method == "onMessage.removeListener" {
         if let Ok(listener) = v8::Local::<v8::Function>::try_from(args.get(3)) {
             let listener_val: v8::Local<v8::Value> = listener.into();
-            state.listeners.retain(|g| {
-                let local = v8::Local::new(scope, g.clone());
+            state.listeners.borrow_mut().retain(|g| {
+                let local = v8::Local::new(scope, g);
                 let local_val: v8::Local<v8::Value> = local.into();
                 !listener_val.strict_equals(local_val)
             });
@@ -351,17 +354,13 @@ fn handle_runtime(
 }
 
 fn extension_api_callback(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     mut rv: v8::ReturnValue,
 ) {
-    let Some(data) = args.data() else {
+    let Some(state) = scope.get_current_context().get_slot::<BridgeState>() else {
         return;
     };
-    let Ok(external) = v8::Local::<v8::External>::try_from(data) else {
-        return;
-    };
-    let state = unsafe { &mut *(external.value() as *mut BridgeState) };
 
     let Some(namespace) = v8_value_to_string(scope, args.get(0)) else {
         return;
@@ -372,29 +371,55 @@ fn extension_api_callback(
     let args_json = v8_value_to_string(scope, args.get(2)).unwrap_or_default();
 
     match namespace.as_str() {
-        "runtime" => handle_runtime(scope, &args, state, &method, &args_json, &mut rv),
-        "scripting" => handle_scripting(scope, state, &method, &args_json, &mut rv),
-        _ => handle_api(scope, state, &namespace, &method, &args_json, &mut rv),
+        "runtime" => handle_runtime(scope, &args, &state, &method, &args_json, &mut rv),
+        "scripting" => handle_scripting(scope, &state, &method, &args_json, &mut rv),
+        _ => handle_api(scope, &state, &namespace, &method, &args_json, &mut rv),
     }
 }
 
-fn install_bridge(engine: &mut JsEngine, state: &mut BridgeState) -> Result<(), String> {
-    let handle_scope = &mut v8::HandleScope::new(&mut engine.isolate);
-    let context = v8::Local::new(handle_scope, &engine.context);
-    let scope = &mut v8::ContextScope::new(handle_scope, context);
+fn install_bridge(
+    scope: &mut v8::PinScope,
+    extension_id: ExtensionId,
+    runtime: Weak<ExtensionRuntime>,
+) -> Result<(), &'static str> {
+    let context = scope.get_current_context();
     let global = context.global(scope);
-
-    let external = v8::External::new(scope, state as *mut BridgeState as *mut std::ffi::c_void);
-    let api_fn = v8::Function::builder(extension_api_callback)
-        .data(external.into())
-        .build(scope)
+    let api_fn = v8::Function::new(scope, extension_api_callback)
         .ok_or("Failed to create __rv8_extension_api")?;
     let name = v8::String::new(scope, "__rv8_extension_api")
         .ok_or("Failed to create API function name")?;
-    let _ = global.set(scope, name.into(), api_fn.into());
-
-    let shim = v8::String::new(scope, SHIM).ok_or("Failed to create shim string")?;
-    let script = v8::Script::compile(scope, shim, None).ok_or("Failed to compile shim")?;
-    let _ = script.run(scope);
+    if global.set(scope, name.into(), api_fn.into()) != Some(true) {
+        return Err("Failed to install __rv8_extension_api");
+    }
+    run_script(scope, SHIM)?;
+    context.set_slot(Rc::new(BridgeState {
+        extension_id,
+        runtime,
+        listeners: RefCell::default(),
+    }));
     Ok(())
+}
+
+#[cfg(all(test, feature = "rv8-v8"))]
+#[test]
+fn background_listener_can_remove_itself_during_dispatch() {
+    crate::js::init_v8();
+    let mut isolate = v8::Isolate::new(Default::default());
+    v8::scope!(let hs, &mut isolate);
+    let context = v8::Context::new(hs, Default::default());
+    let scope = &mut v8::ContextScope::new(hs, context);
+    install_bridge(scope, ExtensionId("test".into()), Weak::new()).unwrap();
+    run_script(
+        scope,
+        r#"
+        function once(message, sender) {
+            chrome.runtime.onMessage.removeListener(once);
+            return sender.id + message;
+        }
+        chrome.runtime.onMessage.addListener(once);
+        if (browser.runtime.sendMessage('!') !== 'test!') throw Error('missing reply');
+        if (chrome.runtime.sendMessage('!') !== undefined) throw Error('stale listener');
+    "#,
+    )
+    .unwrap();
 }

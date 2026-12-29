@@ -123,13 +123,13 @@ fn run_worker(
 
     let mut isolate = v8::Isolate::new(v8::CreateParams::default());
     let context_global = {
-        let handle_scope = &mut v8::HandleScope::new(&mut isolate);
+        v8::scope!(let handle_scope, &mut isolate);
         let context = setup_worker_context(handle_scope, to_main.clone())?;
         v8::Global::new(handle_scope, context)
     };
 
     {
-        let handle_scope = &mut v8::HandleScope::new(&mut isolate);
+        v8::scope!(let handle_scope, &mut isolate);
         let context = v8::Local::new(handle_scope, &context_global);
         let scope = &mut v8::ContextScope::new(handle_scope, context);
         execute_script(scope, script)?;
@@ -143,7 +143,7 @@ fn run_worker(
         match from_main.recv_timeout(Duration::from_millis(50)) {
             Ok(WorkerCommand::Message(message)) => {
                 {
-                    let handle_scope = &mut v8::HandleScope::new(&mut isolate);
+                    v8::scope!(let handle_scope, &mut isolate);
                     let context = v8::Local::new(handle_scope, &context_global);
                     let scope = &mut v8::ContextScope::new(handle_scope, context);
                     dispatch_onmessage(scope, message)?;
@@ -159,7 +159,7 @@ fn run_worker(
     }
 
     {
-        let handle_scope = &mut v8::HandleScope::new(&mut isolate);
+        v8::scope!(let handle_scope, &mut isolate);
         let context = v8::Local::new(handle_scope, &context_global);
         let scope = &mut v8::ContextScope::new(handle_scope, context);
         let _ = take_worker_data(scope);
@@ -170,10 +170,10 @@ fn run_worker(
 }
 
 fn setup_worker_context<'s>(
-    scope: &mut v8::HandleScope<'s, ()>,
+    scope: &mut v8::PinScope<'s, '_, ()>,
     outbox: Sender<WorkerMessage>,
 ) -> Result<v8::Local<'s, v8::Context>, String> {
-    let context = v8::Context::new(scope);
+    let context = v8::Context::new(scope, Default::default());
     let scope = &mut v8::ContextScope::new(scope, context);
     let global = context.global(scope);
 
@@ -203,7 +203,7 @@ fn setup_worker_context<'s>(
     Ok(context)
 }
 
-fn execute_script(scope: &mut v8::HandleScope, script: &str) -> Result<(), String> {
+fn execute_script(scope: &mut v8::PinScope, script: &str) -> Result<(), String> {
     let code = v8::String::new(scope, script).ok_or("Failed to create script string")?;
     let script = v8::Script::compile(scope, code, None).ok_or("Failed to compile worker script")?;
     script
@@ -212,7 +212,7 @@ fn execute_script(scope: &mut v8::HandleScope, script: &str) -> Result<(), Strin
     Ok(())
 }
 
-fn dispatch_onmessage(scope: &mut v8::HandleScope, message: WorkerMessage) -> Result<(), String> {
+fn dispatch_onmessage(scope: &mut v8::PinScope, message: WorkerMessage) -> Result<(), String> {
     let handler = {
         let data = get_worker_data(scope);
         data.onmessage.read().clone()
@@ -230,16 +230,14 @@ fn dispatch_onmessage(scope: &mut v8::HandleScope, message: WorkerMessage) -> Re
 }
 
 fn create_message_event<'s>(
-    scope: &mut v8::HandleScope<'s>,
+    scope: &mut v8::PinScope<'s, '_>,
     message: WorkerMessage,
 ) -> Result<v8::Local<'s, v8::Object>, String> {
     let event = v8::Object::new(scope);
     let data = match message {
-        WorkerMessage::Text(text) => {
-            v8::String::new(scope, &text)
-                .map(|value| value.into())
-                .ok_or("Failed to create message data string")?
-        }
+        WorkerMessage::Text(text) => v8::String::new(scope, &text)
+            .map(|value| value.into())
+            .ok_or("Failed to create message data string")?,
         WorkerMessage::Binary(bytes) => {
             let backing_store =
                 v8::ArrayBuffer::new_backing_store_from_boxed_slice(bytes.into_boxed_slice());
@@ -252,7 +250,7 @@ fn create_message_event<'s>(
 }
 
 fn worker_post_message(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     _rv: v8::ReturnValue,
 ) {
@@ -263,7 +261,7 @@ fn worker_post_message(
 }
 
 fn worker_onmessage_getter(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     _name: v8::Local<v8::Name>,
     _args: v8::PropertyCallbackArguments,
     mut rv: v8::ReturnValue,
@@ -278,10 +276,11 @@ fn worker_onmessage_getter(
 }
 
 fn worker_onmessage_setter(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     _name: v8::Local<v8::Name>,
     value: v8::Local<v8::Value>,
     _args: v8::PropertyCallbackArguments,
+    _rv: v8::ReturnValue<()>,
 ) {
     let data = get_worker_data(scope);
     if value.is_null() || value.is_undefined() {
@@ -293,7 +292,10 @@ fn worker_onmessage_setter(
     }
 }
 
-fn js_value_to_worker_message(scope: &mut v8::HandleScope, value: v8::Local<v8::Value>) -> WorkerMessage {
+fn js_value_to_worker_message(
+    scope: &mut v8::PinScope,
+    value: v8::Local<v8::Value>,
+) -> WorkerMessage {
     if value.is_string() {
         let text = value
             .to_string(scope)
@@ -316,7 +318,7 @@ fn js_value_to_worker_message(scope: &mut v8::HandleScope, value: v8::Local<v8::
 }
 
 fn set_property<'s>(
-    scope: &mut v8::HandleScope<'s>,
+    scope: &mut v8::PinScope<'s, '_>,
     object: v8::Local<v8::Object>,
     name: &str,
     value: v8::Local<v8::Value>,
@@ -325,14 +327,14 @@ fn set_property<'s>(
     let _ = object.set(scope, key.into(), value);
 }
 
-fn set_worker_data<'s>(scope: &mut v8::HandleScope<'s>, data_ptr: *mut WorkerContextData) {
+fn set_worker_data<'s>(scope: &mut v8::PinScope<'s, '_>, data_ptr: *mut WorkerContextData) {
     let global = scope.get_current_context().global(scope);
     let key = v8::String::new(scope, WORKER_DATA_KEY).expect("static V8 key should allocate");
     let external = v8::External::new(scope, data_ptr.cast::<c_void>());
     let _ = global.set(scope, key.into(), external.into());
 }
 
-fn worker_data_ptr(scope: &mut v8::HandleScope) -> Option<std::ptr::NonNull<WorkerContextData>> {
+fn worker_data_ptr(scope: &mut v8::PinScope) -> Option<std::ptr::NonNull<WorkerContextData>> {
     let global = scope.get_current_context().global(scope);
     let key = v8::String::new(scope, WORKER_DATA_KEY)?;
     let value = global.get(scope, key.into())?;
@@ -340,13 +342,13 @@ fn worker_data_ptr(scope: &mut v8::HandleScope) -> Option<std::ptr::NonNull<Work
     std::ptr::NonNull::new(external.value().cast::<WorkerContextData>())
 }
 
-fn get_worker_data(scope: &mut v8::HandleScope) -> &'static WorkerContextData {
+fn get_worker_data(scope: &mut v8::PinScope) -> &'static WorkerContextData {
     let ptr = worker_data_ptr(scope).expect("worker context data should be installed");
     // SAFETY: `ptr` is owned by the current worker context and freed by `take_worker_data`.
     unsafe { ptr.as_ref() }
 }
 
-fn take_worker_data(scope: &mut v8::HandleScope) -> Option<Box<WorkerContextData>> {
+fn take_worker_data(scope: &mut v8::PinScope) -> Option<Box<WorkerContextData>> {
     let ptr = worker_data_ptr(scope)?;
     let global = scope.get_current_context().global(scope);
     let key = v8::String::new(scope, WORKER_DATA_KEY)?;
@@ -450,7 +452,9 @@ mod tests {
         let mut worker = V8Worker::spawn(5, "self.postMessage('ready');").unwrap();
         let _ = wait_for_messages(&worker);
         worker.terminate();
-        assert!(worker.post_message(WorkerMessage::Text("late".to_string())).is_err());
+        assert!(worker
+            .post_message(WorkerMessage::Text("late".to_string()))
+            .is_err());
     }
 
     #[test]

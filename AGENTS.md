@@ -1,20 +1,43 @@
 # RV8 contributor guide
 
-RV8 is a multi-process browser **engine** (Servo rendering + V8 JS via `js_stub`/`soliloquy_v8`; no SpiderMonkey/mozjs). Like an AOSP base platform crate: storage, IPC, renderer, networking, extensions.
+RV8 is a multi-process browser **engine** (Servo rendering + V8 JS through `js_stub`; no SpiderMonkey/mozjs). Like an AOSP base platform crate: storage, IPC, renderer, networking, extensions.
 
 ## Build and test
+
+Run `git submodule update --init --recursive` to check out the pinned Servo fork. CI (`.github/workflows/ci.yml`) checks out the same revision.
+
+`third_party/servo` tracks `softwarecorporation/servo` on `main` for explicit updates. For a normal build, use the recorded pin without `--remote`. Before pushing an RV8 pin, verify that the fork's remote `main` contains the tested Servo commit.
 
 ```bash
 cargo build
 cargo test
-cargo run -- https://example.com
+cargo build --features servo-render
+cargo test --features servo-render servo_v8_linking_smoke
 ```
 
-Single-process debugging:
+On a developer machine, point the data directories at a writable folder first. The defaults are appliance paths (`/var/lib/soliloquy/...`), and the browser process otherwise logs `Failed to init storage: Permission denied` and keeps running:
 
 ```bash
-cargo run --features single-process -- https://example.com
+export SOLILOQUY_PROFILE_DIR=/tmp/rv8/profiles/default SOLILOQUY_CACHE_DIR=/tmp/rv8/cache
+export SOLILOQUY_DOWNLOADS_DIR=/tmp/rv8/downloads SOLILOQUY_STATE_DIR=/tmp/rv8/state
+export SOLILOQUY_LOG_DIR=/tmp/rv8/logs SOLILOQUY_TERMINAL_STATE_DIR=/tmp/rv8/terminal
+cargo run --bin rv8 -- https://example.com
 ```
+
+Limits to know when testing:
+
+- Servo initialises its options once per process. `cargo test --features servo-render` fails when run as one process, with `Already initialized` in `third_party/servo/components/config/opts.rs`. Run each test that starts Servo in its own process.
+- `navigate` in `servo_embed/servo_renderer.rs` waits for the load to finish, for `RV8_LOAD_TIMEOUT_SECS` seconds (60 by default, 15 in tests), then for a frame. A new navigation takes the place of one that is still pending, in the same webview. After a load that times out, a script on the page is refused at once until the next navigation, with `the last load did not finish`.
+- A key or a click is answered after the page has handled it. `wait_for_input` in `servo_embed/servo_renderer.rs` asks for a frame and then waits for the report of Servo, so a page read right after a key shows what the key did. A page that does not handle the event within 3 seconds is left be.
+- `ServoRenderer::evaluate_in_host_world` runs a script in the world of the host of a page: it uses the page and has a `window` where the page cannot see what it stores. Names that start with `__rv8_` and `eval` are not found in that scope, because the engine uses them around the script.
+- Run Rover's acceptance tests from the RV8 root using [the conformance commands](conformance/readme.md#run). The runner and renderer belong to separate Cargo workspaces but must be built into the same directory.
+- A page read (`read_page` in `servo_embed/servo_renderer.rs`, the script in `servo_embed/page_read.rs`) runs in the page's own script context. Use only DOM features that a test has shown to work there, and add a check to the nearest test when one more is needed.
+- `viewportd` polls a navigation between commands: `start_navigation` and `poll_navigation` in `servo_embed/servo_renderer.rs`. Report a failure to the host with an `RV8E` record, never only to stderr. A script cannot run on a page whose load is pending or did not finish: `read_page` and the script calls say so at once instead of waiting.
+- Tabs of one `ServoRenderer` share the engine's cookies and storage, which live in memory only. `open_tab` returns a tab number, 0 is the first tab, and `navigate_tab`, `evaluate_in_tab` and `close_tab` take one.
+- Input reaches a page through other threads. After `handle_mouse_click_at`, `handle_mouse_move` or `handle_key_press` in `servo_embed/servo_renderer.rs`, keep pumping the event loop until the page shows the effect. `wait_for_page_value` in that file does this for a script's result.
+- A test that starts Servo in a child process must check that the child ran its check. A filter that matches no test exits successfully, and `module_path!` includes the crate name while test names do not. Use `harness_test_name` in `servo_embed/servo_renderer.rs`, and have the child print a marker before it exits.
+- The `single-process` feature is declared but nothing reads it. `cargo run --bin rv8 --features single-process -- URL` starts the multi-process manager, the same as the default build.
+- Renderer subprocesses need both `--channel-id` (a dotted Mach service on macOS or a socket path on Linux) and `--tab-id` (assigned by the browser, not the process ID). `cargo test --test cli_tests` checks routing and shutdown on disconnect.
 
 ## Profile paths (`core/config.rs`)
 
@@ -49,7 +72,7 @@ ipc/             → ipc-channel messages
 ## Boundaries
 
 - No sync envelopes, device trust, or 2FA flows.
-- Product shells live in the Roverite apps; engine behavior and polyfills belong here in `rv8`.
+- Keep the desktop UI in [Roverite](https://github.com/softwarecorporation/roverite) and engine behavior and polyfills in RV8.
 - Never push to upstream `servo/servo`; use the `softwarecorporation/servo` fork for RV8 Servo work.
 
 ## Code style
@@ -60,5 +83,5 @@ ipc/             → ipc-channel messages
 
 ## Related repos
 
-- **roverite** — desktop app shell (previously rover)
+- **roverite** — GPUI desktop browser that embeds RV8 through `ServoHost`
 - **soliloquy** — appliance runtime; consumes this RV8 engine checkout

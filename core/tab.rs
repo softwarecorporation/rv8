@@ -1,8 +1,10 @@
 //! Tab representation and management
 
 use log::{debug, info};
+use rv8_browser_optimizations::memory::decompress;
 use std::sync::Arc;
 
+#[cfg(not(feature = "servo-render"))]
 use super::NavigationController;
 use crate::ipc::RendererClient;
 use crate::networking::NetworkManager;
@@ -27,6 +29,15 @@ pub enum TabState {
     Crashed,
 }
 
+enum CachedFrame {
+    Ready {
+        frame: Arc<RenderFrame>,
+        compression_attempted: bool,
+    },
+    // Only the pixels are compressed; never expose this variant to the compositor.
+    Packed(RenderFrame),
+}
+
 /// A browser tab containing a single web page
 pub struct Tab {
     /// Tab ID
@@ -44,7 +55,8 @@ pub struct Tab {
     /// Loading state
     state: TabState,
 
-    /// Navigation history
+    /// Servo owns its own session history, including same-document changes.
+    #[cfg(not(feature = "servo-render"))]
     navigation: NavigationController,
 
     /// IPC client for renderer process
@@ -54,7 +66,10 @@ pub struct Tab {
     network: Arc<NetworkManager>,
 
     /// Latest render frame
-    render_frame: Option<RenderFrame>,
+    render_frame: Option<CachedFrame>,
+
+    /// Multiple hide/show cycles can precede the first renderer reply.
+    pending_frame_pauses: usize,
 
     /// Loading progress (0-100)
     loading_progress: u8,
@@ -78,14 +93,16 @@ impl Tab {
 
         Ok(Tab {
             id,
-            url: url.clone(),
+            #[cfg(not(feature = "servo-render"))]
+            navigation: NavigationController::new(url.clone()),
+            url,
             title: String::new(),
             favicon_url: None,
             state: TabState::New,
-            navigation: NavigationController::new(url),
             renderer_client,
             network,
             render_frame: None,
+            pending_frame_pauses: 0,
             loading_progress: 0,
             audible: false,
             muted: false,
@@ -105,8 +122,8 @@ impl Tab {
         self.state = TabState::Loading;
         self.loading_progress = 0;
 
-        // Add to navigation history
-        self.navigation.push(parsed.to_string());
+        #[cfg(not(feature = "servo-render"))]
+        self.navigation.push(self.url.clone());
 
         // Send navigation request to renderer
         self.renderer_client.send_navigate(&self.url)?;
@@ -166,7 +183,59 @@ impl Tab {
 
     /// Get the latest render frame
     pub async fn get_render_frame(&self) -> Option<RenderFrame> {
-        self.render_frame.clone()
+        match self.render_frame.as_ref()? {
+            CachedFrame::Ready { frame, .. } => Some((**frame).clone()),
+            CachedFrame::Packed(frame) => match decompress(&frame.pixels) {
+                Ok(pixels) => Some(RenderFrame { pixels, ..*frame }),
+                Err(error) => {
+                    log::error!("Failed to restore frame for tab {}: {error}", self.id.0);
+                    None
+                }
+            },
+        }
+    }
+
+    pub(super) async fn frame_for_display(&mut self) -> Option<Arc<RenderFrame>> {
+        if matches!(self.render_frame, Some(CachedFrame::Packed(_))) {
+            let frame = self.get_render_frame().await?;
+            self.set_render_frame(frame);
+        }
+        match self.render_frame.as_ref()? {
+            CachedFrame::Ready { frame, .. } => Some(frame.clone()),
+            CachedFrame::Packed(_) => None,
+        }
+    }
+
+    pub(super) fn compression_candidate(&self) -> Option<Arc<RenderFrame>> {
+        match self.render_frame.as_ref()? {
+            CachedFrame::Ready {
+                frame,
+                compression_attempted: false,
+            } if !frame.pixels.is_empty() => Some(frame.clone()),
+            _ => None,
+        }
+    }
+
+    pub(super) fn install_compressed_pixels(&mut self, source: &Arc<RenderFrame>, pixels: Vec<u8>) {
+        let Some(CachedFrame::Ready {
+            frame,
+            compression_attempted,
+        }) = &mut self.render_frame
+        else {
+            return;
+        };
+        // A newer frame may have arrived during compression, even with the same ID.
+        if Arc::ptr_eq(frame, source) {
+            if pixels.capacity() < frame.pixels.capacity() {
+                self.render_frame = Some(CachedFrame::Packed(RenderFrame { pixels, ..**frame }));
+            } else {
+                *compression_attempted = true;
+            }
+        }
+    }
+
+    pub(crate) fn set_committed_url(&mut self, url: String) {
+        self.url = url;
     }
 
     /// Update title from renderer
@@ -183,14 +252,53 @@ impl Tab {
     /// Update loading progress
     pub fn set_loading_progress(&mut self, progress: u8) {
         self.loading_progress = progress.min(100);
-        if progress >= 100 {
-            self.state = TabState::Loaded;
+        self.state = if progress >= 100 {
+            TabState::Loaded
+        } else {
+            TabState::Loading
+        };
+    }
+
+    pub(crate) fn set_frame_delivery(&mut self, enabled: bool) {
+        if !cfg!(feature = "servo-render") {
+            return;
         }
+        if !enabled {
+            self.render_frame = None;
+            self.pending_frame_pauses += 1;
+        }
+        let _ = self
+            .renderer_client
+            .tx
+            .send(crate::ipc::RendererMessage::SetFrameDelivery(enabled));
+    }
+
+    pub(crate) fn frame_delivery_paused(&mut self) {
+        self.pending_frame_pauses = self.pending_frame_pauses.saturating_sub(1);
+    }
+
+    pub(crate) fn acknowledge_frame(&self, id: u64) {
+        let _ = self
+            .renderer_client
+            .tx
+            .send(crate::ipc::RendererMessage::FrameConsumed { id });
+    }
+
+    pub(crate) fn receive_frame(&mut self, frame: RenderFrame) -> bool {
+        self.acknowledge_frame(frame.id);
+        if self.pending_frame_pauses != 0 {
+            return false;
+        }
+        self.set_render_frame(frame);
+        true
     }
 
     /// Update render frame
     pub fn set_render_frame(&mut self, frame: RenderFrame) {
-        self.render_frame = Some(frame);
+        self.render_frame = Some(CachedFrame::Ready {
+            frame: Arc::new(frame),
+            compression_attempted: false,
+        });
     }
 
     /// Mark tab as crashed

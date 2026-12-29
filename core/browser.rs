@@ -5,7 +5,9 @@ use std::collections::HashMap;
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex as StdMutex};
 use tokio::sync::{Mutex, RwLock};
+use tokio::task::JoinSet;
 
+use super::process_manager::BrowserEvent;
 use super::{BrowserConfig, ProcessManager, Tab, TabId};
 use crate::compositor::Compositor;
 use crate::extensions::ExtensionRuntime;
@@ -113,7 +115,7 @@ pub struct Browser {
     tabs: RwLock<HashMap<TabId, Arc<Mutex<Tab>>>>,
 
     /// Currently focused tab
-    active_tab: RwLock<Option<TabId>>,
+    active_tab: Arc<RwLock<Option<TabId>>>,
 
     /// Next tab ID counter
     next_tab_id: Arc<std::sync::atomic::AtomicU64>,
@@ -140,7 +142,7 @@ pub struct Browser {
     shutdown: tokio::sync::broadcast::Sender<()>,
 
     /// Renderer → browser IPC events
-    browser_events: tokio::sync::mpsc::UnboundedReceiver<BrowserMessage>,
+    browser_events: tokio::sync::mpsc::UnboundedReceiver<BrowserEvent>,
     /// Extension tab operation receiver
     tab_op_rx: tokio::sync::mpsc::Receiver<BrowserTabOp>,
     /// Pending script execution callbacks keyed by callback id.
@@ -172,8 +174,6 @@ impl Browser {
         extension_runtime.set_cookie_jar(network.cookie_jar_arc());
         info!("Network manager initialized");
 
-        let (browser_event_tx, browser_event_rx) = tokio::sync::mpsc::unbounded_channel();
-
         let (tab_op_tx, tab_op_rx) = tokio::sync::mpsc::channel(64);
         let next_tab_id = Arc::new(std::sync::atomic::AtomicU64::new(1));
         let script_callbacks: ScriptCallbackMap = Arc::new(StdMutex::new(HashMap::new()));
@@ -185,15 +185,13 @@ impl Browser {
         extension_runtime.set_tab_driver(tab_driver);
 
         // Initialize process manager
-        let process_manager = if config.multi_process {
+        let mut process_manager = if config.multi_process {
             ProcessManager::new_multi_process()
         } else {
             ProcessManager::new_single_process()
         };
+        let browser_event_rx = process_manager.browser_event_queue();
         let process_manager = Arc::new(process_manager);
-        process_manager
-            .set_browser_event_forwarder(browser_event_tx)
-            .await;
         info!(
             "Process manager initialized (multi_process={})",
             config.multi_process
@@ -213,7 +211,7 @@ impl Browser {
         Ok(Browser {
             config,
             tabs: RwLock::new(HashMap::new()),
-            active_tab: RwLock::new(None),
+            active_tab: Arc::new(RwLock::new(None)),
             next_tab_id,
             process_manager,
             compositor,
@@ -230,11 +228,33 @@ impl Browser {
 
     async fn handle_renderer_message(&self, msg: BrowserMessage) {
         match msg {
+            BrowserMessage::Navigate { tab_id, url } => {
+                if let Some(tab) = self.tabs.read().await.get(&TabId(tab_id)) {
+                    let mut tab = tab.lock().await;
+                    tab.set_committed_url(url);
+                    self.extension_runtime.update_tab_url(tab_id, tab.url());
+                }
+            }
+            BrowserMessage::LoadProgress { tab_id, progress } => {
+                if let Some(tab) = self.tabs.read().await.get(&TabId(tab_id)) {
+                    tab.lock().await.set_loading_progress(progress);
+                    let status = if progress >= 100 { "complete" } else { "loading" };
+                    self.extension_runtime.update_tab_status(tab_id, Some(status.into()));
+                }
+            }
             BrowserMessage::FrameReady { tab_id, frame } => {
                 let tab_id = TabId(tab_id);
                 let tabs = self.tabs.read().await;
                 if let Some(tab) = tabs.get(&tab_id) {
-                    tab.lock().await.set_render_frame(frame);
+                    let accepted = tab.lock().await.receive_frame(frame);
+                    if accepted && self.active_tab().await == Some(tab_id) {
+                        self.compositor.request_frame().await;
+                    }
+                }
+            }
+            BrowserMessage::FrameDeliveryPaused { tab_id } => {
+                if let Some(tab) = self.tabs.read().await.get(&TabId(tab_id)) {
+                    tab.lock().await.frame_delivery_paused();
                 }
             }
             BrowserMessage::TitleChanged { tab_id, title } => {
@@ -251,23 +271,23 @@ impl Browser {
                 let tab_id = TabId(tab_id);
                 let tabs = self.tabs.read().await;
                 if let Some(tab) = tabs.get(&tab_id) {
-                    let tab = tab.lock().await;
-                    let url = self.extension_runtime.tab(tab_id.0).map(|t| t.url).unwrap_or_default();
-                    let end_injections = self.build_content_script_injections(&url, "document_end");
+                    let mut tab = tab.lock().await;
+                    tab.set_loading_progress(100);
+                    let end_injections = self.build_content_script_injections(tab.url(), "document_end");
                     let _ = tab.inject_content_scripts(end_injections);
-                    let idle_injections = self.build_content_script_injections(&url, "document_idle");
+                    let idle_injections = self.build_content_script_injections(tab.url(), "document_idle");
                     let _ = tab.inject_content_scripts(idle_injections);
                 }
             }
             BrowserMessage::RendererCrashed { tab_id } => {
                 let tab_id = TabId(tab_id);
-                info!("Renderer crashed for tab {}", tab_id.0);
                 let tabs = self.tabs.read().await;
-                if let Some(tab) = tabs.get(&tab_id) {
-                    tab.lock().await.mark_crashed();
-                }
+                // Closing a tab removes it before the IPC disconnect arrives.
+                let Some(tab) = tabs.get(&tab_id) else { return };
+                info!("Renderer crashed for tab {}", tab_id.0);
+                tab.lock().await.mark_crashed();
                 drop(tabs);
-                // ponytail: mark crashed but don't auto-restart yet
+                self.process_manager.terminate_renderer(tab_id).await;
             }
             BrowserMessage::ScriptResult {
                 callback_id,
@@ -282,7 +302,6 @@ impl Browser {
                 debug!("Browser message: {:?}", other);
             }
         }
-        self.compositor.request_frame().await;
     }
 
     fn build_content_script_injections(
@@ -334,13 +353,17 @@ impl Browser {
         let renderer_channel = self.process_manager.spawn_renderer(tab_id).await?;
 
         // Create tab
-        let tab = Tab::new(
+        let mut tab = Tab::new(
             tab_id,
             url.to_string(),
             renderer_channel,
             self.network.clone(),
         )
         .await?;
+
+        if self.active_tab().await.is_some() {
+            tab.set_frame_delivery(false);
+        }
 
         // Store tab
         {
@@ -386,12 +409,7 @@ impl Browser {
         let start_injections = self.build_content_script_injections(url, "document_start");
         let _ = tab.inject_content_scripts(start_injections);
         tab.navigate(url).await?;
-        drop(tab);
-        drop(tabs);
-
-        self.extension_runtime.update_tab_url(tab_id.0, url);
-
-        self.compositor.request_frame().await;
+        self.extension_runtime.update_tab_url(tab_id.0, tab.url());
         Ok(())
     }
 
@@ -417,13 +435,20 @@ impl Browser {
         // Update active tab
         let mut active = self.active_tab.write().await;
         let was_active = *active == Some(tab_id);
-        if *active == Some(tab_id) {
+        if was_active {
             *active = tabs.keys().next().copied();
         }
+        let next = *active;
         drop(active);
+        if was_active {
+            if let Some(tab) = next.and_then(|id| tabs.get(&id)) {
+                tab.lock().await.set_frame_delivery(true);
+            }
+        }
         drop(tabs);
 
         if was_active {
+            self.compositor.clear_latest_frame().await;
             self.compositor.request_frame().await;
         }
 
@@ -522,15 +547,21 @@ impl Browser {
 
     /// Set the active tab
     pub async fn set_active_tab(&self, tab_id: TabId) -> Result<(), String> {
-        let tabs = self.tabs.read().await;
-        if !tabs.contains_key(&tab_id) {
-            return Err(format!("Tab {} not found", tab_id.0));
+        // Serialize switches without holding active_tab across a tab lock.
+        let tabs = self.tabs.write().await;
+        let next = tabs
+            .get(&tab_id)
+            .ok_or_else(|| format!("Tab {} not found", tab_id.0))?;
+        let previous = self.active_tab().await;
+        if previous != Some(tab_id) {
+            if let Some(old) = previous.and_then(|id| tabs.get(&id)) {
+                old.lock().await.set_frame_delivery(false);
+            }
+            self.compositor.clear_latest_frame().await;
+            *self.active_tab.write().await = Some(tab_id);
+            next.lock().await.set_frame_delivery(true);
         }
         drop(tabs);
-
-        let mut active = self.active_tab.write().await;
-        *active = Some(tab_id);
-        drop(active);
 
         self.extension_runtime.set_active_tab(tab_id.0);
 
@@ -544,11 +575,52 @@ impl Browser {
         self.tabs.read().await.len()
     }
 
+    async fn reclaim_background_frames(&self, workers: &mut JoinSet<()>) {
+        if !self.memory_optimizer.monitor().is_under_pressure() || !workers.is_empty() {
+            return;
+        }
+        let active = self.active_tab.clone();
+        let tabs: Vec<_> = self
+            .tabs
+            .read()
+            .await
+            .values()
+            .map(Arc::downgrade)
+            .collect();
+        // One frame at a time bounds scratch memory. Don't hold any locks over zstd.
+        workers.spawn_blocking(move || {
+            for tab in tabs {
+                let Some(tab) = tab.upgrade() else { continue };
+                let (id, frame) = {
+                    let tab = tab.blocking_lock();
+                    if *active.blocking_read() == Some(tab.id()) {
+                        continue;
+                    }
+                    let Some(frame) = tab.compression_candidate() else {
+                        continue;
+                    };
+                    (tab.id(), frame)
+                };
+                if let Ok(mut pixels) = rv8_browser_optimizations::memory::compress(&frame.pixels) {
+                    pixels.shrink_to_fit();
+                    let mut tab = tab.blocking_lock();
+                    let active = active.blocking_read();
+                    if *active != Some(id) {
+                        tab.install_compressed_pixels(&frame, pixels);
+                    }
+                }
+            }
+        });
+    }
+
     /// Run the browser event loop
     pub async fn run(&mut self) {
         info!("Starting browser event loop");
 
         let mut shutdown_rx = self.shutdown.subscribe();
+        let mut pressure_tick = tokio::time::interval(std::time::Duration::from_secs(5));
+        pressure_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut workers = JoinSet::new();
 
         // Main event loop
         loop {
@@ -558,8 +630,30 @@ impl Browser {
                     break;
                 }
 
-                Some(msg) = self.browser_events.recv() => {
-                    self.handle_renderer_message(msg).await;
+                Some(event) = self.browser_events.recv() => {
+                    match event {
+                        BrowserEvent::Message(msg) => self.handle_renderer_message(msg).await,
+                        BrowserEvent::Frame { tab_id, id, frame } => {
+                            let pixels = frame.lock().unwrap().take();
+                            if let Some(frame) = pixels {
+                                self.handle_renderer_message(BrowserMessage::FrameReady { tab_id, frame }).await;
+                            } else if let Some(tab) = self.tabs.read().await.get(&TabId(tab_id)) {
+                                tab.lock().await.acknowledge_frame(id);
+                            }
+                        }
+                    }
+                }
+
+                _ = pressure_tick.tick() => {
+                    if self.memory_optimizer.is_under_pressure() {
+                        self.reclaim_background_frames(&mut workers).await;
+                    }
+                }
+
+                Some(result) = workers.join_next(), if !workers.is_empty() => {
+                    if let Err(error) = result {
+                        log::warn!("Frame reclamation worker failed: {error}");
+                    }
                 }
 
                 // Compositor frame
@@ -578,18 +672,17 @@ impl Browser {
 
     /// Render a frame
     async fn render_frame(&self) {
-        // Get active tab
-        let active_id = match *self.active_tab.read().await {
+        // A switch must not clear the compositor between selection and submission.
+        let tabs = self.tabs.read().await;
+        let active_id = match self.active_tab().await {
             Some(id) => id,
             None => return,
         };
 
-        // Get tab's render frame
-        let tabs = self.tabs.read().await;
         if let Some(tab) = tabs.get(&active_id) {
-            let tab = tab.lock().await;
-            if let Some(frame) = tab.get_render_frame().await {
-                self.compositor.submit_frame(frame).await;
+            let frame = tab.lock().await.frame_for_display().await;
+            if let Some(frame) = frame {
+                self.compositor.submit_shared_frame(frame).await;
             }
         }
     }
@@ -654,6 +747,152 @@ mod tests {
 
         let browser = Browser::new(config).await.unwrap();
         (browser, dir)
+    }
+
+    #[cfg(feature = "servo-render")]
+    #[tokio::test]
+    async fn background_tab_returns_without_presenting_stale_pixels() {
+        use crate::ipc::{self, RendererClient, RendererMessage};
+        use crate::renderer::RenderFrame;
+
+        let (mut browser, _dir) = create_test_browser().await;
+        let (first, second) = (TabId(1), TabId(2));
+        let (tx, commands) = ipc::channel().unwrap();
+        let (other, _peer) = ipc::channel().unwrap();
+        for (id, sender) in [(first, tx), (second, other)] {
+            let client = RendererClient::new(id.0, sender);
+            let tab = Tab::new(id, "about:blank".into(), client, browser.network.clone()).await.unwrap();
+            browser.tabs.write().await.insert(id, Arc::new(Mutex::new(tab)));
+        }
+        *browser.active_tab.write().await = Some(first);
+        let next = || commands.try_recv_timeout(std::time::Duration::from_secs(1)).unwrap();
+        let present = |id| {
+            let mut frame = RenderFrame::new(1, 1);
+            frame.id = id;
+            frame.pixels[0] = id as u8;
+            BrowserMessage::FrameReady { tab_id: first.0, frame }
+        };
+        browser.handle_renderer_message(present(1)).await;
+        assert!(matches!(next(), RendererMessage::FrameConsumed { id: 1 }));
+        browser.render_frame().await;
+        assert_eq!(browser.compositor.latest_frame().await.unwrap().pixels[0], 1);
+        for (id, close_active) in [(2, false), (3, true)] {
+            browser.set_active_tab(second).await.unwrap();
+            assert!(matches!(next(), RendererMessage::SetFrameDelivery(false)));
+            if close_active {
+                browser.set_active_tab(first).await.unwrap();
+                assert!(matches!(next(), RendererMessage::SetFrameDelivery(true)));
+                browser.set_active_tab(second).await.unwrap();
+                assert!(matches!(next(), RendererMessage::SetFrameDelivery(false)));
+                browser.close_tab(second).await.unwrap();
+                browser.handle_renderer_message(BrowserMessage::FrameDeliveryPaused {
+                    tab_id: first.0,
+                }).await;
+            } else {
+                browser.set_active_tab(first).await.unwrap();
+            }
+            assert_eq!(browser.active_tab().await, Some(first));
+            assert!(matches!(next(), RendererMessage::SetFrameDelivery(true)));
+            browser.render_frame().await;
+            assert!(browser.compositor.latest_frame().await.is_none());
+            // A frame sent before the pause can arrive after the tab returns.
+            browser.handle_renderer_message(present(99)).await;
+            assert!(matches!(next(), RendererMessage::FrameConsumed { id: 99 }));
+            browser.render_frame().await;
+            assert!(browser.compositor.latest_frame().await.is_none());
+            browser.handle_renderer_message(BrowserMessage::FrameDeliveryPaused {
+                tab_id: first.0,
+            }).await;
+            browser.handle_renderer_message(present(id)).await;
+            assert!(matches!(next(), RendererMessage::FrameConsumed { id: ack } if ack == id));
+            browser.render_frame().await;
+            assert_eq!(browser.compositor.latest_frame().await.unwrap().pixels[0], id as u8);
+        }
+    }
+
+    #[cfg(not(feature = "servo-render"))]
+    #[tokio::test]
+    async fn only_visible_pixels_schedule_presentation() {
+        let (mut browser, _dir) = create_test_browser().await;
+        let first = browser.new_tab("about:blank").await.unwrap();
+        let second = browser.new_tab("about:blank").await.unwrap();
+        assert!(!browser.compositor.stats().await.pending_frame);
+        let frame = |tab: TabId| BrowserMessage::FrameReady {
+            tab_id: tab.0,
+            frame: crate::renderer::RenderFrame::new(12, 8),
+        };
+        browser.handle_renderer_message(frame(first)).await;
+        assert!(browser.compositor.stats().await.pending_frame);
+        browser.render_frame().await;
+        browser
+            .handle_renderer_message(BrowserMessage::TitleChanged {
+                tab_id: first.0,
+                title: "Updated".into(),
+            })
+            .await;
+        assert!(!browser.compositor.stats().await.pending_frame);
+        browser.handle_renderer_message(frame(second)).await;
+        assert!(!browser.compositor.stats().await.pending_frame);
+        browser.set_active_tab(second).await.unwrap();
+        assert!(browser.compositor.stats().await.pending_frame);
+        browser.render_frame().await;
+        assert_eq!(browser.compositor.stats().await.submitted_frames, 2);
+    }
+
+    #[cfg(not(feature = "servo-render"))]
+    #[tokio::test]
+    async fn pressure_releases_only_background_pixels_and_restores_on_activation() {
+        let (mut browser, _dir) = create_test_browser().await;
+        let first = browser.new_tab("about:blank").await.unwrap();
+        let second = browser.new_tab("about:blank").await.unwrap();
+        let mut frame = crate::renderer::RenderFrame::new(320, 240);
+        frame.id = 17;
+        frame.scroll_y = 123.5;
+        frame.pixels[1234] = 42;
+        let tabs = browser.tabs.read().await;
+        let first_tab = tabs[&first].clone();
+        let second_tab = tabs[&second].clone();
+        drop(tabs);
+        let original = {
+            let mut tab = first_tab.lock().await;
+            tab.set_title("Original".into());
+            tab.toggle_mute();
+            tab.set_render_frame(frame.clone());
+            Arc::downgrade(&tab.compression_candidate().unwrap())
+        };
+        second_tab
+            .lock()
+            .await
+            .set_render_frame(crate::renderer::RenderFrame::new(128, 128));
+        browser.render_frame().await;
+        browser.set_active_tab(second).await.unwrap();
+        browser.render_frame().await;
+
+        let mut workers = JoinSet::new();
+        let monitor = browser.memory_optimizer().monitor();
+        monitor.update_usage(0);
+        browser.reclaim_background_frames(&mut workers).await;
+        assert!(workers.is_empty());
+        assert!(original.upgrade().is_some());
+
+        monitor.update_usage(usize::MAX);
+        browser.reclaim_background_frames(&mut workers).await;
+        workers.join_next().await.unwrap().unwrap();
+        assert!(original.upgrade().is_none());
+        assert!(second_tab.lock().await.compression_candidate().is_some());
+        assert_eq!(browser.active_tab().await, Some(second));
+
+        browser.set_active_tab(first).await.unwrap();
+        assert!(browser.compositor.stats().await.pending_frame);
+        browser.render_frame().await;
+        let restored = browser.compositor.latest_frame().await.unwrap();
+        assert_eq!(restored.pixels, frame.pixels);
+        assert_eq!(restored.id, frame.id);
+        assert_eq!(restored.scroll_y, frame.scroll_y);
+        let tab = first_tab.lock().await;
+        assert_eq!(tab.title(), "Original");
+        assert!(tab.is_muted());
+        assert!(tab.compression_candidate().is_some());
     }
 
     #[tokio::test]
@@ -818,6 +1057,34 @@ mod tests {
         assert_eq!(tab.url(), "https://github.com/");
         drop(tab);
         drop(tabs);
+
+        let committed = "https://github.com/softwarecorporation/rv8";
+        browser
+            .handle_renderer_message(BrowserMessage::Navigate {
+                tab_id: tab_id.0,
+                url: committed.into(),
+            })
+            .await;
+        for (progress, status) in [(35, "loading"), (100, "complete"), (10, "loading")] {
+            browser
+                .handle_renderer_message(BrowserMessage::LoadProgress {
+                    tab_id: tab_id.0,
+                    progress,
+                })
+                .await;
+            let mirror = browser.extension_runtime.tab(tab_id.0).unwrap();
+            assert_eq!(mirror.url, committed);
+            assert_eq!(mirror.status.as_deref(), Some(status));
+            let tabs = browser.tabs.read().await;
+            let tab = tabs[&tab_id].lock().await;
+            assert_eq!(tab.url(), committed);
+            assert_eq!(tab.loading_progress(), progress);
+            assert_eq!(tab.state() == &crate::core::TabState::Loading, progress < 100);
+        }
+        browser
+            .handle_renderer_message(BrowserMessage::LoadComplete { tab_id: tab_id.0 })
+            .await;
+        assert_eq!(browser.tabs.read().await[&tab_id].lock().await.loading_progress(), 100);
 
         let result = browser
             .navigate_tab(TabId(999), "https://example.com")

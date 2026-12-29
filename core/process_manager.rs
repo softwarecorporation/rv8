@@ -9,14 +9,36 @@ use nix::sched::sched_setaffinity;
 use nix::sched::CpuSet;
 use std::collections::HashMap;
 use std::process::{Child, Command};
+use std::sync::{Arc, Mutex as StdMutex, Weak};
+use std::time::Duration;
+use tokio::process::Child as RendererChild;
+use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::sync::Mutex;
 
 use super::TabId;
 use crate::ipc::{self, BrowserMessage, IpcServer, RendererClient, RendererMessage};
+use crate::renderer::RenderFrame;
 #[cfg(not(feature = "servo-render"))]
 use crate::renderer::RendererProcess;
 #[cfg(not(feature = "servo-render"))]
 use crate::servo_embed::ServoConfig;
+
+// Only the browser's local queue coalesces pixels. Public IPC subscribers still
+// receive the original wire messages.
+#[derive(Clone)]
+enum Forwarder {
+    Raw(UnboundedSender<BrowserMessage>),
+    Browser(UnboundedSender<BrowserEvent>),
+}
+
+pub(super) enum BrowserEvent {
+    Message(BrowserMessage),
+    Frame {
+        tab_id: u64,
+        id: u64,
+        frame: Arc<StdMutex<Option<RenderFrame>>>,
+    },
+}
 
 /// Process manager for spawning and managing child processes
 pub struct ProcessManager {
@@ -24,7 +46,7 @@ pub struct ProcessManager {
     multi_process: bool,
 
     /// Active renderer processes (tab_id -> child process)
-    renderers: Mutex<HashMap<TabId, ChildProcess>>,
+    renderers: Mutex<HashMap<TabId, ChildProcess<RendererChild>>>,
 
     /// GPU process
     gpu_process: Mutex<Option<ChildProcess>>,
@@ -40,12 +62,12 @@ pub struct ProcessManager {
     core_counter: std::sync::atomic::AtomicUsize,
 
     /// Optional forwarder for renderer → browser messages
-    browser_events: Mutex<Option<tokio::sync::mpsc::UnboundedSender<BrowserMessage>>>,
+    browser_events: Mutex<Option<Forwarder>>,
 }
 
 /// Wrapper for child process
-struct ChildProcess {
-    _child: Child,
+struct ChildProcess<T = Child> {
+    _child: T,
     channel_id: String,
 }
 
@@ -84,7 +106,59 @@ impl ProcessManager {
         &self,
         tx: tokio::sync::mpsc::UnboundedSender<BrowserMessage>,
     ) {
-        *self.browser_events.lock().await = Some(tx);
+        *self.browser_events.lock().await = Some(Forwarder::Raw(tx));
+    }
+
+    pub(super) fn browser_event_queue(&mut self) -> UnboundedReceiver<BrowserEvent> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        *self.browser_events.get_mut() = Some(Forwarder::Browser(tx));
+        rx
+    }
+
+    async fn forward_events(&self, tab: TabId, rx: ipc::IpcReceiver<BrowserMessage>) {
+        let sink = self.browser_events.lock().await.clone();
+        std::thread::spawn(move || {
+            let exit = BrowserMessage::RendererCrashed { tab_id: tab.0 };
+            let tx = match sink {
+                Some(Forwarder::Browser(tx)) => tx,
+                Some(Forwarder::Raw(tx)) => {
+                    while let Ok(msg) = rx.recv() {
+                        let _ = tx.send(msg);
+                    }
+                    let _ = tx.send(exit);
+                    return;
+                }
+                None => {
+                    while rx.recv().is_ok() {}
+                    return;
+                }
+            };
+            // Each marker owns its own frame. Never let an older marker consume
+            // a later document's pixels ahead of its title or pause barrier.
+            let mut pending = Weak::<StdMutex<Option<RenderFrame>>>::new();
+            while let Ok(msg) = rx.recv() {
+                let event = match msg {
+                    BrowserMessage::FrameReady { tab_id, frame } => {
+                        if let Some(old) = pending.upgrade() {
+                            old.lock().unwrap().take();
+                        }
+                        let id = frame.id;
+                        let frame = Arc::new(StdMutex::new(Some(frame)));
+                        pending = Arc::downgrade(&frame);
+                        BrowserEvent::Frame { tab_id, id, frame }
+                    }
+                    other => BrowserEvent::Message(other),
+                };
+                if tx.send(event).is_err() {
+                    return;
+                }
+            }
+            // Reap queued pixels on disconnect even if the browser has stopped draining.
+            if let Some(last) = pending.upgrade() {
+                last.lock().unwrap().take();
+            }
+            let _ = tx.send(BrowserEvent::Message(exit));
+        });
     }
 
     /// Spawn a renderer process for a tab
@@ -111,30 +185,35 @@ impl ProcessManager {
         let exe =
             std::env::current_exe().map_err(|e| format!("Failed to get current exe: {}", e))?;
 
-        if !server_name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-        {
-            return Err("Invalid server name".into());
-        }
-
-        // We pass the bootstrap server name via --channel-id as expected by main.rs
-        let child = Command::new(exe)
+        let mut command = tokio::process::Command::new(exe);
+        #[cfg(unix)]
+        let mut ready = {
+            use std::os::fd::OwnedFd;
+            let (reader, writer) = tokio::net::UnixStream::pair().map_err(|e| e.to_string())?;
+            command
+                .arg("--bootstrap-ready-stdin")
+                .stdin(OwnedFd::from(writer.into_std().map_err(|e| e.to_string())?));
+            reader
+        };
+        let mut child = command
+            .kill_on_drop(true)
             .arg("--type=renderer")
             .arg(format!("--channel-id={}", server_name))
             .arg(format!("--tab-id={}", tab_id.0))
             .spawn()
             .map_err(|e| format!("Failed to spawn renderer: {}", e))?;
+        // Retaining the child's socket here would hide EOF on early exit.
+        drop(command);
 
         // Set CPU affinity for per-tab core isolation
         #[cfg(target_os = "linux")]
-        {
+        if let Some(id) = child.id() {
             let core_count = num_cpus::get();
             let core = self
                 .core_counter
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
                 % core_count;
-            let pid = nix::unistd::Pid::from_raw(child.id() as i32);
+            let pid = nix::unistd::Pid::from_raw(id as i32);
             let mut cpuset = CpuSet::new();
             if let Err(e) = cpuset.set(core) {
                 warn!(
@@ -149,8 +228,24 @@ impl ProcessManager {
             }
         }
 
-        // 3. Accept connection (handshake)
-        // Run blocking accept in a blocking task with a timeout
+        // ipc-channel blocks on both accept and the first receive. Wait for the
+        // renderer to queue both before consuming the private one-shot server.
+        #[cfg(unix)]
+        let (_, tx_to_renderer) = {
+            use tokio::io::AsyncReadExt;
+            let result = tokio::time::timeout(Duration::from_secs(5), ready.read_u8()).await;
+            if !matches!(result, Ok(Ok(1))) {
+                Self::reap_renderer(&mut child).await;
+                return Err(match result {
+                    Err(_) => "Timeout waiting for renderer connection".into(),
+                    _ => "Renderer disconnected before initialization".into(),
+                });
+            }
+            bootstrap
+                .accept()
+                .map_err(|e| format!("Failed to accept connection from renderer: {e}"))?
+        };
+        #[cfg(not(unix))]
         let (_, tx_to_renderer) = tokio::time::timeout(
             std::time::Duration::from_secs(5),
             tokio::task::spawn_blocking(move || {
@@ -175,22 +270,7 @@ impl ProcessManager {
             })
             .map_err(|e| e.to_string())?;
 
-        // 6. Handle rx_from_renderer
-        let event_tx = self.browser_events.lock().await.clone();
-        let crashed_tab_id = tab_id.0;
-        std::thread::spawn(move || {
-            while let Ok(msg) = rx_from_renderer.recv() {
-                if let Some(ref tx) = event_tx {
-                    let _ = tx.send(msg);
-                }
-            }
-            // Channel closed — renderer exited or crashed
-            if let Some(ref tx) = event_tx {
-                let _ = tx.send(BrowserMessage::RendererCrashed {
-                    tab_id: crashed_tab_id,
-                });
-            }
-        });
+        self.forward_events(tab_id, rx_from_renderer).await;
 
         // Store child process
         {
@@ -219,22 +299,7 @@ impl ProcessManager {
         let (tx_to_browser, rx_from_renderer) =
             ipc::channel::<BrowserMessage>().map_err(|e| e.to_string())?;
 
-        // Bridge: Renderer -> Browser messages into event loop
-        let event_tx = self.browser_events.lock().await.clone();
-        let crashed_tab_id = tab_id.0;
-        std::thread::spawn(move || {
-            while let Ok(msg) = rx_from_renderer.recv() {
-                if let Some(ref tx) = event_tx {
-                    let _ = tx.send(msg);
-                }
-            }
-            // Channel closed — renderer exited or crashed
-            if let Some(ref tx) = event_tx {
-                let _ = tx.send(BrowserMessage::RendererCrashed {
-                    tab_id: crashed_tab_id,
-                });
-            }
-        });
+        self.forward_events(tab_id, rx_from_renderer).await;
 
         // Bridge: Browser -> Renderer messages into mpsc for async
         let (mpsc_tx, mpsc_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -276,12 +341,25 @@ impl ProcessManager {
 
     /// Terminate a renderer process
     pub async fn terminate_renderer(&self, tab_id: TabId) {
-        let mut renderers = self.renderers.lock().await;
-        if let Some(mut process) = renderers.remove(&tab_id) {
+        let process = self.renderers.lock().await.remove(&tab_id);
+        if let Some(process) = process {
             info!("Terminating renderer for tab {}", tab_id.0);
-            let _ = process._child.kill();
-            self.ipc_server.close_channel(&process.channel_id).await;
+            self.stop_renderer(process).await;
         }
+    }
+
+    async fn reap_renderer(child: &mut RendererChild) {
+        let _ = child.start_kill();
+        match tokio::time::timeout(Duration::from_secs(1), child.wait()).await {
+            Ok(Ok(_)) => (),
+            Ok(Err(error)) => log::warn!("Failed to reap renderer: {error}"),
+            Err(_) => log::warn!("Timed out reaping renderer"),
+        }
+    }
+
+    async fn stop_renderer(&self, mut process: ChildProcess<RendererChild>) {
+        Self::reap_renderer(&mut process._child).await;
+        self.ipc_server.close_channel(&process.channel_id).await;
     }
 
     /// Spawn GPU process (if not already running)
@@ -369,10 +447,10 @@ impl ProcessManager {
         info!("Shutting down all child processes");
 
         // Terminate all renderers
-        let mut renderers = self.renderers.lock().await;
-        for (tab_id, mut process) in renderers.drain() {
+        let renderers = std::mem::take(&mut *self.renderers.lock().await);
+        for (tab_id, process) in renderers {
             debug!("Terminating renderer for tab {}", tab_id.0);
-            let _ = process._child.kill();
+            self.stop_renderer(process).await;
         }
 
         // Terminate GPU process
@@ -387,4 +465,52 @@ impl ProcessManager {
             let _ = process._child.kill();
         }
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn queued_frames_release_pixels_on_replacement_and_disconnect() {
+    let mut manager = ProcessManager::new_multi_process();
+    let mut events = manager.browser_event_queue();
+    let (tx, rx) = ipc::channel().unwrap();
+    manager.forward_events(TabId(7), rx).await;
+    let send = |id| {
+        let mut frame = RenderFrame::new(1, 1);
+        frame.id = id;
+        tx.send(BrowserMessage::FrameReady { tab_id: 7, frame })
+            .unwrap();
+    };
+    send(1);
+    tx.send(BrowserMessage::FrameDeliveryPaused { tab_id: 7 })
+        .unwrap();
+    send(2);
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        let Some(BrowserEvent::Frame {
+            id: 1, frame: old, ..
+        }) = events.recv().await
+        else {
+            panic!("missing first marker");
+        };
+        assert!(matches!(
+            events.recv().await,
+            Some(BrowserEvent::Message(BrowserMessage::FrameDeliveryPaused {
+                tab_id: 7
+            }))
+        ));
+        let Some(BrowserEvent::Frame { id: 2, frame, .. }) = events.recv().await else {
+            panic!("missing second marker");
+        };
+        assert!(old.lock().unwrap().is_none());
+        assert_eq!(frame.lock().unwrap().as_ref().unwrap().id, 2);
+        drop(tx);
+        assert!(matches!(
+            events.recv().await,
+            Some(BrowserEvent::Message(BrowserMessage::RendererCrashed {
+                tab_id: 7
+            }))
+        ));
+        assert!(frame.lock().unwrap().is_none());
+    })
+    .await
+    .unwrap();
 }

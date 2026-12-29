@@ -1,12 +1,14 @@
 //! GPU compositor module
 
 use std::collections::VecDeque;
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::Duration;
 
 use crate::core::BrowserConfig;
 use crate::renderer::RenderFrame;
 use log::{debug, info};
 use tokio::sync::{Mutex, Notify};
+use tokio::time::Instant;
 
 const FRAME_INTERVAL: Duration = Duration::from_millis(16);
 const DAMAGE_HISTORY_LEN: usize = 3;
@@ -52,19 +54,19 @@ pub struct RenderPass {
 
 #[derive(Debug)]
 struct CompositorState {
-    pending_frame: bool,
+    frame_deadline: Option<Instant>,
     submitted_frames: u64,
     last_frame_id: Option<u64>,
     last_present: Option<Instant>,
     damage_history: VecDeque<DamageRegion>,
     present_queue: VecDeque<RenderPass>,
-    latest_frame: Option<RenderFrame>,
+    latest_frame: Option<Arc<RenderFrame>>,
 }
 
 impl CompositorState {
     fn new() -> Self {
         Self {
-            pending_frame: false,
+            frame_deadline: None,
             submitted_frames: 0,
             last_frame_id: None,
             last_present: None,
@@ -79,12 +81,17 @@ impl CompositorState {
             self.damage_history.pop_front();
         }
         self.damage_history.push_back(damage);
-        self.pending_frame = true;
+    }
+
+    fn request_frame(&mut self) {
+        // The browser can cancel its wait for every incoming renderer message.
+        self.frame_deadline
+            .get_or_insert_with(|| Instant::now() + FRAME_INTERVAL);
     }
 
     fn stats(&self) -> CompositorStats {
         CompositorStats {
-            pending_frame: self.pending_frame,
+            pending_frame: self.frame_deadline.is_some(),
             submitted_frames: self.submitted_frames,
             last_frame_id: self.last_frame_id,
             damage_history_len: self.damage_history.len(),
@@ -120,10 +127,7 @@ impl Compositor {
 
     /// Request a frame because visible content changed.
     pub async fn request_frame(&self) {
-        {
-            let mut state = self.state.lock().await;
-            state.pending_frame = true;
-        }
+        self.state.lock().await.request_frame();
         self.frame_notify.notify_one();
     }
 
@@ -132,6 +136,7 @@ impl Compositor {
         {
             let mut state = self.state.lock().await;
             state.push_damage(damage);
+            state.request_frame();
         }
         self.frame_notify.notify_one();
     }
@@ -139,25 +144,25 @@ impl Compositor {
     /// Wait until a frame is requested, then pace to the target refresh interval.
     pub async fn wait_for_frame(&self) {
         loop {
-            let should_render = {
+            let deadline = self.state.lock().await.frame_deadline;
+            if let Some(deadline) = deadline {
+                tokio::time::sleep_until(deadline).await;
                 let mut state = self.state.lock().await;
-                let should_render = state.pending_frame;
-                if should_render {
-                    state.pending_frame = false;
+                if state.frame_deadline == Some(deadline) {
+                    state.frame_deadline = None;
+                    return;
                 }
-                should_render
-            };
-
-            if should_render {
-                tokio::time::sleep(FRAME_INTERVAL).await;
-                return;
+            } else {
+                self.frame_notify.notified().await;
             }
-
-            self.frame_notify.notified().await;
         }
     }
 
     pub async fn submit_frame(&self, frame: RenderFrame) {
+        self.submit_shared_frame(Arc::new(frame)).await;
+    }
+
+    pub(crate) async fn submit_shared_frame(&self, frame: Arc<RenderFrame>) {
         let mut state = self.state.lock().await;
         let damage = DamageRegion::full_frame(frame.width, frame.height);
         let frame_id = frame.id;
@@ -169,12 +174,16 @@ impl Compositor {
         state.latest_frame = Some(frame);
         state.push_damage(damage);
         state.push_present_pass(RenderPass { frame_id, damage });
-        state.pending_frame = false;
+        state.frame_deadline = None;
         debug!("Submitted frame {} ({}x{})", frame_id, width, height);
     }
 
     pub async fn latest_frame(&self) -> Option<RenderFrame> {
-        self.state.lock().await.latest_frame.clone()
+        self.state.lock().await.latest_frame.as_deref().cloned()
+    }
+
+    pub(crate) async fn clear_latest_frame(&self) {
+        self.state.lock().await.latest_frame = None;
     }
 
     pub async fn drain_present_queue(&self) -> Vec<RenderPass> {
@@ -212,6 +221,24 @@ impl GpuProcess {
 mod tests {
     use super::*;
     use crate::core::BrowserConfig;
+
+    #[tokio::test(start_paused = true)]
+    async fn cancelling_frame_wait_keeps_the_original_deadline() {
+        let compositor = Compositor::new(&BrowserConfig::default()).await.unwrap();
+        compositor.request_frame().await;
+        for _ in 0..3 {
+            tokio::select! {
+                _ = compositor.wait_for_frame() => panic!("frame was not paced"),
+                _ = tokio::time::sleep(FRAME_INTERVAL / 4) => {}
+            }
+            assert!(compositor.stats().await.pending_frame);
+            compositor.request_frame().await;
+        }
+        tokio::time::timeout(FRAME_INTERVAL / 2, compositor.wait_for_frame())
+            .await
+            .expect("a burst of updates must not postpone the frame");
+        assert!(!compositor.stats().await.pending_frame);
+    }
 
     #[tokio::test]
     async fn damage_should_request_one_frame() {

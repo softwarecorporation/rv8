@@ -11,11 +11,11 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+use crate::js::worker::{V8Worker, WorkerMessage};
 use crate::networking::{WebSocketConnection, WebSocketFrame, WebSocketManager, WebSocketState};
 use crate::servo_embed::dom::{DomEvent, DomTree, NodeId, NodeType};
 use crate::servo_embed::web_apis::{ConsoleApi, StorageApi, TimerManager};
 use crate::storage::{DatabaseMetadata, IndexedDb, KeyRange, ObjectStoreMetadata};
-use crate::js::worker::{V8Worker, WorkerMessage};
 
 const CONTEXT_DATA_KEY: &str = "__rv8_context_data";
 const NODE_ID_KEY: &str = "__rv8_node_id";
@@ -117,12 +117,10 @@ impl V8ContextData {
 
 /// Initialize a V8 context with DOM and Web APIs
 pub fn initialize_context<'s>(
-    scope: &mut v8::HandleScope<'s, ()>,
+    scope: &mut v8::PinScope<'s, '_, ()>,
     data: V8ContextData,
 ) -> v8::Local<'s, v8::Context> {
-    let global_template = v8::ObjectTemplate::new(scope);
-
-    let context = v8::Context::new_from_template(scope, global_template);
+    let context = v8::Context::new(scope, Default::default());
     let scope = &mut v8::ContextScope::new(scope, context);
 
     let data_ptr = Box::into_raw(Box::new(data));
@@ -141,7 +139,7 @@ pub fn initialize_context<'s>(
 }
 
 /// Remove and free the Rust data attached to the current V8 context.
-pub fn take_context_data(scope: &mut v8::HandleScope) -> Option<Box<V8ContextData>> {
+pub fn take_context_data(scope: &mut v8::PinScope) -> Option<Box<V8ContextData>> {
     let ptr = context_data_ptr(scope)?;
     let global = scope.get_current_context().global(scope);
     let key = v8::String::new(scope, CONTEXT_DATA_KEY)?;
@@ -152,14 +150,14 @@ pub fn take_context_data(scope: &mut v8::HandleScope) -> Option<Box<V8ContextDat
     Some(unsafe { Box::from_raw(ptr.as_ptr()) })
 }
 
-fn set_context_data<'s>(scope: &mut v8::HandleScope<'s>, data_ptr: *mut V8ContextData) {
+fn set_context_data<'s>(scope: &mut v8::PinScope<'s, '_>, data_ptr: *mut V8ContextData) {
     let global = scope.get_current_context().global(scope);
     let key = v8::String::new(scope, CONTEXT_DATA_KEY).expect("static V8 key should allocate");
     let external = v8::External::new(scope, data_ptr.cast::<c_void>());
     let _ = global.set(scope, key.into(), external.into());
 }
 
-fn context_data_ptr(scope: &mut v8::HandleScope) -> Option<std::ptr::NonNull<V8ContextData>> {
+fn context_data_ptr(scope: &mut v8::PinScope) -> Option<std::ptr::NonNull<V8ContextData>> {
     let global = scope.get_current_context().global(scope);
     let key = v8::String::new(scope, CONTEXT_DATA_KEY)?;
     let value = global.get(scope, key.into())?;
@@ -168,7 +166,7 @@ fn context_data_ptr(scope: &mut v8::HandleScope) -> Option<std::ptr::NonNull<V8C
 }
 
 fn set_property<'s>(
-    scope: &mut v8::HandleScope<'s>,
+    scope: &mut v8::PinScope<'s, '_>,
     object: v8::Local<v8::Object>,
     name: &str,
     value: v8::Local<v8::Value>,
@@ -178,7 +176,7 @@ fn set_property<'s>(
 }
 
 fn set_number_property<'s>(
-    scope: &mut v8::HandleScope<'s>,
+    scope: &mut v8::PinScope<'s, '_>,
     object: v8::Local<v8::Object>,
     name: &str,
     value: u64,
@@ -188,7 +186,7 @@ fn set_number_property<'s>(
 }
 
 fn get_number_property(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     object: v8::Local<v8::Object>,
     name: &str,
 ) -> Option<u64> {
@@ -199,13 +197,13 @@ fn get_number_property(
         .map(|value| value as u64)
 }
 
-fn value_to_string(scope: &mut v8::HandleScope, value: v8::Local<v8::Value>) -> Option<String> {
+fn value_to_string(scope: &mut v8::PinScope, value: v8::Local<v8::Value>) -> Option<String> {
     value
         .to_string(scope)
         .map(|value| value.to_rust_string_lossy(scope))
 }
 
-fn setup_console<'s>(scope: &mut v8::HandleScope<'s>, context: v8::Local<v8::Context>) {
+fn setup_console<'s>(scope: &mut v8::PinScope<'s, '_>, context: v8::Local<v8::Context>) {
     let global = context.global(scope);
     let console = v8::Object::new(scope);
 
@@ -224,7 +222,7 @@ fn setup_console<'s>(scope: &mut v8::HandleScope<'s>, context: v8::Local<v8::Con
     set_property(scope, global, "console", console.into());
 }
 
-fn setup_timers<'s>(scope: &mut v8::HandleScope<'s>, context: v8::Local<v8::Context>) {
+fn setup_timers<'s>(scope: &mut v8::PinScope<'s, '_>, context: v8::Local<v8::Context>) {
     let global = context.global(scope);
 
     let set_timeout = v8::Function::new(scope, set_timeout_callback).expect("setTimeout function");
@@ -243,7 +241,7 @@ fn setup_timers<'s>(scope: &mut v8::HandleScope<'s>, context: v8::Local<v8::Cont
     set_property(scope, global, "clearInterval", clear_interval.into());
 }
 
-fn setup_storage<'s>(scope: &mut v8::HandleScope<'s>, context: v8::Local<v8::Context>) {
+fn setup_storage<'s>(scope: &mut v8::PinScope<'s, '_>, context: v8::Local<v8::Context>) {
     let global = context.global(scope);
     let local_storage_obj = create_storage_object(scope, 0);
     let session_storage_obj = create_storage_object(scope, 1);
@@ -253,7 +251,7 @@ fn setup_storage<'s>(scope: &mut v8::HandleScope<'s>, context: v8::Local<v8::Con
 }
 
 fn create_storage_object<'s>(
-    scope: &mut v8::HandleScope<'s>,
+    scope: &mut v8::PinScope<'s, '_>,
     storage_type: u64,
 ) -> v8::Local<'s, v8::Object> {
     let object = v8::Object::new(scope);
@@ -275,7 +273,7 @@ fn create_storage_object<'s>(
     object
 }
 
-fn setup_dom<'s>(scope: &mut v8::HandleScope<'s>, context: v8::Local<v8::Context>) {
+fn setup_dom<'s>(scope: &mut v8::PinScope<'s, '_>, context: v8::Local<v8::Context>) {
     let global = context.global(scope);
 
     let doc_id = get_context_data(scope).dom_tree.read().document_id();
@@ -308,18 +306,30 @@ fn setup_dom<'s>(scope: &mut v8::HandleScope<'s>, context: v8::Local<v8::Context
     set_property(scope, global, "Document", document_ctor.into());
 
     let mutation_observer_ctor = v8::FunctionTemplate::new(scope, mutation_observer_constructor);
-    let mutation_observer_ctor = mutation_observer_ctor.get_function(scope).expect("MutationObserver");
-    set_property(scope, global, "MutationObserver", mutation_observer_ctor.into());
+    let mutation_observer_ctor = mutation_observer_ctor
+        .get_function(scope)
+        .expect("MutationObserver");
+    set_property(
+        scope,
+        global,
+        "MutationObserver",
+        mutation_observer_ctor.into(),
+    );
 
     let intersection_observer_ctor =
         v8::FunctionTemplate::new(scope, intersection_observer_constructor);
     let intersection_observer_ctor = intersection_observer_ctor
         .get_function(scope)
         .expect("IntersectionObserver");
-    set_property(scope, global, "IntersectionObserver", intersection_observer_ctor.into());
+    set_property(
+        scope,
+        global,
+        "IntersectionObserver",
+        intersection_observer_ctor.into(),
+    );
 }
 
-fn setup_indexeddb<'s>(scope: &mut v8::HandleScope<'s>, context: v8::Local<v8::Context>) {
+fn setup_indexeddb<'s>(scope: &mut v8::PinScope<'s, '_>, context: v8::Local<v8::Context>) {
     let global = context.global(scope);
     let indexed_db = v8::Object::new(scope);
     let open_fn = v8::Function::new(scope, indexeddb_open_callback).expect("indexedDB.open");
@@ -327,14 +337,14 @@ fn setup_indexeddb<'s>(scope: &mut v8::HandleScope<'s>, context: v8::Local<v8::C
     set_property(scope, global, "indexedDB", indexed_db.into());
 }
 
-fn setup_websocket<'s>(scope: &mut v8::HandleScope<'s>, context: v8::Local<v8::Context>) {
+fn setup_websocket<'s>(scope: &mut v8::PinScope<'s, '_>, context: v8::Local<v8::Context>) {
     let global = context.global(scope);
     let ws_ctor = v8::FunctionTemplate::new(scope, websocket_constructor);
     let ws_ctor = ws_ctor.get_function(scope).expect("WebSocket constructor");
     set_property(scope, global, "WebSocket", ws_ctor.into());
 }
 
-fn setup_workers<'s>(scope: &mut v8::HandleScope<'s>, context: v8::Local<v8::Context>) {
+fn setup_workers<'s>(scope: &mut v8::PinScope<'s, '_>, context: v8::Local<v8::Context>) {
     let global = context.global(scope);
     let worker_ctor = v8::FunctionTemplate::new(scope, worker_constructor);
     let worker_ctor = worker_ctor.get_function(scope).expect("Worker constructor");
@@ -343,21 +353,21 @@ fn setup_workers<'s>(scope: &mut v8::HandleScope<'s>, context: v8::Local<v8::Con
 
 /// Wrap a NodeId into a JS object
 pub fn wrap_node<'s>(
-    scope: &mut v8::HandleScope<'s>,
+    scope: &mut v8::PinScope<'s, '_>,
     node_id: NodeId,
 ) -> v8::Local<'s, v8::Object> {
     create_node_object(scope, node_id)
 }
 
 fn empty_constructor(
-    _scope: &mut v8::HandleScope,
+    _scope: &mut v8::PinScope,
     _args: v8::FunctionCallbackArguments,
     _rv: v8::ReturnValue,
 ) {
 }
 
 fn create_node_object<'s>(
-    scope: &mut v8::HandleScope<'s>,
+    scope: &mut v8::PinScope<'s, '_>,
     node_id: NodeId,
 ) -> v8::Local<'s, v8::Object> {
     let object = v8::Object::new(scope);
@@ -428,7 +438,7 @@ fn create_node_object<'s>(
 // --- Callbacks (Console, Timers, DOM, Storage) ---
 
 fn console_log(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     _rv: v8::ReturnValue,
 ) {
@@ -437,7 +447,7 @@ fn console_log(
 }
 
 fn console_info(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     _rv: v8::ReturnValue,
 ) {
@@ -446,7 +456,7 @@ fn console_info(
 }
 
 fn console_warn(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     _rv: v8::ReturnValue,
 ) {
@@ -455,7 +465,7 @@ fn console_warn(
 }
 
 fn console_error(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     _rv: v8::ReturnValue,
 ) {
@@ -464,17 +474,22 @@ fn console_error(
 }
 
 fn set_timeout_callback(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     mut rv: v8::ReturnValue,
 ) {
     let Ok(callback) = v8::Local::<v8::Function>::try_from(args.get(0)) else {
         return;
     };
-    let delay = args.get(1).integer_value(scope).unwrap_or(0) as u64;
+    let Some(delay) = args.get(1).int32_value(scope) else {
+        return;
+    };
 
     let data = get_context_data(scope);
-    let timer_id = data.timer_manager.write().set_timeout(0, delay);
+    let timer_id = data
+        .timer_manager
+        .write()
+        .set_timeout(0, delay.max(0) as u64);
 
     // Store the callback
     data.timer_callbacks
@@ -485,17 +500,23 @@ fn set_timeout_callback(
 }
 
 fn set_interval_callback(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     mut rv: v8::ReturnValue,
 ) {
     let Ok(callback) = v8::Local::<v8::Function>::try_from(args.get(0)) else {
         return;
     };
-    let interval = args.get(1).integer_value(scope).unwrap_or(0) as u64;
+    let Some(interval) = args.get(1).int32_value(scope) else {
+        return;
+    };
 
     let data = get_context_data(scope);
-    let timer_id = data.timer_manager.write().set_interval(0, interval);
+    // A repeating timer must advance the next wake past the current tick.
+    let timer_id = data
+        .timer_manager
+        .write()
+        .set_interval(0, interval.max(1) as u64);
 
     // Store the callback
     data.timer_callbacks
@@ -506,7 +527,7 @@ fn set_interval_callback(
 }
 
 fn clear_timer_callback(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     _rv: v8::ReturnValue,
 ) {
@@ -517,12 +538,12 @@ fn clear_timer_callback(
 }
 
 fn node_type_getter(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     _name: v8::Local<v8::Name>,
     args: v8::PropertyCallbackArguments,
     mut rv: v8::ReturnValue,
 ) {
-    let Some(node_id) = get_number_property(scope, args.this(), NODE_ID_KEY) else {
+    let Some(node_id) = get_number_property(scope, args.holder(), NODE_ID_KEY) else {
         return;
     };
     let type_val = {
@@ -541,12 +562,12 @@ fn node_type_getter(
 }
 
 fn node_name_getter(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     _name: v8::Local<v8::Name>,
     args: v8::PropertyCallbackArguments,
     mut rv: v8::ReturnValue,
 ) {
-    let Some(node_id) = get_number_property(scope, args.this(), NODE_ID_KEY) else {
+    let Some(node_id) = get_number_property(scope, args.holder(), NODE_ID_KEY) else {
         return;
     };
     let dom_tree = get_context_data(scope).dom_tree.read();
@@ -559,12 +580,12 @@ fn node_name_getter(
 }
 
 fn tag_name_getter(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     _name: v8::Local<v8::Name>,
     args: v8::PropertyCallbackArguments,
     mut rv: v8::ReturnValue,
 ) {
-    let Some(node_id) = get_number_property(scope, args.this(), NODE_ID_KEY) else {
+    let Some(node_id) = get_number_property(scope, args.holder(), NODE_ID_KEY) else {
         return;
     };
     let tag_name = {
@@ -581,12 +602,12 @@ fn tag_name_getter(
 }
 
 fn text_content_getter(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     _name: v8::Local<v8::Name>,
     args: v8::PropertyCallbackArguments,
     mut rv: v8::ReturnValue,
 ) {
-    let Some(node_id) = get_number_property(scope, args.this(), NODE_ID_KEY) else {
+    let Some(node_id) = get_number_property(scope, args.holder(), NODE_ID_KEY) else {
         return;
     };
     let v8_str = {
@@ -603,12 +624,13 @@ fn text_content_getter(
 }
 
 fn text_content_setter(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     _name: v8::Local<v8::Name>,
     value: v8::Local<v8::Value>,
     args: v8::PropertyCallbackArguments,
+    _rv: v8::ReturnValue<()>,
 ) {
-    let Some(node_id) = get_number_property(scope, args.this(), NODE_ID_KEY) else {
+    let Some(node_id) = get_number_property(scope, args.holder(), NODE_ID_KEY) else {
         return;
     };
     let Some(text) = value_to_string(scope, value) else {
@@ -621,7 +643,7 @@ fn text_content_setter(
 }
 
 fn create_element_callback(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     mut rv: v8::ReturnValue,
 ) {
@@ -634,7 +656,7 @@ fn create_element_callback(
 }
 
 fn query_selector_callback(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     mut rv: v8::ReturnValue,
 ) {
@@ -656,7 +678,7 @@ fn query_selector_callback(
 }
 
 fn append_child_callback(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     mut rv: v8::ReturnValue,
 ) {
@@ -680,7 +702,7 @@ fn append_child_callback(
 }
 
 fn remove_child_callback(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     mut rv: v8::ReturnValue,
 ) {
@@ -704,7 +726,7 @@ fn remove_child_callback(
 }
 
 fn set_attribute_callback(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     _rv: v8::ReturnValue,
 ) {
@@ -722,7 +744,7 @@ fn set_attribute_callback(
 }
 
 fn get_attribute_callback(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     mut rv: v8::ReturnValue,
 ) {
@@ -750,7 +772,7 @@ fn get_attribute_callback(
 }
 
 fn add_event_listener_callback(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     _rv: v8::ReturnValue,
 ) {
@@ -773,7 +795,7 @@ fn add_event_listener_callback(
 }
 
 fn get_storage<'a>(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     this: v8::Local<v8::Object>,
 ) -> &'a Arc<RwLock<StorageApi>> {
     let data = get_context_data(scope);
@@ -786,7 +808,7 @@ fn get_storage<'a>(
 }
 
 fn storage_get_item(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     mut rv: v8::ReturnValue,
 ) {
@@ -805,7 +827,7 @@ fn storage_get_item(
 }
 
 fn storage_set_item(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     _rv: v8::ReturnValue,
 ) {
@@ -818,7 +840,7 @@ fn storage_set_item(
 }
 
 fn storage_remove_item(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     _rv: v8::ReturnValue,
 ) {
@@ -830,7 +852,7 @@ fn storage_remove_item(
 }
 
 fn storage_clear(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     _rv: v8::ReturnValue,
 ) {
@@ -843,7 +865,7 @@ fn storage_clear(
 // --- MutationObserver ---
 
 fn mutation_observer_constructor(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     mut rv: v8::ReturnValue,
 ) {
@@ -876,7 +898,7 @@ fn mutation_observer_constructor(
 }
 
 fn mutation_observer_observe(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     _rv: v8::ReturnValue,
 ) {
@@ -901,7 +923,7 @@ fn mutation_observer_observe(
 }
 
 fn mutation_observer_disconnect(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     _rv: v8::ReturnValue,
 ) {
@@ -915,7 +937,7 @@ fn mutation_observer_disconnect(
 }
 
 fn mutation_observer_take_records(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     mut rv: v8::ReturnValue,
 ) {
@@ -946,7 +968,7 @@ fn mutation_observer_take_records(
 // --- IntersectionObserver ---
 
 fn intersection_observer_constructor(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     mut rv: v8::ReturnValue,
 ) {
@@ -971,7 +993,8 @@ fn intersection_observer_constructor(
 
     let observe_fn = v8::Function::new(scope, intersection_observer_observe).expect("observe");
     set_property(scope, object, "observe", observe_fn.into());
-    let unobserve_fn = v8::Function::new(scope, intersection_observer_unobserve).expect("unobserve");
+    let unobserve_fn =
+        v8::Function::new(scope, intersection_observer_unobserve).expect("unobserve");
     set_property(scope, object, "unobserve", unobserve_fn.into());
     let disconnect_fn =
         v8::Function::new(scope, intersection_observer_disconnect).expect("disconnect");
@@ -981,7 +1004,7 @@ fn intersection_observer_constructor(
 }
 
 fn intersection_observer_observe(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     _rv: v8::ReturnValue,
 ) {
@@ -1006,7 +1029,7 @@ fn intersection_observer_observe(
 }
 
 fn intersection_observer_unobserve(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     _rv: v8::ReturnValue,
 ) {
@@ -1029,7 +1052,7 @@ fn intersection_observer_unobserve(
 }
 
 fn intersection_observer_disconnect(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     _rv: v8::ReturnValue,
 ) {
@@ -1045,7 +1068,7 @@ fn intersection_observer_disconnect(
 // --- Canvas 2D ---
 
 fn canvas_get_context_callback(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     mut rv: v8::ReturnValue,
 ) {
@@ -1091,12 +1114,12 @@ fn canvas_get_context_callback(
     rv.set(ctx.into());
 }
 
-fn canvas_ctx_id(scope: &mut v8::HandleScope, this: v8::Local<v8::Object>) -> Option<u64> {
+fn canvas_ctx_id(scope: &mut v8::PinScope, this: v8::Local<v8::Object>) -> Option<u64> {
     get_number_property(scope, this, CANVAS_CTX_ID_KEY)
 }
 
 fn canvas_fill_rect(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     _rv: v8::ReturnValue,
 ) {
@@ -1107,41 +1130,53 @@ fn canvas_fill_rect(
     let _y = args.get(1).number_value(scope).unwrap_or(0.0);
     let _w = args.get(2).number_value(scope).unwrap_or(0.0);
     let _h = args.get(3).number_value(scope).unwrap_or(0.0);
-    if let Some(ctx) = get_context_data(scope).canvas_contexts.write().get_mut(&ctx_id) {
+    if let Some(ctx) = get_context_data(scope)
+        .canvas_contexts
+        .write()
+        .get_mut(&ctx_id)
+    {
         ctx.path.clear();
         let _ = (ctx.node_id, _x, _y, _w, _h);
     }
 }
 
 fn canvas_clear_rect(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     _rv: v8::ReturnValue,
 ) {
     let Some(ctx_id) = canvas_ctx_id(scope, args.this()) else {
         return;
     };
-    if let Some(ctx) = get_context_data(scope).canvas_contexts.write().get_mut(&ctx_id) {
+    if let Some(ctx) = get_context_data(scope)
+        .canvas_contexts
+        .write()
+        .get_mut(&ctx_id)
+    {
         ctx.path.clear();
     }
     let _ = args;
 }
 
 fn canvas_begin_path(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     _rv: v8::ReturnValue,
 ) {
     let Some(ctx_id) = canvas_ctx_id(scope, args.this()) else {
         return;
     };
-    if let Some(ctx) = get_context_data(scope).canvas_contexts.write().get_mut(&ctx_id) {
+    if let Some(ctx) = get_context_data(scope)
+        .canvas_contexts
+        .write()
+        .get_mut(&ctx_id)
+    {
         ctx.path.clear();
     }
 }
 
 fn canvas_line_to(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     _rv: v8::ReturnValue,
 ) {
@@ -1150,16 +1185,16 @@ fn canvas_line_to(
     };
     let x = args.get(0).number_value(scope).unwrap_or(0.0);
     let y = args.get(1).number_value(scope).unwrap_or(0.0);
-    if let Some(ctx) = get_context_data(scope).canvas_contexts.write().get_mut(&ctx_id) {
+    if let Some(ctx) = get_context_data(scope)
+        .canvas_contexts
+        .write()
+        .get_mut(&ctx_id)
+    {
         ctx.path.push(CanvasPathOp::LineTo(x, y));
     }
 }
 
-fn canvas_arc(
-    scope: &mut v8::HandleScope,
-    args: v8::FunctionCallbackArguments,
-    _rv: v8::ReturnValue,
-) {
+fn canvas_arc(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _rv: v8::ReturnValue) {
     let Some(ctx_id) = canvas_ctx_id(scope, args.this()) else {
         return;
     };
@@ -1169,13 +1204,17 @@ fn canvas_arc(
     let start = args.get(3).number_value(scope).unwrap_or(0.0);
     let end = args.get(4).number_value(scope).unwrap_or(0.0);
     let ccw = args.get(5).boolean_value(scope);
-    if let Some(ctx) = get_context_data(scope).canvas_contexts.write().get_mut(&ctx_id) {
+    if let Some(ctx) = get_context_data(scope)
+        .canvas_contexts
+        .write()
+        .get_mut(&ctx_id)
+    {
         ctx.path.push(CanvasPathOp::Arc(x, y, r, start, end, ccw));
     }
 }
 
 fn canvas_fill(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     _rv: v8::ReturnValue,
 ) {
@@ -1183,13 +1222,17 @@ fn canvas_fill(
     let Some(ctx_id) = canvas_ctx_id(scope, args.this()) else {
         return;
     };
-    if let Some(ctx) = get_context_data(scope).canvas_contexts.write().get_mut(&ctx_id) {
+    if let Some(ctx) = get_context_data(scope)
+        .canvas_contexts
+        .write()
+        .get_mut(&ctx_id)
+    {
         ctx.path.clear();
     }
 }
 
 fn canvas_stroke(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     _rv: v8::ReturnValue,
 ) {
@@ -1197,18 +1240,22 @@ fn canvas_stroke(
     let Some(ctx_id) = canvas_ctx_id(scope, args.this()) else {
         return;
     };
-    if let Some(ctx) = get_context_data(scope).canvas_contexts.write().get_mut(&ctx_id) {
+    if let Some(ctx) = get_context_data(scope)
+        .canvas_contexts
+        .write()
+        .get_mut(&ctx_id)
+    {
         ctx.path.clear();
     }
 }
 
 fn input_value_getter(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     _name: v8::Local<v8::Name>,
     args: v8::PropertyCallbackArguments,
     mut rv: v8::ReturnValue,
 ) {
-    let Some(node_id) = get_number_property(scope, args.this(), NODE_ID_KEY) else {
+    let Some(node_id) = get_number_property(scope, args.holder(), NODE_ID_KEY) else {
         return;
     };
     let value = {
@@ -1225,12 +1272,13 @@ fn input_value_getter(
 }
 
 fn input_value_setter(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     _name: v8::Local<v8::Name>,
     value: v8::Local<v8::Value>,
     args: v8::PropertyCallbackArguments,
+    _rv: v8::ReturnValue<()>,
 ) {
-    let Some(node_id) = get_number_property(scope, args.this(), NODE_ID_KEY) else {
+    let Some(node_id) = get_number_property(scope, args.holder(), NODE_ID_KEY) else {
         return;
     };
     let text = value_to_string(scope, value).unwrap_or_default();
@@ -1243,7 +1291,7 @@ fn input_value_setter(
 // --- IndexedDB ---
 
 fn indexeddb_open_callback(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     mut rv: v8::ReturnValue,
 ) {
@@ -1291,7 +1339,8 @@ fn indexeddb_open_callback(
             set_property(scope, db_obj, IDB_DB_NAME_KEY, db_name_val.into());
         }
 
-        let transaction_fn = v8::Function::new(scope, idb_transaction_callback).expect("transaction");
+        let transaction_fn =
+            v8::Function::new(scope, idb_transaction_callback).expect("transaction");
         set_property(scope, db_obj, "transaction", transaction_fn.into());
         let create_store_fn =
             v8::Function::new(scope, idb_create_object_store_callback).expect("createObjectStore");
@@ -1304,7 +1353,7 @@ fn indexeddb_open_callback(
 }
 
 fn get_object_string_property(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     object: v8::Local<v8::Object>,
     name: &str,
 ) -> Option<String> {
@@ -1314,7 +1363,7 @@ fn get_object_string_property(
 }
 
 fn set_object_string_property<'s>(
-    scope: &mut v8::HandleScope<'s>,
+    scope: &mut v8::PinScope<'s, '_>,
     object: v8::Local<v8::Object>,
     name: &str,
     value: &str,
@@ -1325,7 +1374,7 @@ fn set_object_string_property<'s>(
 }
 
 fn idb_transaction_callback(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     mut rv: v8::ReturnValue,
 ) {
@@ -1344,7 +1393,7 @@ fn idb_transaction_callback(
 }
 
 fn idb_object_store_callback(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     mut rv: v8::ReturnValue,
 ) {
@@ -1365,7 +1414,7 @@ fn idb_object_store_callback(
 }
 
 fn idb_create_object_store_callback(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     mut rv: v8::ReturnValue,
 ) {
@@ -1393,7 +1442,7 @@ fn idb_create_object_store_callback(
     rv.set(store.into());
 }
 
-fn js_value_to_json(scope: &mut v8::HandleScope, value: v8::Local<v8::Value>) -> JsonValue {
+fn js_value_to_json(scope: &mut v8::PinScope, value: v8::Local<v8::Value>) -> JsonValue {
     if value.is_undefined() || value.is_null() {
         JsonValue::Null
     } else if value.is_boolean() {
@@ -1408,10 +1457,7 @@ fn js_value_to_json(scope: &mut v8::HandleScope, value: v8::Local<v8::Value>) ->
     }
 }
 
-fn json_to_v8<'s>(
-    scope: &mut v8::HandleScope<'s>,
-    value: &JsonValue,
-) -> v8::Local<'s, v8::Value> {
+fn json_to_v8<'s>(scope: &mut v8::PinScope<'s, '_>, value: &JsonValue) -> v8::Local<'s, v8::Value> {
     match value {
         JsonValue::Null => v8::null(scope).into(),
         JsonValue::Bool(b) => v8::Boolean::new(scope, *b).into(),
@@ -1438,14 +1484,15 @@ fn json_to_v8<'s>(
     }
 }
 
-fn idb_store_names(scope: &mut v8::HandleScope, this: v8::Local<v8::Object>) -> (String, String) {
+fn idb_store_names(scope: &mut v8::PinScope, this: v8::Local<v8::Object>) -> (String, String) {
     let db_name = get_object_string_property(scope, this, IDB_DB_NAME_KEY).unwrap_or_default();
-    let store_name = get_object_string_property(scope, this, IDB_STORE_NAME_KEY).unwrap_or_default();
+    let store_name =
+        get_object_string_property(scope, this, IDB_STORE_NAME_KEY).unwrap_or_default();
     (db_name, store_name)
 }
 
 fn idb_put_callback(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     mut rv: v8::ReturnValue,
 ) {
@@ -1463,17 +1510,18 @@ fn idb_put_callback(
             Err(_) => JsonValue::String(value_to_string(scope, args.get(0)).unwrap_or_default()),
         }
     };
-    let result = get_context_data(scope)
-        .indexeddb
-        .write()
-        .put(&db_name, &store_name, key.clone(), value);
+    let result =
+        get_context_data(scope)
+            .indexeddb
+            .write()
+            .put(&db_name, &store_name, key.clone(), value);
     if result.is_ok() {
         rv.set(json_to_v8(scope, &key));
     }
 }
 
 fn idb_get_callback(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     mut rv: v8::ReturnValue,
 ) {
@@ -1490,7 +1538,7 @@ fn idb_get_callback(
 }
 
 fn idb_delete_callback(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     _rv: v8::ReturnValue,
 ) {
@@ -1503,12 +1551,17 @@ fn idb_delete_callback(
 }
 
 fn idb_get_all_callback(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     mut rv: v8::ReturnValue,
 ) {
     let (db_name, store_name) = idb_store_names(scope, args.this());
-    let range = KeyRange::bound(JsonValue::Null, JsonValue::String("\u{10FFFF}".into()), false, false);
+    let range = KeyRange::bound(
+        JsonValue::Null,
+        JsonValue::String("\u{10FFFF}".into()),
+        false,
+        false,
+    );
     let results = get_context_data(scope)
         .indexeddb
         .read()
@@ -1525,12 +1578,15 @@ fn idb_get_all_callback(
 // --- WebSocket ---
 
 fn websocket_constructor(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     mut rv: v8::ReturnValue,
 ) {
     let url = value_to_string(scope, args.get(0)).unwrap_or_default();
-    let conn = get_context_data(scope).websocket_manager.write().create(&url);
+    let conn = get_context_data(scope)
+        .websocket_manager
+        .write()
+        .create(&url);
     let _ = conn.connect();
     let id = conn.id();
 
@@ -1560,12 +1616,12 @@ fn websocket_ready_state(conn: &WebSocketConnection) -> i32 {
     }
 }
 
-fn websocket_by_id(scope: &mut v8::HandleScope, id: u64) -> Option<WebSocketConnection> {
+fn websocket_by_id(scope: &mut v8::PinScope, id: u64) -> Option<WebSocketConnection> {
     get_context_data(scope).websocket_manager.read().get(id)
 }
 
 fn websocket_send_callback(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     _rv: v8::ReturnValue,
 ) {
@@ -1580,7 +1636,7 @@ fn websocket_send_callback(
 }
 
 fn websocket_close_callback(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     _rv: v8::ReturnValue,
 ) {
@@ -1598,7 +1654,7 @@ fn websocket_close_callback(
 // --- Worker ---
 
 fn worker_constructor(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     mut rv: v8::ReturnValue,
 ) {
@@ -1610,9 +1666,11 @@ fn worker_constructor(
             let worker_obj = v8::Object::new(scope);
             set_number_property(scope, worker_obj, WORKER_ID_KEY, id);
 
-            let post_message_fn = v8::Function::new(scope, worker_post_message_callback).expect("postMessage");
+            let post_message_fn =
+                v8::Function::new(scope, worker_post_message_callback).expect("postMessage");
             set_property(scope, worker_obj, "postMessage", post_message_fn.into());
-            let terminate_fn = v8::Function::new(scope, worker_terminate_callback).expect("terminate");
+            let terminate_fn =
+                v8::Function::new(scope, worker_terminate_callback).expect("terminate");
             set_property(scope, worker_obj, "terminate", terminate_fn.into());
 
             get_context_data(scope).workers.write().insert(id, worker);
@@ -1623,7 +1681,7 @@ fn worker_constructor(
 }
 
 fn worker_post_message_callback(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     _rv: v8::ReturnValue,
 ) {
@@ -1637,7 +1695,7 @@ fn worker_post_message_callback(
 }
 
 fn worker_terminate_callback(
-    scope: &mut v8::HandleScope,
+    scope: &mut v8::PinScope,
     args: v8::FunctionCallbackArguments,
     _rv: v8::ReturnValue,
 ) {
@@ -1649,7 +1707,7 @@ fn worker_terminate_callback(
     }
 }
 
-pub(crate) fn dispatch_event(scope: &mut v8::HandleScope, event: &DomEvent) -> usize {
+pub(crate) fn dispatch_event(scope: &mut v8::PinScope, event: &DomEvent) -> usize {
     let callbacks = {
         let data = get_context_data(scope);
         data.event_listeners
@@ -1675,7 +1733,7 @@ pub(crate) fn dispatch_event(scope: &mut v8::HandleScope, event: &DomEvent) -> u
 }
 
 fn create_event_object<'s>(
-    scope: &mut v8::HandleScope<'s>,
+    scope: &mut v8::PinScope<'s, '_>,
     event: &DomEvent,
 ) -> v8::Local<'s, v8::Object> {
     let object = v8::Object::new(scope);
@@ -1711,7 +1769,7 @@ fn create_event_object<'s>(
     object
 }
 
-pub(crate) fn get_context_data(scope: &mut v8::HandleScope) -> &'static V8ContextData {
+pub(crate) fn get_context_data(scope: &mut v8::PinScope) -> &'static V8ContextData {
     let ptr = context_data_ptr(scope).expect("V8 context data should be installed");
     // SAFETY: `ptr` is owned by the current V8 context and freed by `take_context_data`.
     unsafe { ptr.as_ref() }
@@ -1781,7 +1839,7 @@ mod tests {
     fn test_take_context_data() {
         crate::js::engine::init_v8();
         let mut isolate = v8::Isolate::new(v8::CreateParams::default());
-        let mut handle_scope = v8::HandleScope::new(&mut isolate);
+        v8::scope!(let handle_scope, &mut isolate);
 
         let dom_tree = Arc::new(RwLock::new(DomTree::new()));
         let console_api = Arc::new(RwLock::new(ConsoleApi::new()));
@@ -1802,8 +1860,8 @@ mod tests {
             websocket_manager,
         );
 
-        let context = initialize_context(&mut handle_scope, data);
-        let mut context_scope = v8::ContextScope::new(&mut handle_scope, context);
+        let context = initialize_context(handle_scope, data);
+        let mut context_scope = v8::ContextScope::new(handle_scope, context);
 
         let taken_data = take_context_data(&mut context_scope);
         assert!(taken_data.is_some());
@@ -1817,7 +1875,7 @@ mod tests {
     fn test_get_context_data_success() {
         crate::js::engine::init_v8();
         let mut isolate = v8::Isolate::new(v8::CreateParams::default());
-        let scope = &mut v8::HandleScope::new(&mut isolate);
+        v8::scope!(let scope, &mut isolate);
 
         let context_data = create_test_context_data();
         let context = initialize_context(scope, context_data);
@@ -1833,7 +1891,7 @@ mod tests {
     fn test_initialize_context() {
         crate::js::engine::init_v8();
         let mut isolate = v8::Isolate::new(v8::CreateParams::default());
-        let scope = &mut v8::HandleScope::new(&mut isolate);
+        v8::scope!(let scope, &mut isolate);
 
         let data = create_test_context_data();
         let context = initialize_context(scope, data);
@@ -1859,7 +1917,11 @@ mod tests {
         for prop_name in properties {
             let key = v8::String::new(scope, prop_name).unwrap();
             let val = global.get(scope, key.into()).unwrap();
-            assert!(!val.is_undefined(), "Property {} should be bound", prop_name);
+            assert!(
+                !val.is_undefined(),
+                "Property {} should be bound",
+                prop_name
+            );
         }
 
         // Verify we can get the context data back
@@ -1875,9 +1937,9 @@ mod tests {
     fn test_get_context_data_missing() {
         crate::js::engine::init_v8();
         let mut isolate = v8::Isolate::new(v8::CreateParams::default());
-        let scope = &mut v8::HandleScope::new(&mut isolate);
+        v8::scope!(let scope, &mut isolate);
 
-        let context = v8::Context::new(scope);
+        let context = v8::Context::new(scope, Default::default());
         let scope = &mut v8::ContextScope::new(scope, context);
 
         let _ = get_context_data(scope);

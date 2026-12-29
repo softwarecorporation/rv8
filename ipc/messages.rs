@@ -27,7 +27,7 @@ pub struct ContentScriptInjection {
 /// Messages from renderer to browser process
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum BrowserMessage {
-    /// Request navigation to URL
+    /// The renderer committed this URL, including redirects and history updates.
     Navigate { tab_id: u64, url: String },
     /// Document title changed
     TitleChanged { tab_id: u64, title: String },
@@ -51,6 +51,8 @@ pub enum BrowserMessage {
     CloseTab { tab_id: u64 },
     /// Renderer process exited or crashed
     RendererCrashed { tab_id: u64 },
+    /// All frames sent before this pause precede this message on the channel.
+    FrameDeliveryPaused { tab_id: u64 },
 }
 
 /// Messages from browser to renderer process
@@ -76,6 +78,10 @@ pub enum RendererMessage {
     InjectContentScripts { scripts: Vec<ContentScriptInjection> },
     /// Shutdown renderer
     Shutdown,
+    /// The browser consumed or discarded the frame.
+    FrameConsumed { id: u64 },
+    /// Control pixel transport independently of page execution and audio.
+    SetFrameDelivery(bool),
 }
 
 /// Messages to/from GPU process

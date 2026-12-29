@@ -23,9 +23,28 @@ pub(crate) fn init_v8() {
 
 /// V8 JavaScript engine
 pub struct JsEngine {
-    pub(crate) isolate: v8::OwnedIsolate,
-    pub(crate) context: v8::Global<v8::Context>,
+    context: v8::Global<v8::Context>,
+    isolate: v8::OwnedIsolate,
     cdp: CdpSessionState,
+}
+
+// Multiple engines can share a thread. V8 requires the isolate whose context
+// we enter to be current, even if a different engine was created more recently.
+struct EnteredIsolate<'a>(&'a mut v8::OwnedIsolate);
+
+impl<'a> EnteredIsolate<'a> {
+    fn new(isolate: &'a mut v8::OwnedIsolate) -> Self {
+        // SAFETY: OwnedIsolate is thread-bound and the guard pairs this entry with exit.
+        unsafe { isolate.enter() };
+        Self(isolate)
+    }
+}
+
+impl Drop for EnteredIsolate<'_> {
+    fn drop(&mut self) {
+        // SAFETY: scopes nested inside this guard have already been dropped.
+        unsafe { self.0.exit() };
+    }
 }
 
 impl JsEngine {
@@ -37,21 +56,25 @@ impl JsEngine {
         info!("Created new V8 isolate");
 
         let context = {
-            let handle_scope = &mut v8::HandleScope::new(&mut isolate);
-            let context = v8::Context::new(handle_scope);
+            v8::scope!(let handle_scope, &mut isolate);
+            let context = v8::Context::new(handle_scope, Default::default());
             v8::Global::new(handle_scope, context)
         };
 
-        Ok(JsEngine {
+        let engine = JsEngine {
             isolate,
             context,
             cdp: CdpSessionState::new(),
-        })
+        };
+        // SAFETY: Isolate::new entered this isolate; no scopes remain open.
+        unsafe { engine.isolate.exit() };
+        Ok(engine)
     }
 
     /// Initialize the engine with DOM and Web APIs
     pub fn initialize(&mut self, data: V8ContextData) {
-        let handle_scope = &mut v8::HandleScope::new(&mut self.isolate);
+        let entered = EnteredIsolate::new(&mut self.isolate);
+        v8::scope!(let handle_scope, &mut *entered.0);
 
         {
             let old_context = v8::Local::new(handle_scope, &self.context);
@@ -66,7 +89,8 @@ impl JsEngine {
 
     /// Execute JavaScript code and return result
     pub fn execute(&mut self, script: &str) -> Result<super::JsValue, String> {
-        let handle_scope = &mut v8::HandleScope::new(&mut self.isolate);
+        let entered = EnteredIsolate::new(&mut self.isolate);
+        v8::scope!(let handle_scope, &mut *entered.0);
         let context = v8::Local::new(handle_scope, &self.context);
         let scope = &mut v8::ContextScope::new(handle_scope, context);
 
@@ -89,7 +113,8 @@ impl JsEngine {
 
     /// Execute JavaScript and return as string
     pub fn execute_to_string(&mut self, script: &str) -> Result<String, String> {
-        let handle_scope = &mut v8::HandleScope::new(&mut self.isolate);
+        let entered = EnteredIsolate::new(&mut self.isolate);
+        v8::scope!(let handle_scope, &mut *entered.0);
         let context = v8::Local::new(handle_scope, &self.context);
         let scope = &mut v8::ContextScope::new(handle_scope, context);
 
@@ -111,32 +136,39 @@ impl JsEngine {
 
     /// Perform microtask checkpoint
     pub fn perform_microtask_checkpoint(&mut self) {
-        self.isolate.perform_microtask_checkpoint();
+        EnteredIsolate::new(&mut self.isolate)
+            .0
+            .perform_microtask_checkpoint();
     }
 
     /// Call a timer callback by ID
     pub fn call_timer_callback(&mut self, timer_id: u64) {
-        let handle_scope = &mut v8::HandleScope::new(&mut self.isolate);
+        let entered = EnteredIsolate::new(&mut self.isolate);
+        v8::scope!(let handle_scope, &mut *entered.0);
         let context = v8::Local::new(handle_scope, &self.context);
         let scope = &mut v8::ContextScope::new(handle_scope, context);
 
         let data = crate::js::bindings::get_context_data(scope);
 
-        let callback_global = {
-            let callbacks = data.timer_callbacks.read();
-            callbacks.get(&timer_id).cloned()
+        let callback = {
+            let mut callbacks = data.timer_callbacks.write();
+            let Some(global) = callbacks.get(&timer_id) else {
+                return;
+            };
+            let callback = v8::Local::new(scope, global);
+            if !data.timer_manager.read().is_interval(timer_id) {
+                callbacks.remove(&timer_id);
+            }
+            callback
         };
-
-        if let Some(callback_global) = callback_global {
-            let callback: v8::Local<v8::Function> = v8::Local::new(scope, callback_global);
-            let recv = context.global(scope).into();
-            callback.call(scope, recv, &[]);
-        }
+        let recv = context.global(scope).into();
+        callback.call(scope, recv, &[]);
     }
 
     /// Dispatch a host event to V8 DOM listeners.
     pub fn dispatch_event(&mut self, event: &DomEvent) -> usize {
-        let handle_scope = &mut v8::HandleScope::new(&mut self.isolate);
+        let entered = EnteredIsolate::new(&mut self.isolate);
+        v8::scope!(let handle_scope, &mut *entered.0);
         let context = v8::Local::new(handle_scope, &self.context);
         let scope = &mut v8::ContextScope::new(handle_scope, context);
 
@@ -152,7 +184,7 @@ impl JsEngine {
     }
 
     /// Convert V8 value to our JsValue type
-    fn v8_to_js_value(scope: &mut v8::HandleScope, value: v8::Local<v8::Value>) -> super::JsValue {
+    fn v8_to_js_value(scope: &mut v8::PinScope, value: v8::Local<v8::Value>) -> super::JsValue {
         if value.is_undefined() {
             super::JsValue::Undefined
         } else if value.is_null() {
@@ -192,7 +224,9 @@ impl Default for JsEngine {
 
 impl Drop for JsEngine {
     fn drop(&mut self) {
-        let handle_scope = &mut v8::HandleScope::new(&mut self.isolate);
+        // SAFETY: OwnedIsolate::drop requires this isolate current and exits it.
+        unsafe { self.isolate.enter() };
+        v8::scope!(let handle_scope, &mut self.isolate);
         let context = v8::Local::new(handle_scope, &self.context);
         let scope = &mut v8::ContextScope::new(handle_scope, context);
         let _ = take_context_data(scope);
@@ -393,6 +427,7 @@ mod tests {
         let result1 = engine1.execute_to_string("isolated_var").unwrap();
         assert_eq!(result1, "42");
 
+        drop(engine1);
         let result2 = engine2.execute_to_string("typeof isolated_var");
         assert_eq!(result2.unwrap(), "undefined");
     }
@@ -468,8 +503,8 @@ mod tests {
     #[test]
     fn test_perform_microtask_checkpoint() {
         let mut engine = JsEngine::new().unwrap();
-        engine
-            .isolate
+        EnteredIsolate::new(&mut engine.isolate)
+            .0
             .set_microtasks_policy(v8::MicrotasksPolicy::Explicit);
 
         engine
@@ -597,7 +632,7 @@ mod tests {
         ));
 
         engine
-            .execute("var result = 0; var id = setTimeout(function() { result = 42; }, 10);")
+            .execute("var result = 0; var id = setTimeout(function() { result += 42; }, 10);")
             .unwrap();
 
         assert_eq!(engine.execute_to_string("result").unwrap(), "0");
@@ -611,6 +646,7 @@ mod tests {
         engine.call_timer_callback(timer_id);
         assert_eq!(engine.execute_to_string("result").unwrap(), "42");
 
+        engine.call_timer_callback(timer_id);
         engine.call_timer_callback(9999);
         assert_eq!(engine.execute_to_string("result").unwrap(), "42");
     }

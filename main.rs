@@ -49,9 +49,7 @@ fn main() {
     run_browser_process(initial_url);
 }
 
-// mod ui;
-
-/// Run the main browser process (UI, coordination)
+/// Coordinate tabs and renderer processes without a desktop window.
 fn run_browser_process(initial_url: &str) {
     info!("Starting browser process...");
 
@@ -80,9 +78,6 @@ fn run_browser_process(initial_url: &str) {
         });
     });
 
-    // GPUI integration disabled due to dependency conflict (core-graphics)
-    // ui::run_app(gpui::App::new());
-    info!("GPUI disabled. Browser process running in appliance mode.");
     std::thread::park();
 
     info!("Browser process terminated");
@@ -98,6 +93,11 @@ fn run_renderer_process(args: &[String]) {
         .find(|a| a.starts_with("--channel-id="))
         .map(|a| a.strip_prefix("--channel-id=").unwrap())
         .expect("Renderer process requires --channel-id");
+    let tab_id = args
+        .iter()
+        .find_map(|arg| arg.strip_prefix("--tab-id="))
+        .and_then(|id| id.parse().ok())
+        .expect("Renderer process requires a numeric --tab-id");
 
     info!("Renderer process connecting to channel: {}", channel_id);
 
@@ -122,6 +122,15 @@ fn run_renderer_process(args: &[String]) {
         bootstrap_tx
             .send(tx_to_me)
             .expect("Failed to send sender to browser");
+
+        // Managed renderers inherit a private socket on stdin. Signal only after
+        // both the connection and the first message are queued for accept().
+        #[cfg(unix)]
+        if args.iter().any(|arg| arg == "--bootstrap-ready-stdin")
+            && nix::unistd::write(0, &[1]) != Ok(1)
+        {
+            return;
+        }
 
         // Wait for init message which contains the sender to browser
         let mut browser_tx_opt = None;
@@ -161,8 +170,7 @@ fn run_renderer_process(args: &[String]) {
             ..Default::default()
         };
 
-        use std::process;
-        let mut renderer = renderer::RendererProcess::new(process::id() as u64, browser_tx, config)
+        let mut renderer = renderer::RendererProcess::new(tab_id, browser_tx, config)
             .await
             .expect("Failed to create renderer process");
 

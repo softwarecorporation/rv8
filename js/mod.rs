@@ -13,6 +13,8 @@ pub mod soliloquy;
 mod value;
 
 #[cfg(feature = "rv8-v8")]
+pub(crate) use engine::init_v8;
+#[cfg(feature = "rv8-v8")]
 pub use engine::JsEngine;
 #[cfg(feature = "rv8-v8")]
 pub use inspector::{CdpSession, CdpSessionState};
