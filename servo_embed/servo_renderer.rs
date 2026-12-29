@@ -603,7 +603,8 @@ impl ServoRenderer {
         self.wait_for_navigation()
     }
 
-    pub(super) fn document_ready(&self) -> bool {
+    // Painting can start at HeadParsed, but extensions need the final URL.
+    pub(super) fn can_inject(&self) -> bool {
         self.load_complete.load(Ordering::Relaxed)
             && !self.delegate.url_changed.get()
             && self.page_unavailable().is_none()

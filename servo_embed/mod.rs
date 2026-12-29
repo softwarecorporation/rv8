@@ -324,10 +324,10 @@ impl ServoEmbedder {
         }
     }
 
-    pub(crate) fn document_ready(&self) -> bool {
+    pub(crate) fn can_inject(&self) -> bool {
         #[cfg(feature = "servo-render")]
         if let Some(servo) = &self.servo {
-            return servo.document_ready();
+            return servo.can_inject();
         }
         !self.loading && !self.current_url.is_empty()
     }
@@ -335,7 +335,7 @@ impl ServoEmbedder {
     /// Inject content scripts: first CSS as <style> elements, then each JS source.
     pub async fn inject_content_scripts(&mut self, scripts: Vec<ContentScriptInjection>) {
         for inj in scripts {
-            if !self.document_ready() {
+            if !self.can_inject() {
                 return;
             }
             if !inj.css.is_empty() {
@@ -349,7 +349,7 @@ impl ServoEmbedder {
                 }
             }
             for src in &inj.js {
-                if !self.document_ready() {
+                if !self.can_inject() {
                     return;
                 }
                 if let Err(e) = self.execute_script(src).await {

@@ -154,7 +154,7 @@ impl RendererProcess {
     }
 
     fn is_current_document(&self, document_id: u64) -> bool {
-        document_id != 0 && document_id == self.document_id && self.embedder.document_ready()
+        document_id != 0 && document_id == self.document_id && self.embedder.can_inject()
     }
 
     fn report_url(&mut self) {
