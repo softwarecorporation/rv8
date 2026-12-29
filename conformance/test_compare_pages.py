@@ -80,9 +80,9 @@ def run_page(key, warmup, measurement, *, page=PAGE, truncate_source=False):
     # source transfer, freshness check, decoder and measured-time selection.
     driver = SimpleNamespace(chromium=None, webkit=None, firefox=None)
     extra = {k: v for k, v in pages.EXTRA_JS.items() if k == key}
-    with (patch.multiple(pages.compare, rv8=session, reference=session, ladybird=session),
+    with (patch.multiple(pages.compare, rv8=session, reference=session, ladybird=session,
+                         balanced_order=lambda items, _: [k for k in ('rv8', key) if k in items]),
           patch.multiple(pages, sync_playwright=lambda: nullcontext(driver), EXTRA_JS=extra,
-                         order=lambda items, _: [k for k in ('rv8', key) if k in items],
                          time=SimpleNamespace(time_ns=lambda: 17, sleep=lambda _: None),
                          os=SimpleNamespace(cpu_count=lambda: 1, getloadavg=lambda: (0,)),
                          subprocess=SimpleNamespace(check_output=lambda *a, **kw: 'offline'),
