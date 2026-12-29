@@ -52,15 +52,9 @@ const SHIM: &str = r#"
     function makeScripting() {
         return {
             executeScript: function(injection) {
-                var arg;
-                if (typeof injection === 'string') {
-                    arg = injection;
-                } else if (injection && typeof injection.func === 'function') {
-                    arg = { code: '(' + injection.func.toString() + ')();' };
-                } else if (injection && typeof injection.code === 'string') {
-                    arg = { code: injection.code };
-                } else {
-                    arg = injection;
+                var arg = injection;
+                if (injection && typeof injection.func === 'function') {
+                    arg = { target: injection.target, code: '(' + injection.func.toString() + ')();' };
                 }
                 return rv8_api('scripting', 'executeScript', [arg]);
             }
@@ -258,35 +252,25 @@ fn handle_api(
         Err(_) => Vec::new(),
     };
     let req = ApiRequest::new(namespace, method, state.extension_id.clone()).with_args(args);
-    let out = match runtime.call_api(req) {
-        Ok(value) => serde_json::to_string(&value).unwrap_or_default(),
-        Err(e) => e,
-    };
+    // Keep the bridge's local execution semantics; do not send this code to
+    // the browser tab driver. The manifest and target checks still apply.
+    let out = if namespace == "scripting" && method == "executeScript" {
+        crate::extensions::api::check_permissions(&runtime, &req)
+            .map(|_| execute_script_locally(scope, req))
+    } else {
+        runtime
+            .call_api(req)
+            .map(|value| serde_json::to_string(&value).unwrap_or_default())
+    }
+    .unwrap_or_else(|error| error);
     if let Some(s) = v8::String::new(scope, &out) {
         rv.set(s.into());
     }
 }
 
-fn handle_scripting(
-    scope: &v8::PinScope,
-    state: &BridgeState,
-    method: &str,
-    args_json: &str,
-    rv: &mut v8::ReturnValue,
-) {
-    if method != "executeScript" {
-        handle_api(scope, state, "scripting", method, args_json, rv);
-        return;
-    }
-    let parsed = serde_json::from_str::<Value>(args_json).unwrap_or(Value::Null);
-    let code = parsed
-        .as_array()
-        .and_then(|a| a.first())
-        .cloned()
-        .unwrap_or(Value::Null);
-    let code_str = match code {
-        Value::String(s) => s,
-        Value::Object(mut o) => {
+fn execute_script_locally(scope: &v8::PinScope, req: ApiRequest) -> String {
+    let code_str = match req.args.into_iter().next() {
+        Some(Value::Object(mut o)) => {
             if let Some(Value::String(s)) = o.remove("code") {
                 s
             } else if let Some(Value::String(s)) = o.remove("func") {
@@ -306,10 +290,7 @@ fn handle_scripting(
             .and_then(|v| v8_value_to_json_string(scope, v))
             .unwrap_or_else(|| "null".into())
     };
-    let out = format!("[{{\"result\":{}}}]", result_json);
-    if let Some(s) = v8::String::new(scope, &out) {
-        rv.set(s.into());
-    }
+    format!("[{{\"result\":{}}}]", result_json)
 }
 
 fn handle_runtime(
@@ -372,7 +353,6 @@ fn extension_api_callback(
 
     match namespace.as_str() {
         "runtime" => handle_runtime(scope, &args, &state, &method, &args_json, &mut rv),
-        "scripting" => handle_scripting(scope, &state, &method, &args_json, &mut rv),
         _ => handle_api(scope, &state, &namespace, &method, &args_json, &mut rv),
     }
 }
@@ -419,6 +399,47 @@ fn background_listener_can_remove_itself_during_dispatch() {
         chrome.runtime.onMessage.addListener(once);
         if (browser.runtime.sendMessage('!') !== 'test!') throw Error('missing reply');
         if (chrome.runtime.sendMessage('!') !== undefined) throw Error('stale listener');
+    "#,
+    )
+    .unwrap();
+}
+
+#[cfg(all(test, feature = "rv8-v8"))]
+#[test]
+fn background_scripting_checks_the_target_before_local_execution() {
+    use std::sync::Arc;
+
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("manifest.json"),
+        r#"{"manifest_version":3,"name":"P","version":"1.0",
+            "permissions":["scripting"],"host_permissions":["https://example.com/*"]}"#,
+    )
+    .unwrap();
+    let runtime = Arc::new(ExtensionRuntime::new(dir.path().join("extensions")));
+    let id = runtime.load_from_dir(dir.path()).unwrap();
+    runtime.new_tab(1, "https://example.com/");
+    runtime.new_tab(2, "https://other.test/");
+
+    crate::js::init_v8();
+    let mut isolate = v8::Isolate::new(Default::default());
+    v8::scope!(let hs, &mut isolate);
+    let context = v8::Context::new(hs, Default::default());
+    let scope = &mut v8::ContextScope::new(hs, context);
+    install_bridge(scope, id, Arc::downgrade(&runtime)).unwrap();
+    run_script(
+        scope,
+        r#"
+        const target = {tabId: 1};
+        const result = chrome.scripting.executeScript({target, func: () => 42});
+        if (result[0].result !== 42) throw Error('missing result');
+        let denied = false;
+        try {
+            browser.scripting.executeScript({target: {tabId: 2}, code: 'globalThis.ran = true'});
+        } catch (error) {
+            denied = error.message.includes('host permission');
+        }
+        if (!denied || globalThis.ran) throw Error('expected denial before execution');
     "#,
     )
     .unwrap();
