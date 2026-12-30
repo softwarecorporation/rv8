@@ -631,14 +631,18 @@ order for editing parts of dates and times.
 The testdriver vendor hook sends clicks at WPT's hit-tested coordinates and
 forwards printable ASCII, Backspace, Delete, Tab and keypad Enter to the renderer. For
 `test_driver.Actions`, it accepts one mouse or one keyboard per sequence.
-Each mouse move can end with a primary button press and release. The driver
-resolves viewport coordinates or offsets from an element's visible center in
-the top document after the preceding move or click finishes.
+The mouse can move, press the primary button, make further instantaneous moves
+and release at the last position. The driver checks all destinations before
+sending input. It resolves viewport coordinates or offsets from an element's
+visible center in the top document again after each completed move or gesture.
+The initial move, press, held moves and release share one command, so the
+driver resolves their positions together. The browser decides whether those
+mouse events start a drag.
 The keyboard sends separate presses and releases to the current focus for
 lowercase ASCII letters, digits, space, arrows, Shift, ordinary or keypad Enter,
 Tab, Backspace and Delete. The hook rejects unsupported actions before sending
-any events, including drags, held keys at the end, shifted characters and ticks
-longer than one second. Reference browsers use Playwright
+any events, including non-primary buttons, unreleased buttons or keys,
+shifted characters and ticks longer than one second. Reference browsers use Playwright
 mouse and keyboard input. The hook queues requests in the main document, so a
 listener can request a new sequence before the previous key is released.
 A focused, same-origin child of the main document can queue keyboard input.
