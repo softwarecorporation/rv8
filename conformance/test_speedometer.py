@@ -73,16 +73,16 @@ class Comparison(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(RuntimeError):
                 sp.check_page({**teardown, **change}, URL, score=True)
 
-    def comparison(self, *options, score=False, failure=None):
+    def comparison(self, *options, score=False, failure=None, selection='all'):
         def run(engine, config, *_):
-            missing = engine == 'firefox' and failure
+            missing = engine in ('firefox', 'chrome') and failure
             return {'passed': missing != 'timeout'}, None if missing or not config.score else {'fixture': engine}
 
         with TemporaryDirectory() as tmp:
             output = Path(tmp) / 'out'
             driver = Path(tmp) / 'driver.py'
             driver.touch()
-            cmd = ['speedometer.py', 'all', '--archive', __file__, '--output', str(output),
+            cmd = ['speedometer.py', selection, '--archive', __file__, '--output', str(output),
                    '--renderer', __file__, '--renderer-sha256', '0' * 64, '--ladybird-driver', __file__, *options]
             if score:
                 cmd.append('--score')
@@ -110,6 +110,13 @@ class Comparison(unittest.TestCase):
             self.assertEqual(Counter(position), Counter(engines * 2))
         pairs = Counter(pair for run in rounds for pair in pairwise(run))
         self.assertEqual(pairs, Counter(list(permutations(engines, 2)) * 2))
+
+    def test_chrome_pairs_alternate_without_publishing_incomplete_pairs(self):
+        for i in range(1, 11):
+            report = self.comparison('--round', str(i), selection='rv8-chrome', score=True)
+            self.assertEqual(list(report['scores']), ['rv8', 'chrome'] if i % 2 else ['chrome', 'rv8'])
+        failed = self.comparison(selection='rv8-chrome', score=True, failure='missing export')
+        self.assertNotIn('scores', failed)
 
 
 if __name__ == '__main__':
