@@ -632,9 +632,9 @@ The testdriver vendor hook sends clicks at WPT's hit-tested coordinates and
 forwards printable ASCII, Backspace, Delete, Tab and keypad Enter to the renderer. For
 `test_driver.Actions`, it accepts one mouse or one keyboard per sequence.
 The mouse can move, press the primary button, make further instantaneous moves
-and release at the last position. The driver checks all destinations before
-sending input. It resolves viewport coordinates or offsets from an element's
-visible center in the top document again after each completed move or gesture.
+and release at the last position. The driver checks viewport coordinates and
+element references before sending input. It resolves offsets from an element's
+visible center just before each gesture, so a click can reveal the next target.
 The initial move, press, held moves and release share one command, so the
 driver resolves their positions together. The browser decides whether those
 mouse events start a drag.

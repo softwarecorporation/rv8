@@ -3103,8 +3103,9 @@ test_driver_internal.action_sequence = async (sources, context) => {
                     Object.keys(step).some(k => !['type','origin','x','y','duration'].includes(k)))
                     throw Error('Expected an instantaneous mouse move');
                 if (!held) batches.push([]);
-                // Preflight later batches too. An earlier click can move or detach their origins.
-                if (batches.length > 1) destination(step);
+                // An earlier click can reveal an element that has no rectangle yet.
+                if (step.origin === 'viewport') destination(step);
+                else checkTarget(step.origin);
             } else {
                 const down = step.type === 'pointerDown';
                 if ((!down && step.type !== 'pointerUp') || down === held ||
