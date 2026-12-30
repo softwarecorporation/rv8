@@ -70,35 +70,35 @@ Each cell gives the median [minimum, maximum] of the ten round means. Each round
 
 | Workload | RV8 | Chromium 151.0.7922.34 | WebKit 26.5 | Firefox 153.0 | Ladybird 2026.52.1 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Score | 17.31 [17.09, 17.49] | 58.91 [58.51, 59.18] | 42.15 [41.61, 42.90] | 36.73 [35.55, 37.06] | 40.26 [38.92, 40.64] |
-| TodoMVC-JavaScript-ES5 | 94.51 [93.32, 95.94] | 20.04 [19.61, 20.29] | 25.65 [24.90, 27.00] | 30.65 [29.70, 31.60] | 21.37 [21.25, 29.73] |
-| TodoMVC-JavaScript-ES6-Webpack-Complex-DOM | 127.27 [126.10, 130.76] | 17.91 [17.04, 18.70] | 25.00 [24.60, 25.30] | 29.65 [28.80, 30.10] | 18.96 [18.86, 20.00] |
-| TodoMVC-WebComponents | 22.44 [21.82, 23.71] | 7.57 [7.50, 7.64] | 13.30 [12.90, 13.70] | 11.80 [11.40, 12.40] | 10.72 [10.30, 11.48] |
-| TodoMVC-React-Complex-DOM | 31.88 [31.40, 32.78] | 15.67 [15.19, 16.42] | 21.75 [21.30, 26.60] | 22.65 [21.40, 24.20] | 23.41 [22.81, 24.13] |
-| TodoMVC-React-Redux | 30.42 [29.71, 30.79] | 16.06 [15.79, 16.40] | 21.40 [21.10, 24.60] | 23.25 [22.90, 23.90] | 24.83 [24.60, 25.51] |
-| TodoMVC-Backbone | 32.00 [31.65, 36.86] | 11.32 [11.05, 11.74] | 17.60 [17.30, 18.30] | 19.20 [18.80, 21.60] | 18.02 [17.62, 18.35] |
-| TodoMVC-Angular-Complex-DOM | 34.99 [34.39, 38.14] | 14.34 [13.94, 15.20] | 21.30 [21.00, 22.40] | 25.00 [24.20, 27.50] | 25.43 [25.03, 27.85] |
-| TodoMVC-Vue | 19.63 [18.98, 21.59] | 10.19 [9.93, 10.39] | 15.70 [15.40, 16.10] | 17.30 [16.80, 18.20] | 18.74 [18.45, 19.34] |
-| TodoMVC-jQuery | 1035.73 [1022.89, 1071.22] | 49.43 [46.94, 51.02] | 70.45 [66.40, 76.70] | 91.10 [89.30, 93.50] | 64.30 [63.67, 64.62] |
-| TodoMVC-Preact-Complex-DOM | 23.38 [22.67, 24.43] | 5.90 [5.76, 6.09] | 9.65 [9.40, 11.50] | 9.40 [8.70, 10.20] | 9.86 [9.64, 10.31] |
-| TodoMVC-Svelte-Complex-DOM | 19.43 [18.10, 21.49] | 5.31 [5.22, 5.50] | 9.20 [8.60, 14.50] | 8.75 [7.80, 9.20] | 8.71 [8.47, 8.91] |
-| TodoMVC-Lit-Complex-DOM | 24.78 [23.86, 25.61] | 7.75 [7.55, 7.98] | 12.05 [11.60, 12.80] | 13.95 [13.20, 15.00] | 11.94 [11.55, 12.15] |
-| NewsSite-Next | 769.23 [740.49, 841.73] | 31.97 [31.58, 32.37] | 47.35 [46.70, 50.50] | 60.00 [59.50, 66.90] | 49.79 [48.98, 51.31] |
-| NewsSite-Nuxt | 455.49 [450.33, 468.46] | 27.39 [26.73, 27.58] | 41.40 [40.80, 43.70] | 52.35 [51.00, 53.90] | 41.41 [40.60, 43.43] |
-| Editor-CodeMirror | 19.22 [17.38, 19.93] | 12.49 [12.24, 13.17] | 18.05 [17.70, 20.80] | 14.95 [14.50, 15.50] | 22.80 [22.49, 24.86] |
-| Editor-TipTap | 106.93 [105.74, 108.05] | 33.38 [33.08, 33.56] | 41.35 [40.80, 42.80] | 35.35 [34.80, 35.90] | 30.85 [30.35, 33.77] |
-| Charts-observable-plot | 37.01 [36.22, 40.10] | 23.32 [22.87, 23.51] | 30.95 [30.50, 39.00] | 34.60 [34.10, 35.60] | 40.86 [39.49, 42.18] |
-| Charts-chartjs | 44.67 [43.42, 45.47] | 40.14 [39.99, 40.84] | 23.95 [23.50, 26.20] | 51.25 [49.70, 51.90] | 35.04 [34.51, 43.02] |
-| React-Stockcharts-SVG | 50.98 [49.06, 57.67] | 37.78 [36.80, 38.59] | 49.75 [49.00, 60.60] | 58.15 [56.40, 60.50] | 68.58 [67.91, 72.03] |
-| Perf-Dashboard | 45.56 [43.50, 53.19] | 26.69 [26.10, 27.04] | 32.15 [31.70, 33.80] | 69.70 [69.30, 71.50] | 41.95 [41.14, 42.26] |
+| Score | 17.63 [8.19, 18.23] | 59.36 [32.05, 60.83] | 43.17 [39.16, 44.34] | 37.81 [30.27, 38.81] | 39.69 [32.91, 40.71] |
+| TodoMVC-JavaScript-ES5 | 97.25 [90.29, 225.12] | 20.11 [18.26, 35.97] | 26.85 [24.90, 29.10] | 30.35 [29.20, 36.60] | 26.32 [21.42, 35.72] |
+| TodoMVC-JavaScript-ES6-Webpack-Complex-DOM | 128.37 [122.55, 298.43] | 18.05 [16.75, 33.35] | 24.45 [24.00, 33.60] | 29.10 [27.80, 34.90] | 19.30 [18.95, 23.63] |
+| TodoMVC-WebComponents | 22.20 [20.49, 52.47] | 7.58 [7.22, 13.86] | 13.30 [12.60, 14.40] | 11.30 [11.00, 13.50] | 11.18 [10.85, 12.60] |
+| TodoMVC-React-Complex-DOM | 31.43 [29.79, 76.28] | 15.39 [15.02, 29.10] | 21.50 [20.80, 23.50] | 22.25 [20.70, 26.50] | 24.08 [23.20, 28.71] |
+| TodoMVC-React-Redux | 30.05 [29.07, 75.09] | 16.03 [15.47, 30.58] | 21.50 [20.50, 23.40] | 22.45 [21.60, 27.90] | 25.62 [25.10, 31.53] |
+| TodoMVC-Backbone | 31.70 [30.05, 78.58] | 11.46 [11.32, 21.19] | 17.90 [17.20, 19.50] | 18.45 [18.00, 22.50] | 18.65 [18.04, 22.09] |
+| TodoMVC-Angular-Complex-DOM | 34.50 [32.66, 84.30] | 14.35 [13.85, 26.44] | 21.40 [20.60, 25.20] | 24.40 [23.50, 31.10] | 26.92 [24.63, 33.99] |
+| TodoMVC-Vue | 19.68 [18.42, 46.35] | 10.14 [9.70, 19.66] | 15.70 [15.20, 18.40] | 17.15 [16.10, 20.10] | 19.18 [18.88, 23.23] |
+| TodoMVC-jQuery | 721.48 [700.85, 1672.31] | 50.10 [47.27, 94.49] | 69.90 [66.00, 75.20] | 88.40 [86.50, 112.90] | 64.26 [62.77, 79.78] |
+| TodoMVC-Preact-Complex-DOM | 22.19 [21.21, 33.80] | 5.88 [5.73, 11.70] | 9.60 [9.20, 10.70] | 9.35 [8.70, 13.40] | 10.35 [9.74, 12.69] |
+| TodoMVC-Svelte-Complex-DOM | 19.50 [17.32, 34.90] | 5.28 [4.97, 10.44] | 9.20 [8.00, 9.80] | 8.75 [8.30, 11.30] | 8.78 [8.51, 10.05] |
+| TodoMVC-Lit-Complex-DOM | 24.19 [23.57, 47.01] | 7.61 [7.36, 14.65] | 12.00 [11.20, 12.90] | 13.30 [12.60, 16.80] | 12.06 [11.84, 13.96] |
+| NewsSite-Next | 758.57 [735.36, 1619.09] | 31.68 [30.69, 64.41] | 48.50 [45.30, 51.60] | 59.80 [57.10, 74.00] | 49.15 [48.53, 59.83] |
+| NewsSite-Nuxt | 453.28 [434.08, 984.23] | 26.91 [25.99, 53.27] | 40.75 [39.30, 53.70] | 51.40 [49.20, 63.20] | 41.16 [39.57, 48.09] |
+| Editor-CodeMirror | 18.98 [16.60, 37.94] | 12.45 [11.97, 22.55] | 17.65 [17.10, 20.60] | 15.10 [14.10, 18.20] | 23.91 [21.69, 29.90] |
+| Editor-TipTap | 109.50 [104.85, 204.84] | 33.16 [32.62, 62.45] | 41.60 [39.90, 46.20] | 35.10 [33.60, 44.20] | 32.00 [28.98, 40.07] |
+| Charts-observable-plot | 36.51 [35.12, 85.80] | 23.38 [22.47, 44.18] | 31.95 [29.90, 38.90] | 34.25 [32.70, 42.60] | 39.80 [39.49, 48.82] |
+| Charts-chartjs | 44.72 [42.15, 99.76] | 40.35 [39.59, 79.51] | 24.00 [23.40, 26.20] | 50.60 [48.80, 64.00] | 38.67 [33.83, 52.19] |
+| React-Stockcharts-SVG | 63.25 [59.01, 153.40] | 36.91 [35.84, 74.17] | 48.50 [47.30, 54.50] | 56.20 [54.00, 71.40] | 67.96 [66.53, 88.32] |
+| Perf-Dashboard | 48.06 [44.88, 138.60] | 26.22 [25.76, 52.72] | 31.40 [30.10, 35.40] | 68.45 [64.80, 84.50] | 40.68 [39.88, 53.21] |
 
 #### Reproduce the application runs
 
-Build [RV8 e37551e](https://github.com/softwarecorporation/rv8/commit/e37551e11e2b400a4bcbc9096b920c598f52c9ad) as in [the page tests](#reproduce-both-series), but use [Servo 21afafe](https://github.com/softwarecorporation/servo/commit/21afafe1df7996ee4bb19904d0d173f3568ce169) for both Servo commands. The measured renderer’s SHA-256 was `b1a906a62c4cbf77fae6e6478446b0529e73265a8184e17b13e782785c3f1b99`.
+Build [RV8 e37551e](https://github.com/softwarecorporation/rv8/commit/e37551e11e2b400a4bcbc9096b920c598f52c9ad) as in [the page tests](#reproduce-both-series), but use [Servo 8b929f23](https://github.com/softwarecorporation/servo/commit/8b929f23d3a315d6109d8eabe423f53df4f8171b) for both Servo commands. The measured renderer’s SHA-256 was `02eedc21697bd9a13e8b8fd524530823b4f8ff86975a7e820747167c0b5c84b0`.
 
 In `../rv8-benchmarks`, keep the absolute `$renderer` path and run `git checkout --detach 79e8b6bbcb9e5e2c366bbeff18d7b96fb7416743`. This revision supports `--round`. Run the [ten-round command](https://github.com/softwarecorporation/rv8/blob/79e8b6bbcb9e5e2c366bbeff18d7b96fb7416743/conformance/readme.md#run-speedometer-31-on-all-five-engines) with `--startup 900`. The runner and order match the [earlier run](#earlier-speedometer-run).
 
-The five engines ran one at a time on the same 15-core M5 Pro from 23:12 to 23:32 UTC on December 29. Each engine ran twice in each position. The median one-minute load at launch was 7.25 (5.05 to 8.83). All 50 sessions completed 580 steps, loaded the 156 common resources, and agreed across both result formats. The earlier run used a different build and host load. Comparing the two does not isolate the layout change.
+The five engines ran one at a time on the same 15-core M5 Pro from 12:28 to 13:00 UTC on December 30, with a pause after round 8. Each engine ran twice in each position. The median one-minute load at launch was 5.85 (3.55 to 7.13). All 50 sessions completed 580 steps, loaded the 156 common resources, and agreed across both result formats. The [previous run](../website/speedometer-21afafe.json) used a different build and host load, so the comparison cannot isolate the effect of the repaint fixes.
 
 ### Earlier Speedometer run
 

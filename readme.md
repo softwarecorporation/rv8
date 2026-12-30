@@ -20,7 +20,7 @@ On pages from one local HTTP origin, RV8 had the lowest median for article highl
 
 Each engine ran the same scripts on an Apple M5 Pro. Page clocks exclude startup, navigation, automation and final paint. Many ranges overlap. [Compare HTTP pages and separate data URLs](https://rv8.tsc.hk/#benchmarks) or [read the ranges and reproduce both runs](docs/benchmarks.md#december-29-2026). The [earlier memory comparison](docs/benchmarks.md#december-27-2026) used a different build and Mac.
 
-In [Speedometer 3.1](docs/benchmarks.md#speedometer-31), the RV8 layout candidate scored 17.31 points, behind Chromium (58.91), WebKit (42.15), Ladybird (40.26), and Firefox (36.73). These are median scores from ten experimental headless rounds. Separate content checks found differences in the Lit list and both news apps. [Compare all 20 workloads](https://rv8.tsc.hk/#applications), ranked by the gap to the fastest engine.
+In [Speedometer 3.1](docs/benchmarks.md#speedometer-31), RV8 scored 17.63 points, behind Chromium (59.36), WebKit (43.17), Ladybird (39.69), and Firefox (37.81). These are median scores from ten experimental headless rounds. Separate content checks found differences in the Lit list and both news apps. [Compare all 20 workloads](https://rv8.tsc.hk/#applications), ranked by the gap to the fastest engine.
 
 ## Architecture
 
