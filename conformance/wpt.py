@@ -3069,9 +3069,10 @@ test_driver_internal.action_sequence = async (sources, context) => {
     const ticks = sources.find(s => s.type === 'none');
     const device = sources.find(s => s.type === 'key' || s.type === 'pointer');
     if ((context != null && context !== window) || sources.length !== 2 || !ticks || !device ||
+        !Array.isArray(ticks.actions) || !Array.isArray(device.actions) ||
         !device.actions.length || ticks.actions.length !== device.actions.length)
         throw Error('Expected one input device and its tick source in the current document');
-    const durations = ticks.actions.map(({type, duration}) => {
+    const durations = Array.from(ticks.actions, ({type, duration}) => {
         if (type !== 'pause' || !Number.isSafeInteger(duration) || duration < 0 || duration > 1000)
             throw Error('Unsupported action tick');
         return duration;
@@ -3079,25 +3080,7 @@ test_driver_internal.action_sequence = async (sources, context) => {
     if (device.type === 'pointer') {
         if (window !== top || device.parameters?.pointerType !== 'mouse')
             throw Error('Expected a mouse in the top document');
-        const moves = [];
-        for (let i = 0; i < device.actions.length;) {
-            const move = device.actions[i];
-            if (move.type !== 'pointerMove' || (move.duration ?? 0) !== 0 ||
-                !Number.isSafeInteger(move.x) || !Number.isSafeInteger(move.y) ||
-                Object.keys(move).some(k => !['type','origin','x','y','duration'].includes(k)))
-                throw Error('Expected an instantaneous mouse move');
-            if (move.origin !== 'viewport') checkTarget(move.origin);
-            const down = device.actions[i + 1], up = device.actions[i + 2];
-            const click = down?.type === 'pointerDown';
-            if (click && (down.button !== 0 || up?.type !== 'pointerUp' || up.button !== 0 ||
-                          Object.keys(down).length !== 2 || Object.keys(up).length !== 2))
-                throw Error('Expected a primary button press and release');
-            moves.push({i, move, click});
-            i += click ? 3 : 1;
-        }
-        // A preceding click can move or disconnect the next origin.
-        for (const {i, move, click} of moves) {
-            let {x, y, origin} = move;
+        function destination({x, y, origin}) {
             if (origin !== 'viewport') {
                 checkTarget(origin);
                 const rect = origin.getClientRects()[0];
@@ -3105,11 +3088,44 @@ test_driver_internal.action_sequence = async (sources, context) => {
                 x += Math.floor((Math.max(0, rect.left) + Math.min(innerWidth, rect.right)) / 2);
                 y += Math.floor((Math.max(0, rect.top) + Math.min(innerHeight, rect.bottom)) / 2);
             }
-            if (x < 0 || x >= innerWidth || y < 0 || y >= innerHeight)
+            if (!(x >= 0 && x < innerWidth && y >= 0 && y < innerHeight))
                 throw Error('Mouse destination outside viewport');
-            const actions = [[durations[i], {x, y}]];
-            if (click) actions.push([durations[i + 1], {x, y, button: 0, down: true}],
-                                    [durations[i + 2], {x, y, button: 0, down: false}]);
+            return {x, y};
+        }
+        // Keep each press through its release in one command, even if a listener queues input.
+        const steps = device.actions.map(action => ({...action}));
+        const batches = [];
+        let held = false;
+        for (const [i, step] of steps.entries()) {
+            if (step.type === 'pointerMove') {
+                if ((step.duration !== undefined && step.duration !== 0) ||
+                    !Number.isSafeInteger(step.x) || !Number.isSafeInteger(step.y) ||
+                    Object.keys(step).some(k => !['type','origin','x','y','duration'].includes(k)))
+                    throw Error('Expected an instantaneous mouse move');
+                if (!held) batches.push([]);
+                // An earlier click can reveal an element that has no rectangle yet.
+                if (step.origin === 'viewport') destination(step);
+                else checkTarget(step.origin);
+            } else {
+                const down = step.type === 'pointerDown';
+                if ((!down && step.type !== 'pointerUp') || down === held ||
+                    (down && steps[i - 1]?.type !== 'pointerMove') ||
+                    step.button !== 0 || Object.keys(step).length !== 2)
+                    throw Error('Expected a primary button press and release');
+                held = down;
+            }
+            batches.at(-1).push([durations[i], step]);
+        }
+        if (held) throw Error('Mouse button must be released within a sequence');
+        for (const batch of batches) {
+            let point;
+            const actions = batch.map(([duration, step]) => {
+                if (step.type === 'pointerMove') {
+                    point = destination(step);
+                    return [duration, point];
+                }
+                return [duration, {...point, button: 0, down: step.type === 'pointerDown'}];
+            });
             await rv8Input(document.documentElement, 'pointer:' + JSON.stringify(actions));
         }
         return;
