@@ -58,11 +58,11 @@ python3 conformance/compare_pages.py "$renderer" --output data.json
 
 ### Speedometer 3.1
 
-RV8 scored 17.31 points and finished fifth in all ten rounds. Chromium had the lowest median time for 18 workloads, Ladybird for Editor-TipTap, and WebKit for Charts-chartjs. These are experimental headless runs on one Mac. The [interactive charts](https://rv8.tsc.hk/#applications) rank the time gaps and include every iteration.
+RV8 scored 17.63 points and finished fifth in all ten rounds. The previous build, with Servo 21afafe1, scored 17.31 on the same Mac. Rounds 9 and 10 ran after a pause on a quieter Mac, and every engine was a few percent faster in them. Chromium had the lowest median time for 18 workloads, Ladybird for Editor-TipTap, and WebKit for Charts-chartjs. These are experimental headless runs on one Mac. The [interactive charts](https://rv8.tsc.hk/#applications) rank the time gaps and include every iteration.
 
-RV8 spent 74.75% of its measured time on the two news sites and TodoMVC-jQuery (74.32% to 74.94% across rounds). Chromium spent 26.17% on the same three. Speedometer combines workloads with a geometric mean, so the time share does not predict the score change from a fix.
+RV8 spent 71.30% of its measured time on the two news sites and TodoMVC-jQuery (70.69% to 71.68% across rounds). Chromium spent 26.20% on the same three. Speedometer combines workloads with a geometric mean, so the time share does not predict the score change from a fix.
 
-The jQuery list spent 99.58% of its time in Sync, the scripted action and any layout it forced. Sync accounted for 34.61% on NewsSite-Next and 40.72% on NewsSite-Nuxt. The rest was Async, which includes the wait for the next measurement callback and its layout read. Neither phase measures just JavaScript or the time until pixels appear.
+The jQuery list spent 98.99% of its time in Sync, the scripted action and any layout it forced. Sync accounted for 34.61% on NewsSite-Next and 41.01% on NewsSite-Nuxt. The rest was Async, which includes the wait for the next measurement callback and its layout read. Neither phase measures just JavaScript or the time until pixels appear.
 
 **Content checks:** A separate untimed pass found 100 Lit list items in RV8 but no label in view. In both news apps, the Politics lead text was present but failed the hit test. The stock chart and dashboard probes failed on all five engines, so those checks do not establish visual parity. The table keeps all 20 workloads as the suite ran them.
 
