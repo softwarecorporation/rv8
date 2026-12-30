@@ -37,17 +37,6 @@ WORKLOADS = {
 EXTRA_JS = {'javascript-calendar': javascript_calendar, 'javascript-search': javascript_search}
 
 
-def order(items, index):
-    # A balanced Latin square and its reverse: twice per position and ordered pair.
-    keys = list(items)
-    offsets = [0, 1, -1, 2, -2]
-    if len(keys) != len(offsets):
-        raise ValueError('The ten-round schedule requires five entries')
-    if index % 2:
-        offsets.reverse()
-    return [keys[(index + offset) % 5] for offset in offsets]
-
-
 def stage_source(evaluate, script):
     # Ladybird's WebDriver rejects large HTTP requests. Transfer the same source
     # on every engine and check the full round trip before starting any timer.
@@ -125,7 +114,7 @@ def run(binary, rounds, *, same_origin=False):
             'ladybird': partial(compare.ladybird, initial, versions=versions),
         }
         for i in range(rounds):
-            for engine in order(engines, i):
+            for engine in compare.balanced_order(engines, i):
                 print(f'Round {i + 1}: {engine}', flush=True)
                 previous = versions.copy()
                 with engines[engine]() as (_, evaluate, navigate):
@@ -137,7 +126,7 @@ def run(binary, rounds, *, same_origin=False):
                     # Keep the original five positions balanced. Run the additional
                     # JavaScript cases afterwards, alternating their order by round.
                     extra = list(reversed(EXTRA_JS)) if i % 2 else list(EXTRA_JS)
-                    for key in order(WORKLOADS, (i * 3) % 10) + extra:
+                    for key in compare.balanced_order(WORKLOADS, (i * 3) % 10) + extra:
                         navigate(urls[key])
                         if same_origin and evaluate('location.href') != urls[key]:
                             raise RuntimeError(f'{engine}: unexpected URL for {key}')

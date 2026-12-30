@@ -1,5 +1,7 @@
 """Offline checks for the Speedometer comparison. No browser or suite required."""
 
+from collections import Counter
+from itertools import pairwise, permutations
 import json
 from pathlib import Path
 import sys
@@ -71,30 +73,43 @@ class Comparison(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(RuntimeError):
                 sp.check_page({**teardown, **change}, URL, score=True)
 
+    def comparison(self, *options, score=False, failure=None):
+        def run(engine, config, *_):
+            missing = engine == 'firefox' and failure
+            return {'passed': missing != 'timeout'}, None if missing or not config.score else {'fixture': engine}
+
+        with TemporaryDirectory() as tmp:
+            output = Path(tmp) / 'out'
+            driver = Path(tmp) / 'driver.py'
+            driver.touch()
+            cmd = ['speedometer.py', 'all', '--archive', __file__, '--output', str(output),
+                   '--renderer', __file__, '--renderer-sha256', '0' * 64, '--ladybird-driver', __file__, *options]
+            if score:
+                cmd.append('--score')
+            with patch.object(sys, 'platform', 'darwin'), patch.object(sys, 'argv', cmd), \
+                    patch.object(sp, 'DRIVER', driver), \
+                    patch.object(sp.os, 'access', return_value=True), patch.object(sp, 'run', side_effect=run), \
+                    patch.object(sp, 'verify_suite'), patch.object(sp, 'workloads', return_value=(WORKLOADS, set())):
+                self.assertEqual(sp.main(), int(bool(failure)))
+            return json.loads((output / 'result.json').read_text())
+
     def test_no_partial_leaderboard(self):
         for score, failure in [(False, None), (True, None), (True, 'timeout'), (True, 'missing export')]:
-            def run(engine, config, *_):
-                missing = engine == 'firefox' and failure
-                return {'passed': missing != 'timeout'}, None if missing or not config.score else {'fixture': engine}
-
-            with self.subTest(score=score, failure=failure), TemporaryDirectory() as tmp:
-                output = Path(tmp) / 'out'
-                driver = Path(tmp) / 'driver.py'
-                driver.touch()
-                cmd = ['speedometer.py', 'all', '--archive', __file__, '--output', str(output),
-                       '--renderer', __file__, '--renderer-sha256', '0' * 64, '--ladybird-driver', __file__]
-                if score:
-                    cmd.append('--score')
-                with patch.object(sys, 'platform', 'darwin'), patch.object(sys, 'argv', cmd), \
-                        patch.object(sp, 'DRIVER', driver), \
-                        patch.object(sp.os, 'access', return_value=True), patch.object(sp, 'run', side_effect=run), \
-                        patch.object(sp, 'verify_suite'), patch.object(sp, 'workloads', return_value=(WORKLOADS, set())):
-                    self.assertEqual(sp.main(), int(bool(failure)))
-                report = json.loads((output / 'result.json').read_text())
+            with self.subTest(score=score, failure=failure):
+                report = self.comparison(score=score, failure=failure)
                 engines = {'rv8', 'ladybird', 'chromium', 'webkit', 'firefox'}
                 self.assertEqual(set(report['runs']), engines)
                 self.assertEqual(report['score_exported'], score and not failure)
                 self.assertEqual(set(report.get('scores', {})), engines if score and not failure else set())
+
+    def test_balanced_rounds(self):
+        rounds = [list(self.comparison('--round', str(i), score=True)['runs']) for i in range(1, 11)]
+        engines = list(self.comparison()['runs'])
+        self.assertEqual(rounds[0], engines)
+        for position in zip(*rounds, strict=True):
+            self.assertEqual(Counter(position), Counter(engines * 2))
+        pairs = Counter(pair for run in rounds for pair in pairwise(run))
+        self.assertEqual(pairs, Counter(list(permutations(engines, 2)) * 2))
 
 
 if __name__ == '__main__':

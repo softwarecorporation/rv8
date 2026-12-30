@@ -574,11 +574,22 @@ def main():
     parser.add_argument('--ladybird-driver', type=Path,
                         default=os.environ.get('LADYBIRD_DRIVER') or shutil.which('ladybird-driver'))
     parser.add_argument('--score', action='store_true', help='export validated suite JSON at 850x650 only')
+    parser.add_argument('--round', type=int, choices=range(1, 11),
+                        help='run all five engines in this round of the balanced ten-round order')
     parser.add_argument('--startup', type=int, default=600, help='seconds until the Start Test listener and two frames')
     parser.add_argument('--timeout', type=int, default=1200, help='independent suite deadline in seconds')
     parser.add_argument('--stall', type=int, default=120, help='maximum seconds without a completed step')
     args = parser.parse_args()
     engines = ENGINES if args.engine == 'all' else (args.engine,)
+    if args.round is not None:
+        if args.engine != 'all':
+            parser.error('--round requires all five engines')
+        if __package__:
+            from .compare import balanced_order
+        else:
+            from compare import balanced_order
+        # The first round matches the original invocation without --round.
+        engines = balanced_order(('rv8', 'ladybird', 'webkit', 'firefox', 'chromium'), args.round - 1)
     if not all(0 < limit <= 1800 for limit in (args.startup, args.timeout, args.stall)):
         parser.error('timeouts must be 1..1800 seconds')
     if sys.platform != 'darwin':

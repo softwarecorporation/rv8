@@ -59,6 +59,17 @@ SCRIPT = """(n => {
 })"""
 
 
+def balanced_order(items, index):
+    # A balanced Latin square and its reverse: twice per position and ordered pair.
+    keys = list(items)
+    offsets = [0, 1, -1, 2, -2]
+    if len(keys) != len(offsets):
+        raise ValueError('The ten-round schedule requires five entries')
+    if index % 2:
+        offsets.reverse()
+    return [keys[(index + offset) % 5] for offset in offsets]
+
+
 def process_snapshot():
     snapshot = subprocess.check_output(['ps', '-axo', 'pid=,ppid=,rss='], text=True)
     return [tuple(map(int, line.split())) for line in snapshot.splitlines()]

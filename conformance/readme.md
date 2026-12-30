@@ -769,6 +769,20 @@ hidden document, loss of focus during a workload, a missing asset or an
 incomplete run prevents score export for the whole comparison. These are
 headless application workloads, separate from the synchronous page charts.
 
+Use `--round` with `all` to rotate the launch order across ten comparisons.
+Each engine runs twice in each position and follows each other engine twice.
+Round 1 matches the default order. The order of tasks inside Speedometer
+never changes. Keep all ten exports, including slower runs.
+
+```sh
+sha=$(shasum -a 256 "$renderer" | awk '{print $1}')
+for n in 1 2 3 4 5 6 7 8 9 10; do
+  python3 -B conformance/speedometer.py all --archive Speedometer.tar.gz \
+    --renderer "$renderer" --renderer-sha256 "$sha" --score --round "$n" \
+    --output "speedometer-$n" || break
+done
+```
+
 ## Compare synchronous page work
 
 The [release measurements](../docs/benchmarks.md) cover row creation, flattened slot reads (`--slot-bulk`) and geometry lists (`--rect-lists`). Use the same workload and build flags on both sides of a comparison.
