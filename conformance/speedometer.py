@@ -36,6 +36,7 @@ DRIVER = Path(__file__).resolve()
 PIN = '1386415be8fef2f6b6bbdbe1828872471c5d802a'
 ARCHIVE_SHA = 'cfefa818d7789ed2f2b9f3f1bf608cc35e4e8241489eef47049296ce92791313'
 ENGINES = ('rv8', 'ladybird', 'chromium', 'webkit', 'firefox')
+CHROME = Path('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')
 VIEWPORT = (850, 650)
 FRAME = (800, 600)
 COMPLETE = {'iterations': 10, 'workloads': 20, 'steps': 580, 'valid': True}
@@ -273,12 +274,17 @@ def worker(engine, port, out, renderer, stall, score, expected):
             from playwright.sync_api import sync_playwright
             p = stack.enter_context(sync_playwright())
             # Browser-native proxy settings leave the HTTP cache enabled. Playwright
-            # request interception would disable caching on just these three engines.
+            # request interception would disable caching on the Playwright engines.
             options = {'proxy': {'server': 'http://127.0.0.1:1', 'bypass': '127.0.0.1,localhost'}}
-            if engine == 'chromium':
+            if engine in ('chromium', 'chrome'):
                 options['chromium_sandbox'] = True
-            session = compare.reference(getattr(p, engine), url, versions=versions, viewport=VIEWPORT, **options)
+            if engine == 'chrome':
+                options['channel'] = 'chrome'
+            browser_type = p.chromium if engine == 'chrome' else getattr(p, engine)
+            session = compare.reference(browser_type, url, versions=versions, viewport=VIEWPORT, **options)
         pid, evaluate, _ = stack.enter_context(session)
+        if engine == 'chrome':
+            versions['chrome'] = versions.pop('chromium')
         if engine != 'rv8' and not versions.get(engine):
             raise RuntimeError('Missing browser version')
         save(out / 'session.json', {'engine': engine, 'pid': pid, 'versions': versions, 'url': url})
@@ -453,6 +459,8 @@ def run(engine, args, suite, expected, required):
         files.append(args.renderer)
     elif engine == 'ladybird':
         files.append(args.ladybird_driver)
+    elif engine == 'chrome':
+        files.append(CHROME)
     hashes = {p: sha(p) for p in files}
     if engine == 'rv8' and hashes[args.renderer] != args.renderer_sha256:
         raise RuntimeError('Unexpected RV8 renderer SHA-256')
@@ -565,7 +573,7 @@ def main():
         worker(**json.loads(sys.argv[2]))
         return 0
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument('engine', choices=(*ENGINES, 'all'))
+    parser.add_argument('engine', choices=(*ENGINES, 'all', 'chrome', 'rv8-chrome'))
     parser.add_argument('--archive', type=Path, required=True, help='pinned WebKit Speedometer 3.1 tar.gz')
     parser.add_argument('--output', type=Path, required=True, help='new evidence directory, must not exist')
     parser.add_argument('--renderer', type=Path, default=Path('target/release/rv8-conformance-renderer'),
@@ -575,15 +583,17 @@ def main():
                         default=os.environ.get('LADYBIRD_DRIVER') or shutil.which('ladybird-driver'))
     parser.add_argument('--score', action='store_true', help='export validated suite JSON at 850x650 only')
     parser.add_argument('--round', type=int, choices=range(1, 11),
-                        help='run all five engines in this round of the balanced ten-round order')
+                        help='rotate all five engines or alternate RV8 and Google Chrome')
     parser.add_argument('--startup', type=int, default=600, help='seconds until the Start Test listener and two frames')
     parser.add_argument('--timeout', type=int, default=1200, help='independent suite deadline in seconds')
     parser.add_argument('--stall', type=int, default=120, help='maximum seconds without a completed step')
     args = parser.parse_args()
     engines = ENGINES if args.engine == 'all' else (args.engine,)
-    if args.round is not None:
+    if args.engine == 'rv8-chrome':
+        engines = ('rv8', 'chrome') if (args.round or 1) % 2 else ('chrome', 'rv8')
+    elif args.round is not None:
         if args.engine != 'all':
-            parser.error('--round requires all five engines')
+            parser.error('--round requires all or rv8-chrome')
         if __package__:
             from .compare import balanced_order
         else:
@@ -594,6 +604,8 @@ def main():
         parser.error('timeouts must be 1..1800 seconds')
     if sys.platform != 'darwin':
         parser.error('This runner requires macOS')
+    if 'chrome' in engines and not os.access(CHROME, os.X_OK):
+        parser.error(f'Google Chrome is not installed at {CHROME}')
     if 'rv8' in engines and not os.access('/usr/bin/sandbox-exec', os.X_OK):
         parser.error('RV8 requires sandbox-exec')
     if 'rv8' in engines:

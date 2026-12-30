@@ -763,6 +763,12 @@ Inspect `result.json` and the engine's HTTP and page logs for failures. Use
 `rv8`, `ladybird`, `chromium`, `webkit` or `firefox` instead of `all` to
 diagnose one engine. Each invocation needs a new output directory.
 
+For a direct comparison with installed **Google Chrome**, replace `all` with
+`rv8-chrome` in the loop below. Odd rounds run RV8 first, even rounds run
+Chrome first. `chrome` runs Chrome alone. Both use Playwright's stable Chrome
+channel and record the version and executable digest. A missing installation
+fails the run. The five-engine `all` comparison still uses bundled Chromium.
+
 To collect scores, close other applications, wait for builds to finish and
 add `--score`. Keep the machine awake and leave the benchmark in focus. A
 hidden document, loss of focus during a workload, a missing asset or an
