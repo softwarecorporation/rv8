@@ -1194,6 +1194,7 @@ SMOKE_MINIMUMS = {
     'css/css-flexbox/box-sizing-oversized-padding-border.html': 5,
     'css/css-flexbox/gap-022.html': 5,
     'css/css-flexbox/negative-overflow.html': 11,
+    'css/css-flexbox/rv8-column-intrinsic-reflow.html': 6,
     'css/css-flexbox/rv8-rtl-line-offsets.html': 3,
     'css/css-fonts/parsing/font-optical-sizing-valid.html': 2,
     'css/css-fonts/parsing/font-optical-sizing-invalid.html': 2,
