@@ -1250,6 +1250,7 @@ SMOKE_MINIMUMS = {
     'css/css-display/display-list-item-height-after-dom-change.html': 1,
     'css/css-font-loading/historical.html': 1,
     'css/css-font-loading/nonexistent-file-url.html': 1,
+    'css/css-grid/abspos/grid-static-position-owner.html': 12,
     'css/css-lists/list-and-block-textarea-001.html': 1,
     'css/css-lists/list-and-margin-collapse-001.html': 1,
     'css/css-lists/list-and-margin-collapse-002.html': 1,
