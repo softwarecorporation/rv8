@@ -3553,7 +3553,13 @@ class Handler(BaseHTTPRequestHandler):
         name = unquote(url.path).lstrip('/')
         body = self.server.generated.get(name)
         path = None
-        content_type = mimetypes.guess_type(name)[0] or 'application/octet-stream'
+        # Match wptserve: Python alone gives XHTML no type and XML text/xml.
+        if name.endswith(('.xht', '.xhtm', '.xhtml')):
+            content_type = 'application/xhtml+xml'
+        elif name.endswith('.xml'):
+            content_type = 'application/xml'
+        else:
+            content_type = mimetypes.guess_type(name)[0] or 'application/octet-stream'
         replace_type = False
         delay = 0
         if name == 'common/slow.py' and url.query == 'delay=1500':
