@@ -1,14 +1,39 @@
-"""Exercise the WPT input hook with a release conformance renderer."""
+"""Exercise the WPT fixture server and the renderer's input hook."""
 
 import unittest
+from contextlib import closing
+from http.client import HTTPConnection
+from mimetypes import MimeTypes
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Thread
+from unittest.mock import patch
 from urllib.parse import quote
 
 if __package__:
     from . import wpt
 else:
     import wpt
+
+
+class FixtureServer(unittest.TestCase):
+    def test_xml_documents_without_system_mime_types(self):
+        server = wpt.WPTServer(('127.0.0.1', 0), wpt.Handler)
+        self.addCleanup(server.server_close)
+        server.generated = {'common/dummy.xhtml': b'<html/>', 'data.xml': b'<data/>', 'override.xhtml': b'plain'}
+        server.generated_headers = {'override.xhtml': [('Content-Type', 'text/plain')]}
+        Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
+        self.addCleanup(server.shutdown)
+        with patch('mimetypes.guess_type', MimeTypes(filenames=()).guess_type):
+            for path, expected in [('common/dummy.xhtml', 'application/xhtml+xml'),
+                                   ('data.xml', 'application/xml'),
+                                   ('override.xhtml', 'text/plain')]:
+                with closing(HTTPConnection(*server.server_address, timeout=5)) as conn:
+                    conn.request('GET', '/' + path)
+                    with conn.getresponse() as response:
+                        self.assertEqual(response.status, 200)
+                        self.assertEqual(response.getheader('Content-Type'), expected)
+                        self.assertEqual(response.read(), server.generated[path])
 
 
 class MouseActions(unittest.TestCase):
