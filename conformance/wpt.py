@@ -898,6 +898,8 @@ SMOKE_MINIMUMS = {
     'html/semantics/forms/the-input-element/radio-groupname-case.html': 7,
     'html/semantics/forms/the-input-element/clone.html': 19,
     'html/semantics/forms/the-input-element/cloning-steps.html': 68,
+    'html/semantics/forms/the-input-element/fragment-input-first-layout.html': 3,
+    'html/semantics/forms/the-input-element/fragment-template-adoption.html': 4,
     'html/semantics/forms/the-textarea-element/cloning-steps.html': 2,
     'html/semantics/forms/the-input-element/image-click-form-data.html': 1,
     'html/semantics/forms/the-input-element/input-width.html': 1,
