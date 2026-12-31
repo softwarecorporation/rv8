@@ -495,6 +495,7 @@ impl ServoRenderer {
         preferences.dom_adoptedstylesheet_enabled = true;
         preferences.dom_fontface_enabled = true;
         preferences.layout_variable_fonts_enabled = true;
+        preferences.layout_grid_enabled = true;
         preferences.dom_exec_command_enabled = true;
         preferences.dom_indexeddb_enabled = cfg!(feature = "experimental-indexeddb");
 
