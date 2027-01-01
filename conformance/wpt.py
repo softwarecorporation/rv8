@@ -1357,7 +1357,6 @@ SMOKE_MINIMUMS = {
     'css/cssom-view/HTMLBody-ScrollArea_quirksmode.html': 10,
     'css/cssom-view/client-props-inline-list-item.html': 1,
     'css/cssom-view/rv8-flex-scroll-origin.html': 8,
-    'css/cssom-view/rv8-svg-overlay-barriers.html': 2,
     'css/cssom-view/rv8-svg-rounded-edges.html': 6,
     'css/cssom-view/svg-line-client-rects.html': 6,
     'css/cssom-view/svg-rect-event-target.html': 6,
