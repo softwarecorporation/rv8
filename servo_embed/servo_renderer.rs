@@ -498,6 +498,9 @@ impl ServoRenderer {
         preferences.layout_grid_enabled = true;
         preferences.dom_exec_command_enabled = true;
         preferences.dom_indexeddb_enabled = cfg!(feature = "experimental-indexeddb");
+        // Admit an observer whose root lies in the document of its target. Sites use
+        // it to reveal content as it scrolls into view; without it they fail at startup.
+        preferences.dom_intersection_observer_same_document_only = true;
 
         // One pending wake covers every message until the next spin. Keep the
         // outer host's notifications independent during synchronous waits.
